@@ -1,0 +1,53 @@
+openapi: 3.1.0
+info:
+  title: Open Dong API
+  version: 0.1.0
+  license:
+    name: GNU Affero General Public License v3.0 or later
+    identifier: AGPL-3.0-or-later
+servers:
+  - url: https://api.example.org
+paths:
+  /healthz:
+    get:
+      operationId: healthz
+      summary: Liveness probe (no database access)
+      responses:
+        "200":
+          description: The process is up.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    const: ok
+  /readyz:
+    get:
+      operationId: readyz
+      summary: Readiness probe (checks the database)
+      responses:
+        "200":
+          description: The database answers.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    const: ready
+        "503":
+          description: The database is unavailable.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    const: unavailable
