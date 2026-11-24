@@ -1,0 +1,15 @@
+# Architecture decision records
+
+We use the format described by Michael Nygard: one short file per decision.
+
+| ADR | Title | Status | Date |
+| --- | --- | --- | --- |
+| [0001](0001-architecture.md) | Architecture and technology baseline | Accepted | 2026-11-24 |
+
+## Adding an ADR
+
+1. Copy `template.md` to `NNNN-short-title.md`, where `NNNN` is the next unused number.
+2. Fill it in. Use status `Proposed` until it is agreed in review.
+3. Add a row to the table above.
+4. Never rewrite an accepted ADR. Write a new one and mark the old one
+   `Superseded by NNNN`.

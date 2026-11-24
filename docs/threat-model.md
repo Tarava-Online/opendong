@@ -1,0 +1,147 @@
+# Threat model
+
+Status: Draft v1 (2026-11-24), owner epic E0. Derived from `docs/epic-plan.md` sections 4 and 6.
+All mitigations are `planned` until the named epic ships; the status column is updated then.
+
+Method: assets and trust boundaries first, then one STRIDE-style table per actor
+(S spoofing, T tampering, R repudiation, I information disclosure, D denial of service,
+E elevation of privilege).
+
+## 1. Scope and assets
+
+| Asset | Where it lives | Why it matters |
+| --- | --- | --- |
+| Money ledger and fund | Postgres (server), drift/SQLCipher cache (phone) | Integrity: wrong numbers mean real debts between friends |
+| Balances, dong shares, settlement plans | Derived from the ledger | Reveals who owes whom |
+| Phone numbers | Postgres, phone cache | Identifier and PII; used for login and OTP |
+| Event media (receipts, photos, video, music) | S3-compatible object store | Private photos; receipts show spending |
+| Chat | Postgres | Private conversation |
+| Live location | Redis (last point, TTL) | Physical safety |
+| Bank SMS | On the phone only, never sent | Contains account data |
+| Credentials and refresh tokens | Argon2id hashes in Postgres; refresh token in Keystore-backed storage | Account takeover |
+| Release signing key and CI secrets | Protected CI environment, maintainer machines | Malicious signed updates |
+
+Out of scope: the security of the user's Android OS, what the push networks do beyond what
+they can see, and physical attacks on a server host.
+
+## 2. Trust boundaries
+
+| Boundary | Crossing | Control |
+| --- | --- | --- |
+| B1 Phone and API | Internet, TLS | TLS only, cleartext disabled, short-lived tokens (E1) |
+| B2 API and Postgres/Redis/object store | Private network | RLS with non-owner role, least-privilege credentials, presigned URLs (E3, E13) |
+| B3 API and push provider | Outbound notification | Content-free payloads (E6) |
+| B4 Self-hosting operator and users | Operator controls the server | Honest disclosure, no secrets in app, data export and delete (E1, E14) |
+| B5 CI/GitHub and the public | Pull requests, releases | SHA-pinned actions, CODEOWNERS, DCO, protected environments (E0) |
+
+## 3. Actors
+
+### 3.1 Malicious group member
+
+Holds a valid account and belongs to one or more groups. Wants to read other events,
+change the ledger, or act as someone else.
+
+| Threat | Impact | Mitigation | Enforced in | Status |
+| --- | --- | --- | --- | --- |
+| IDOR: request another event's expenses, chat or gallery by id (I) | Disclosure of private data | RLS on every group/event table plus service checks; IDOR tests with a second user and group | Postgres, API (E3, E13) | planned E3, E13 |
+| Edit or delete someone else's expense or payment (T) | Wrong debts | Ownership and role checks; append-only ledger entries with audit trail | API, DB constraints (E4, E5) | planned E4, E5 |
+| Deny a payment, or forge a confirmation (R, S) | Dispute, loss | Recipient confirms payments; debtor accepts creditor-entered debts | API (E5) | planned E5 |
+| Guess object keys or reuse presigned URLs (I) | Media leak | Random UUID keys, URLs of 5 minutes or less, access check before signing | API, object store (E9, E13) | planned E9, E13 |
+| Keep reading an event after being removed (I, E) | Continued disclosure | Membership checked per request and on WebSocket subscribe; revoked on removal | API, RLS (E2, E8) | planned E2, E8 |
+| Upload hostile files or oversized media (T, D) | Server abuse, malware spread | MIME sniffing, size limits, EXIF/GPS stripping | API (E4, E9) | planned E4, E9 |
+| Spam invites or API calls (D) | Availability | Per-user and per-IP rate limits in Redis | API (E1, E13) | planned E1 |
+
+### 3.2 Stolen or unlocked phone
+
+| Threat | Impact | Mitigation | Enforced in | Status |
+| --- | --- | --- | --- | --- |
+| Read the local cache from storage (I) | Financial data exposed | drift on SQLCipher, key in Android Keystore | App (E0, E1) | planned E0 |
+| Use the open app to act as the owner (S, E) | Account misuse | Optional biometric unlock; refresh token in Keystore-backed storage | App (E1) | planned E1 |
+| Shoulder-surf or screenshot money screens (I) | Disclosure | `FLAG_SECURE` setting on money screens | App (E13) | planned E13 |
+| Stolen refresh token reused elsewhere (S) | Persistent access | Rotation, device binding, reuse revokes the family, "log out other devices" | API (E1) | planned E1 |
+| Restore app data from a backup onto another device (I) | Data copy | `allowBackup=false` | App manifest (E0) | planned E0 |
+| Bank SMS content read from the app database (I) | Account data exposure | Raw SMS never stored or sent; only confirmed expenses kept | App (E7) | planned E7 |
+
+### 3.3 Curious operator of a self-hosted instance
+
+The operator controls the server, database, object store and logs. Without end-to-end
+encryption, **the operator can read chat messages, amounts, balances, phone numbers,
+receipts and photos, and the last live location points.** Users must trust the operator
+they join. This model does not claim otherwise.
+
+What the operator cannot see: the user's password (only an Argon2id hash is stored), raw
+bank SMS (never leaves the phone), and the phone's local encryption key.
+
+| Threat | Impact | Mitigation | Enforced in | Status |
+| --- | --- | --- | --- | --- |
+| Read ledger, chat and media directly in the database or store (I) | Full disclosure to the operator | Not prevented in v1; disclosed in the privacy policy and self-hosting guide; E2EE considered later | Documentation (E13, E14) | planned E13, E14 |
+| Capture passwords at login (I, S) | Account takeover | Argon2id server-side; users warned that a hostile operator can alter the server | API (E1) | planned E1 |
+| Alter ledger entries silently (T) | Wrong debts | Append-only entries with audit trail; members see history | DB, API (E5) | planned E5 |
+| Keep data after account deletion (R) | Privacy breach | Account deletion and JSON export from the profile; documented retention | API (E1, E13) | planned E1, E13 |
+| Leave backups or logs with personal data (I) | Secondary leak | Logs avoid amounts, names and phone numbers; backup guidance | Server, docs (E13, E14) | planned E13, E14 |
+| Misconfigured instance: open ports, default credentials (E) | Remote compromise | Hardened example deployment, no default secrets, startup refuses weak config | Deployment docs (E14) | planned E14 |
+
+### 3.4 Malicious contributor PR or supply chain attack
+
+| Threat | Impact | Mitigation | Enforced in | Status |
+| --- | --- | --- | --- | --- |
+| Backdoor hidden in a pull request (T) | Compromised app or server | Required review, CODEOWNERS on security-sensitive paths, branch ruleset on `main` | GitHub settings (E0) | planned E0 |
+| Malicious or hijacked CI action (T, E) | Secret theft, tampered builds | Only GitHub-owned `actions/*`, each pinned to a full 40-character commit SHA | CI config, repo setting (E0) | planned E0 |
+| Workflow abuse from forks: `pull_request_target`, broad token (E) | Secret exfiltration | No `pull_request_target`; least-privilege `permissions:`; release secrets only in a protected environment on tag workflows | CI config (E0) | planned E0 |
+| Vulnerable or typosquatted dependency (T) | Code execution | Lock files, Dependabot, osv-scanner, pip-audit, Semgrep, Bandit, Flutter dependency audit | CI (E0) | planned E0 |
+| Unclear contribution provenance (R) | Licence or legal dispute | DCO sign-off on every commit (see developercertificate.org) | CI check (E0) | planned E0 |
+| Tampered release APK (T) | Malware distributed | Signed releases, published SHA-256 sums, reproducible-build check later | Release pipeline (E14) | planned E14 |
+
+### 3.5 Leaked secrets or deployment details in the public repo
+
+| Threat | Impact | Mitigation | Enforced in | Status |
+| --- | --- | --- | --- | --- |
+| Commit a credential, key or token (I) | Compromise | gitleaks pre-commit hook and in CI; ignore rules for `.env*`, `key.properties`, `*.jks`, `google-services.json` | Repo, CI (E0) | planned E0 |
+| Hostnames, IPs or server paths in code, docs or history (I) | Targeting of real deployments | Placeholders only (`https://api.example.org`); review check; all settings from environment | Review, CI (E0) | planned E0 |
+| API URL or tile key compiled into the APK (I) | Readable by anyone with the APK | Never compile a secret into the app; URL treated as public; tile keys scoped and rotatable | Build config (E0, E14) | planned E0, E14 |
+| Personal email in commit metadata (I) | Privacy loss | GitHub noreply address for commits | Contributor setup (E0) | planned E0 |
+| Secret already pushed (R) | Persistent exposure | Rotate first, then rewrite history if needed; incident steps in `SECURITY.md` | Process (E0) | planned E0 |
+
+### 3.6 Network attacker
+
+| Threat | Impact | Mitigation | Enforced in | Status |
+| --- | --- | --- | --- | --- |
+| Read or modify traffic (I, T) | Disclosure, tampering | TLS only; Android cleartext traffic disabled | App manifest, deployment (E0, E14) | planned E0, E14 |
+| Forged server via a bad certificate on a hostile network (S) | Credential theft | Standard certificate validation; pinning not used in v1 because operators choose their own server | App (E1) | planned E1 |
+| Replay of captured tokens (S) | Session hijack | Access token 10 minutes, rotating refresh token | API (E1) | planned E1 |
+| Credential stuffing and brute force on login or OTP (S, D) | Account takeover | Argon2id, per-phone and per-IP rate limits, progressive lockout, generic errors | API (E1) | planned E1 |
+| Eavesdrop on WebSocket chat or location (I) | Disclosure | WSS only; auth on connect; subscription checks | API (E8, E10) | planned E8, E10 |
+| Intercept presigned media URLs (I) | Media leak | HTTPS object store, URLs of 5 minutes or less | Object store (E9) | planned E9 |
+
+### 3.7 Push-provider snooping
+
+The provider (a UnifiedPush distributor or FCM) sees device tokens, timing and payload.
+
+| Threat | Impact | Mitigation | Enforced in | Status |
+| --- | --- | --- | --- | --- |
+| Read amounts or names from payloads (I) | Financial disclosure | Payload only says "open event X"; content fetched over the authenticated API | `Notifier` interface (E6) | planned E6 |
+| Infer the social graph from notification timing and volume (I) | Metadata leak | Accepted; `foss` flavor avoids Google services | Flavors (E0, E6) | planned E0, E6 |
+| Spoof a notification to the user (S) | Phishing | Payload carries only an id; app fetches real content and ignores unknown ids | App (E6) | planned E6 |
+| Redirect pushes by registering a rogue token (E) | Notification hijack | Token registration requires authentication and is bound to the device id | API (E6) | planned E6 |
+
+## 4. Residual and accepted risks
+
+| Risk | Decision |
+| --- | --- |
+| No end-to-end encryption in v1: the operator can read chat, amounts and media | Accepted for v1 (spec D9: TLS and encryption at rest). E2EE reconsidered later. |
+| API URL is readable from the APK | Accepted. The URL is public by design; authorization never depends on hiding it. |
+| The OTP SMS provider sees phone numbers and codes | Accepted. Self-hosters choose the provider; a console provider exists for development. |
+| Push provider sees metadata (timing, device token) | Accepted; content-free payloads limit it to metadata. |
+| Rooted device or malware on the phone defeats local protections | Accepted; out of scope. |
+| Group members can screenshot or forward what they legitimately see | Accepted; cannot be prevented. |
+
+## 5. Review triggers
+
+Update this document when any of these happens:
+
+- a new epic adds a data type, an endpoint class, a third-party service or a permission;
+- the auth flow, token lifetimes or RLS design change;
+- the push, SMS, map-tile or object-store provider model changes;
+- E2EE, a hosted service or a new distribution channel is introduced;
+- a security incident, vulnerability report or penetration test finding (E13);
+- before every release candidate (E14), and at least once a year.

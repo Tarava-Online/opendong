@@ -1,6 +1,6 @@
 # Open Dong (دونگینو) — product spec and epic plan
 
-Status: **DRAFT** (2026-11-24). Nothing is built yet.
+Status: **APPROVED for E0** (2026-11-24). Later epics may refine it.
 The UI follows the project's design mockup ("Dongino" design system); any number or formula
 shown in the mockup is illustrative only — this spec wins.
 
@@ -146,7 +146,7 @@ Repo and supply chain
   gitleaks pre-commit hook + gitleaks CLI in CI.
 - `SECURITY.md` with private vulnerability reporting; `CODEOWNERS`; branch ruleset on
   `main` (PR required, no force push, required status checks).
-- Third-party GitHub Actions pinned to a full commit SHA; workflow `permissions:` set to
+- Only GitHub-owned actions (`actions/*`), each pinned to a full commit SHA (org policy); workflow `permissions:` set to
   least privilege; no `pull_request_target`; release secrets only in a protected
   environment used by tag-triggered workflows.
 - Pinned dependencies with lock files; Dependabot alerts + osv-scanner; Semgrep, Bandit,
@@ -203,11 +203,10 @@ MVP = E0–E6 + E13 subset (usable for a real gathering). Then E8, E9, E7, E10, 
 
 ## 8. Open decisions (recommended answer first)
 
-- D2 Licence: AGPL-3.0-or-later for the whole monorepo. (alt: GPL-3.0 app + AGPL server; Apache-2.0)
 - D4 Settlement scope: net across the whole group ledger, per-event dong shown as breakdown. (alt: settle each event separately)
 - D5 Payment confirmation: recipient confirms; creditor-entered personal debts need debtor acceptance.
-- D6 Push: UnifiedPush (ntfy) in `foss` + FCM in `play`. (alt: FCM only)
 - D9 Chat encryption: TLS + encryption at rest in v1; end-to-end encryption later.
 - D10 Distribution: GitHub Releases + F-Droid (`foss`) + Bazaar/Myket; Google Play later (SMS policy).
 
 Decided: repo and GitHub org `opendong`; product name دونگینو / Dongino; CI on GitHub Actions.
+Decided 2026-11-24: D1 applicationId `io.github.opendong.dongino` for both flavors (debug builds add the `.debug` suffix); D2 licence AGPL-3.0-or-later for the whole monorepo; D6 flavors `foss` + `play`, push per flavor: UnifiedPush (ntfy) in `foss`, FCM in `play`.
