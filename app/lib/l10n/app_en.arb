@@ -1,0 +1,9 @@
+{
+  "@@locale": "en",
+  "appName": "Dongino",
+  "navEvents": "Events",
+  "navSettlement": "Settlement & fund",
+  "navProfile": "Profile",
+  "newEvent": "New event",
+  "serverNotConfigured": "Server not configured"
+}

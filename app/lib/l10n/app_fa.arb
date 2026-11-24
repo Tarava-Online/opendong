@@ -1,0 +1,14 @@
+{
+  "@@locale": "fa",
+  "appName": "دونگینو",
+  "navEvents": "دورهمی‌ها",
+  "@navEvents": {"description": "Bottom navigation: events tab"},
+  "navSettlement": "تسویه و صندوق",
+  "@navSettlement": {"description": "Bottom navigation: settlement and fund tab"},
+  "navProfile": "پروفایل",
+  "@navProfile": {"description": "Bottom navigation: profile tab"},
+  "newEvent": "دورهمی جدید",
+  "@newEvent": {"description": "Floating action button: create a new event"},
+  "serverNotConfigured": "سرور تنظیم نشده است",
+  "@serverNotConfigured": {"description": "Debug banner shown when API_BASE_URL is empty"}
+}

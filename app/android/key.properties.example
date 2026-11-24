@@ -1,0 +1,5 @@
+# Copy to key.properties (git-ignored) and fill in real values. Never commit the real file.
+storeFile=/path/to/your-release-keystore.jks
+storePassword=<keystore-password>
+keyAlias=<key-alias>
+keyPassword=<key-password>
