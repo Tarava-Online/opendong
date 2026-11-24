@@ -88,7 +88,8 @@ the fewest transfers to settle up.
   payload carries no amounts or names — only "open event X" (content is fetched over the
   authenticated API), so a push provider never sees financial data.
 - **Maps**: flutter_map with a configurable tile URL.
-- **SMS for one-time codes**: pluggable `SmsProvider` (console provider for development).
+- **No SMS**: accounts use phone number + password without verification; a recovery code
+  replaces SMS reset (ADR-0002, decided 2026-11-24).
 - **CI**: GitHub Actions (tests, scanners, debug APK); `tool/ci.sh` runs the same gates
   locally.
 
@@ -155,10 +156,11 @@ Repo and supply chain
 - Commits use the GitHub noreply address.
 
 Auth (E1)
-- Sign-up and password reset verify phone ownership with a one-time code. Login = phone +
-  password.
-- Argon2id password hashes; per-phone and per-IP rate limits and progressive lockout;
-  generic error messages (no account enumeration).
+- Sign-up = phone number (any valid number, **not verified**, no SMS) + password. Login =
+  phone + password. Password reset uses a one-time recovery code shown at sign-up
+  (ADR-0002, decided 2026-11-24).
+- Argon2id password and recovery-code hashes; per-phone and per-IP rate limits and
+  progressive lockout; generic login errors (sign-up reveals a taken number: accepted).
 - Access token 10 min (JWT, EdDSA) + rotating refresh token bound to a device id; reuse of
   an old refresh token revokes the whole family; "log out other devices".
 - Saving credentials = Android Autofill / Credential Manager hints on the login form; the app
@@ -184,7 +186,7 @@ Authorization and privacy (E3, E13)
 | Epic | Scope | Depends on |
 | --- | --- | --- |
 | E0 Foundation & OSS security baseline | repo hygiene, licence, ADRs, threat model, CI, flavors, design tokens, release signing | — |
-| E1 Auth & profile | phone+password, OTP, tokens, autofill, change password, profile, delete/export | E0 |
+| E1 Auth & profile | phone+password (no SMS), recovery code, tokens, autofill, change password, profile, delete/export | E0 |
 | E2 Groups, households, members | groups, invites, households, dependents, weights | E1 |
 | E3 Events & attendance | create/edit, attendees, guests, location, lifecycle (cancel/finalize), visibility | E2 |
 | E4 Expenses & receipts | multi-payer, lump/itemised, receipt images, categories | E3 |

@@ -13,7 +13,7 @@ E elevation of privilege).
 | --- | --- | --- |
 | Money ledger and fund | Postgres (server), drift/SQLCipher cache (phone) | Integrity: wrong numbers mean real debts between friends |
 | Balances, dong shares, settlement plans | Derived from the ledger | Reveals who owes whom |
-| Phone numbers | Postgres, phone cache | Identifier and PII; used for login and OTP |
+| Phone numbers | Postgres, phone cache | Identifier and PII; used for login (not verified, ADR-0002) |
 | Event media (receipts, photos, video, music) | S3-compatible object store | Private photos; receipts show spending |
 | Chat | Postgres | Private conversation |
 | Live location | Redis (last point, TTL) | Physical safety |
@@ -109,7 +109,7 @@ bank SMS (never leaves the phone), and the phone's local encryption key.
 | Read or modify traffic (I, T) | Disclosure, tampering | TLS only; Android cleartext traffic disabled | App manifest, deployment (E0, E14) | planned E0, E14 |
 | Forged server via a bad certificate on a hostile network (S) | Credential theft | Standard certificate validation; pinning not used in v1 because operators choose their own server | App (E1) | planned E1 |
 | Replay of captured tokens (S) | Session hijack | Access token 10 minutes, rotating refresh token | API (E1) | planned E1 |
-| Credential stuffing and brute force on login or OTP (S, D) | Account takeover | Argon2id, per-phone and per-IP rate limits, progressive lockout, generic errors | API (E1) | planned E1 |
+| Credential stuffing and brute force on login or recovery code (S, D) | Account takeover | Argon2id, per-phone and per-IP rate limits, progressive lockout, generic login errors, constant-time dummy hash | API (E1) | planned E1 |
 | Eavesdrop on WebSocket chat or location (I) | Disclosure | WSS only; auth on connect; subscription checks | API (E8, E10) | planned E8, E10 |
 | Intercept presigned media URLs (I) | Media leak | HTTPS object store, URLs of 5 minutes or less | Object store (E9) | planned E9 |
 
@@ -130,7 +130,9 @@ The provider (a UnifiedPush distributor or FCM) sees device tokens, timing and p
 | --- | --- |
 | No end-to-end encryption in v1: the operator can read chat, amounts and media | Accepted for v1 (spec D9: TLS and encryption at rest). E2EE reconsidered later. |
 | API URL is readable from the APK | Accepted. The URL is public by design; authorization never depends on hiding it. |
-| The OTP SMS provider sees phone numbers and codes | Accepted. Self-hosters choose the provider; a console provider exists for development. |
+| Phone numbers are not verified: anyone can register a number they do not own (ADR-0002) | Accepted. The number is a label among friends; group access is by invitation (E2), so a squatted number gains no group data. |
+| Sign-up answers 409 for a taken number, revealing that it has an account | Accepted; per-IP sign-up rate limit. Login and recovery do not reveal it. |
+| A user who loses both password and recovery code loses the account | Accepted; they create a new account and are re-invited (E2). |
 | Push provider sees metadata (timing, device token) | Accepted; content-free payloads limit it to metadata. |
 | Rooted device or malware on the phone defeats local protections | Accepted; out of scope. |
 | Group members can screenshot or forward what they legitimately see | Accepted; cannot be prevented. |
@@ -141,7 +143,7 @@ Update this document when any of these happens:
 
 - a new epic adds a data type, an endpoint class, a third-party service or a permission;
 - the auth flow, token lifetimes or RLS design change;
-- the push, SMS, map-tile or object-store provider model changes;
+- the push, map-tile or object-store provider model changes, or an SMS channel is added;
 - E2EE, a hosted service or a new distribution channel is introduced;
 - a security incident, vulnerability report or penetration test finding (E13);
 - before every release candidate (E14), and at least once a year.

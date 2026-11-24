@@ -5,6 +5,7 @@ We use the format described by Michael Nygard: one short file per decision.
 | ADR | Title | Status | Date |
 | --- | --- | --- | --- |
 | [0001](0001-architecture.md) | Architecture and technology baseline | Accepted | 2026-11-24 |
+| [0002](0002-auth-without-sms.md) | Authentication without SMS: phone + password, recovery code, rotating tokens | Accepted | 2026-11-24 |
 
 ## Adding an ADR
 

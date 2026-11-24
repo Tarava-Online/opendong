@@ -5,12 +5,30 @@ info:
   license:
     name: GNU Affero General Public License v3.0 or later
     identifier: AGPL-3.0-or-later
+  description: |
+    Single source of the Open Dong HTTP API. The server has a conformance test against this
+    file and the app's client is written from it.
+
+    An operation marked `x-opendong-status: planned` is agreed but not implemented yet; the
+    conformance test skips it and fails if the server already serves it. Remove the marker in
+    the change that implements the operation.
+
+    Errors use the `Error` body: a stable machine code in `error`, never a human sentence.
+    Request-body validation failures return 422 with FastAPI's standard `detail` list.
+    Auth design: docs/adr/0002-auth-without-sms.md.
 servers:
   - url: https://api.example.org
+tags:
+  - name: health
+  - name: auth
+    description: Sign-up, login, token refresh, recovery. No SMS or one-time codes.
+  - name: me
+    description: The signed-in user's own profile, sessions, export and deletion.
 paths:
   /healthz:
     get:
       operationId: healthz
+      tags: [health]
       summary: Liveness probe (no database access)
       responses:
         "200":
@@ -27,6 +45,7 @@ paths:
   /readyz:
     get:
       operationId: readyz
+      tags: [health]
       summary: Readiness probe (checks the database)
       responses:
         "200":
@@ -51,3 +70,609 @@ paths:
                   status:
                     type: string
                     const: unavailable
+
+  # ---------------------------------------------------------------- auth (no bearer token)
+  /v1/auth/signup:
+    post:
+      operationId: authSignup
+      x-opendong-status: planned
+      tags: [auth]
+      summary: Create an account with phone number and password
+      description: |
+        The phone number is not verified (no SMS). The response carries a one-time recovery
+        code; the app must show it once and ask the user to keep it. It is the only way to
+        reset a forgotten password. A taken number answers 409 (this reveals that the number
+        has an account; accepted, see ADR-0002) and is rate limited per IP.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [phone, password, display_name, device]
+              properties:
+                phone: { $ref: "#/components/schemas/PhoneInput" }
+                password: { $ref: "#/components/schemas/NewPassword" }
+                display_name: { $ref: "#/components/schemas/DisplayName" }
+                device: { $ref: "#/components/schemas/DeviceInfo" }
+      responses:
+        "201":
+          description: Account and first session created.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tokens, user, recovery_code]
+                properties:
+                  tokens: { $ref: "#/components/schemas/TokenPair" }
+                  user: { $ref: "#/components/schemas/Me" }
+                  recovery_code: { $ref: "#/components/schemas/RecoveryCode" }
+        "400": { $ref: "#/components/responses/BadInput" }
+        "409":
+          description: "`phone_unavailable`: the number already has an account."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/auth/login:
+    post:
+      operationId: authLogin
+      x-opendong-status: planned
+      tags: [auth]
+      summary: Log in with phone number and password
+      description: |
+        A wrong password, an unknown number and a deleted account all answer the same 401
+        `invalid_credentials` in about the same time. Repeated failures lock the number
+        progressively (429). A login on a device that already has a session replaces it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [phone, password, device]
+              properties:
+                phone: { $ref: "#/components/schemas/PhoneInput" }
+                password: { $ref: "#/components/schemas/PasswordInput" }
+                device: { $ref: "#/components/schemas/DeviceInfo" }
+      responses:
+        "200":
+          description: Logged in.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tokens, user]
+                properties:
+                  tokens: { $ref: "#/components/schemas/TokenPair" }
+                  user: { $ref: "#/components/schemas/Me" }
+        "401": { $ref: "#/components/responses/InvalidCredentials" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/auth/refresh:
+    post:
+      operationId: authRefresh
+      x-opendong-status: planned
+      tags: [auth]
+      summary: Exchange a refresh token for a new token pair (rotation)
+      description: |
+        Every refresh token works once. Presenting a used token revokes the whole session
+        (token family), except within a 30-second grace window from the same device, which
+        rotates again (lost-response retry). The app must run at most one refresh at a time.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [refresh_token, device_id]
+              properties:
+                refresh_token: { type: string, minLength: 1, maxLength: 128 }
+                device_id: { type: string, format: uuid }
+      responses:
+        "200":
+          description: New token pair.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tokens]
+                properties:
+                  tokens: { $ref: "#/components/schemas/TokenPair" }
+        "401":
+          description: "`invalid_token`: unknown, expired, reused, revoked or wrong device. Log in again."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/auth/recover:
+    post:
+      operationId: authRecover
+      x-opendong-status: planned
+      tags: [auth]
+      summary: Set a new password with the recovery code
+      description: |
+        Succeeds only with the current recovery code. On success every other session is
+        revoked, a session for this device is created and a NEW recovery code is returned
+        (the old one stops working). Failures share the login lockout of the number.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [phone, recovery_code, new_password, device]
+              properties:
+                phone: { $ref: "#/components/schemas/PhoneInput" }
+                recovery_code: { type: string, minLength: 1, maxLength: 64 }
+                new_password: { $ref: "#/components/schemas/NewPassword" }
+                device: { $ref: "#/components/schemas/DeviceInfo" }
+      responses:
+        "200":
+          description: Password changed and logged in.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tokens, user, recovery_code]
+                properties:
+                  tokens: { $ref: "#/components/schemas/TokenPair" }
+                  user: { $ref: "#/components/schemas/Me" }
+                  recovery_code: { $ref: "#/components/schemas/RecoveryCode" }
+        "400": { $ref: "#/components/responses/BadInput" }
+        "401": { $ref: "#/components/responses/InvalidCredentials" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/auth/logout:
+    post:
+      operationId: authLogout
+      x-opendong-status: planned
+      tags: [auth]
+      summary: Revoke the current session
+      security: [{ bearerAuth: [] }]
+      responses:
+        "204": { description: Session revoked. }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+
+  # ---------------------------------------------------------------- me (bearer token)
+  /v1/me:
+    get:
+      operationId: meGet
+      x-opendong-status: planned
+      tags: [me]
+      summary: The signed-in user's profile
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Profile.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+    patch:
+      operationId: meUpdate
+      x-opendong-status: planned
+      tags: [me]
+      summary: Change display name and the account that receives payments
+      description: |
+        Only the fields present change; `null` clears `payment_card` or `iban`. Until the
+        ledger exists (E5) these fields are visible only to the user themself.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                display_name: { $ref: "#/components/schemas/DisplayName" }
+                payment_card:
+                  description: 16-digit Iranian bank card number (Luhn checked). Persian digits, spaces and dashes are accepted.
+                  type: [string, "null"]
+                  maxLength: 32
+                iban:
+                  description: Iranian IBAN (Sheba), "IR" + 24 digits, ISO 13616 check. Spaces accepted.
+                  type: [string, "null"]
+                  maxLength: 40
+      responses:
+        "200":
+          description: Updated profile.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "400": { $ref: "#/components/responses/BadInput" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /v1/me/avatar:
+    put:
+      operationId: meAvatarPut
+      x-opendong-status: planned
+      tags: [me]
+      summary: Upload or replace the profile photo
+      description: |
+        JPEG, PNG or WebP, at most 5 MiB, detected from the content (not the file name or
+        header). The server re-encodes it (max 512 px, all metadata incl. EXIF/GPS removed)
+        and stores it under a random key.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        "200":
+          description: Updated profile with the new `avatar_url`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "400": { $ref: "#/components/responses/BadInput" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "413":
+          description: "`too_large`: more than 5 MiB."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      operationId: meAvatarDelete
+      x-opendong-status: planned
+      tags: [me]
+      summary: Remove the profile photo
+      security: [{ bearerAuth: [] }]
+      responses:
+        "204": { description: Removed (also when there was none). }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+  /v1/me/password:
+    post:
+      operationId: mePasswordChange
+      x-opendong-status: planned
+      tags: [me]
+      summary: Change password (current password required)
+      description: Every other session is revoked; the current one stays.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [current_password, new_password]
+              properties:
+                current_password: { $ref: "#/components/schemas/PasswordInput" }
+                new_password: { $ref: "#/components/schemas/NewPassword" }
+      responses:
+        "204": { description: Changed. }
+        "400": { $ref: "#/components/responses/BadInput" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/WrongPassword" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/me/recovery-code:
+    post:
+      operationId: meRecoveryCodeRegenerate
+      x-opendong-status: planned
+      tags: [me]
+      summary: Issue a new recovery code (the old one stops working)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [password]
+              properties:
+                password: { $ref: "#/components/schemas/PasswordInput" }
+      responses:
+        "200":
+          description: New recovery code, shown once.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [recovery_code]
+                properties:
+                  recovery_code: { $ref: "#/components/schemas/RecoveryCode" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/WrongPassword" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/me/sessions:
+    get:
+      operationId: meSessionsList
+      x-opendong-status: planned
+      tags: [me]
+      summary: Active sessions (one per device)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Active sessions, newest activity first.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Session" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+  /v1/me/sessions/{session_id}:
+    delete:
+      operationId: meSessionRevoke
+      x-opendong-status: planned
+      tags: [me]
+      summary: Revoke one session ("log out that device")
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "204": { description: Revoked. Revoking the current session logs this device out. }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404":
+          description: "`not_found`: no such active session of this user (also for other users' ids)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/me/sessions/revoke-others:
+    post:
+      operationId: meSessionsRevokeOthers
+      x-opendong-status: planned
+      tags: [me]
+      summary: Log out every other device
+      security: [{ bearerAuth: [] }]
+      responses:
+        "204": { description: Every session except the current one is revoked. }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+  /v1/me/export:
+    get:
+      operationId: meExport
+      x-opendong-status: planned
+      tags: [me]
+      summary: Download all of the user's own data as JSON
+      description: |
+        Sent with `Content-Disposition: attachment`. Later epics add their data under new
+        top-level keys; `format_version` changes only on incompatible changes. Never contains
+        password or recovery hashes, tokens or other users' personal data.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Export document.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExportDocument" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/me/delete:
+    post:
+      operationId: meDelete
+      x-opendong-status: planned
+      tags: [me]
+      summary: Delete the account (password required)
+      description: |
+        Anonymises the user: phone, name, photo, card, IBAN and credentials are erased, every
+        session is revoked, and the number becomes free again. The row stays so group
+        ledgers stay balanced (shown as "deleted member"). From E5 on, a non-zero balance
+        answers 409 `balance_not_zero` unless `confirm_balance` is true.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [password]
+              properties:
+                password: { $ref: "#/components/schemas/PasswordInput" }
+                confirm_balance: { type: boolean, default: false }
+      responses:
+        "204": { description: Deleted. The tokens of this device stop working. }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/WrongPassword" }
+        "409":
+          description: "`balance_not_zero`: the user still owes or is owed money (E5)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Access token from TokenPair (EdDSA JWT, 10 minutes). A revoked session's token is refused at once.
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          description: |
+            Stable code. Auth and profile codes: invalid_phone, weak_password,
+            invalid_display_name, invalid_card, invalid_iban, unsupported_image, too_large,
+            phone_unavailable, invalid_credentials, wrong_password, invalid_token,
+            unauthenticated, not_found, rate_limited, balance_not_zero, unavailable.
+          examples: [invalid_credentials]
+    PhoneInput:
+      description: |
+        Any valid phone or mobile number. Local Iranian forms ("0912…", "912…") and Persian
+        or Arabic-Indic digits are accepted; the server stores and returns E.164 ("+98912…").
+        Invalid numbers answer 400 `invalid_phone`.
+      type: string
+      minLength: 3
+      maxLength: 32
+    PasswordInput:
+      description: A password being checked. Never logged.
+      type: string
+      minLength: 1
+      maxLength: 128
+    NewPassword:
+      description: |
+        8 to 128 characters (Unicode code points). Must not equal the phone number's digits.
+        Breaks of these rules answer 400 `weak_password`.
+      type: string
+      minLength: 1
+      maxLength: 512
+    DisplayName:
+      description: 1 to 64 characters after trimming, no control characters (400 `invalid_display_name`).
+      type: string
+      minLength: 1
+      maxLength: 256
+    RecoveryCode:
+      description: |
+        100-bit code in Crockford base32, five groups of four: "7KQ2-M9XD-1F4A-ZPRT-0WEB".
+        Input is case-insensitive; dashes and spaces are ignored; O reads as 0, I and L as 1.
+      type: string
+      pattern: "^[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4}){4}$"
+    DeviceInfo:
+      type: object
+      additionalProperties: false
+      required: [device_id, name, platform]
+      properties:
+        device_id:
+          description: Random UUID the app creates once per install and keeps in secure storage.
+          type: string
+          format: uuid
+        name:
+          description: Human label shown in the session list, e.g. the phone model. 1 to 64 characters.
+          type: string
+          minLength: 1
+          maxLength: 64
+        platform:
+          type: string
+          enum: [android]
+    TokenPair:
+      type: object
+      required: [access_token, token_type, expires_in, refresh_token, refresh_expires_in]
+      properties:
+        access_token: { type: string }
+        token_type: { type: string, const: Bearer }
+        expires_in: { type: integer, description: Seconds (600). }
+        refresh_token:
+          type: string
+          description: Opaque, starts with "odr1_". Keep only in Keystore-backed secure storage.
+        refresh_expires_in: { type: integer, description: Seconds until the refresh token expires if unused (30 days). }
+    Me:
+      type: object
+      required: [id, phone, display_name, avatar_url, payment_card, iban, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        phone: { type: string, description: E.164 }
+        display_name: { type: string }
+        avatar_url:
+          type: [string, "null"]
+          format: uri
+          description: Presigned URL valid for at most 5 minutes; fetch again via GET /v1/me when it expires.
+        payment_card: { type: [string, "null"], description: 16 ASCII digits. }
+        iban: { type: [string, "null"], description: '"IR" + 24 ASCII digits.' }
+        created_at: { type: string, format: date-time }
+    Session:
+      type: object
+      required: [id, device_name, platform, created_at, last_seen_at, current]
+      properties:
+        id: { type: string, format: uuid }
+        device_name: { type: string }
+        platform: { type: string, enum: [android] }
+        created_at: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+        current: { type: boolean, description: True for the session that made this request. }
+    ExportDocument:
+      type: object
+      required: [format_version, exported_at, user, sessions]
+      properties:
+        format_version: { type: integer, const: 1 }
+        exported_at: { type: string, format: date-time }
+        user:
+          type: object
+          required: [id, phone, display_name, has_avatar, payment_card, iban, created_at, password_changed_at]
+          properties:
+            id: { type: string, format: uuid }
+            phone: { type: string }
+            display_name: { type: string }
+            has_avatar: { type: boolean }
+            payment_card: { type: [string, "null"] }
+            iban: { type: [string, "null"] }
+            created_at: { type: string, format: date-time }
+            password_changed_at: { type: string, format: date-time }
+        sessions:
+          type: array
+          items:
+            type: object
+            required: [device_name, platform, created_at, last_seen_at, revoked_at]
+            properties:
+              device_name: { type: string }
+              platform: { type: string }
+              created_at: { type: string, format: date-time }
+              last_seen_at: { type: string, format: date-time }
+              revoked_at: { type: [string, "null"], format: date-time }
+
+  responses:
+    BadInput:
+      description: Semantic input error; `error` is one of the input codes of `Error`.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    ValidationFailed:
+      description: Request body does not match the schema (FastAPI `detail` list).
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [detail]
+            properties:
+              detail: { type: array, items: { type: object } }
+    InvalidCredentials:
+      description: "`invalid_credentials`: same answer for unknown number, wrong password or code, deleted account."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    WrongPassword:
+      description: "`wrong_password`: the signed-in user's password confirmation is wrong (counts toward lockout)."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthenticated:
+      description: "`unauthenticated`: missing, invalid or expired access token, or the session was revoked. Refresh, then retry once."
+      headers:
+        WWW-Authenticate:
+          schema: { type: string }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    RateLimited:
+      description: "`rate_limited`: too many attempts. Wait `Retry-After` seconds."
+      headers:
+        Retry-After:
+          schema: { type: integer }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unavailable:
+      description: "`unavailable`: a dependency (rate-limit store, object store) is down; the request was not processed."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
