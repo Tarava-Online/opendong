@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Pre-commit hook: scan staged changes for secrets with gitleaks.
+# Enable once per clone: git config core.hooksPath tool/git-hooks
+set -euo pipefail
+
+repo_root="$(git rev-parse --show-toplevel)"
+cd "$repo_root"
+
+if ! command -v gitleaks >/dev/null 2>&1; then
+  echo "pre-commit: gitleaks is not installed; install it (https://github.com/gitleaks/gitleaks) and commit again." >&2
+  exit 1
+fi
+
+echo "pre-commit: scanning staged changes with gitleaks (.gitleaks.toml)" >&2
+gitleaks git --staged --redact --no-banner --config .gitleaks.toml
+
+if [ -f .gitleaks.local.toml ]; then
+  echo "pre-commit: scanning staged changes with gitleaks (.gitleaks.local.toml)" >&2
+  gitleaks git --staged --redact --no-banner --config .gitleaks.local.toml
+fi

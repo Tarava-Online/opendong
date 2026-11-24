@@ -1,0 +1,59 @@
+# Contributing
+
+Thank you for helping with Open Dong. This file explains how to set up a development
+environment and how changes are reviewed.
+
+## Development setup
+
+The app (`app/`) and the server (`server/`) have their own READMEs with setup steps. They
+are added in later epics. Until then, the repository only holds the spec, the API contract
+and the tooling.
+
+## Developer Certificate of Origin (DCO)
+
+We use the Developer Certificate of Origin instead of a contributor licence agreement. By
+signing off a commit, you certify that you wrote the change or have the right to submit it
+under the project's licence. The full text is at
+<https://developercertificate.org>.
+
+Sign off every commit with `-s`:
+
+```sh
+git commit -s -m "feat: add group ledger view"
+```
+
+This adds a `Signed-off-by:` line with your name and email address.
+
+## Commit messages and pull requests
+
+- Use [Conventional Commits](https://www.conventionalcommits.org): `feat:`, `fix:`,
+  `docs:`, `chore:`, `test:`, `ci:`, `refactor:`.
+- Keep one pull request per change. A change should be small enough to review in one sitting.
+- We squash-merge pull requests, so the pull request title becomes the commit message on
+  `main`. Write it as a Conventional Commit.
+
+## Git hooks and secret scanning
+
+Enable the shared pre-commit hook once per clone:
+
+```sh
+git config core.hooksPath tool/git-hooks
+```
+
+The hook runs [gitleaks](https://github.com/gitleaks/gitleaks) on staged changes. Install
+gitleaks first. CI runs the same checks.
+
+## Secrets and deployment details
+
+Never commit secrets or deployment details. That includes hosts, domains, server paths,
+API keys, signing keys and provider credentials. Put them in untracked env files (for
+example `env.<name>.json`, which is ignored by git) or in CI secrets. Use placeholders such
+as `https://api.example.org` in examples and documentation.
+
+Private gitleaks patterns can go in `.gitleaks.local.toml`, which is ignored by git and
+is also checked by the hook when it exists.
+
+## Money
+
+Money is stored as integer minor units only (for example, rials or cents as an integer).
+Never use floating-point numbers for amounts, shares or balances.

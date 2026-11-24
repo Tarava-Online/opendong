@@ -17,3 +17,21 @@ env.*.json
 docs/github-setup.md
 ops/
 *.private.md
+.gitleaks.local.toml
+*.p12
+*.pem
+*.key
+local.properties
+# IDE and OS files
+.idea/
+.vscode/
+*.iml
+.DS_Store
+# test, lint and coverage caches
+coverage/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+# Android build outputs
+*.apk
+*.aab

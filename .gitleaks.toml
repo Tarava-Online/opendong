@@ -1,0 +1,4 @@
+title = "Open Dong gitleaks configuration"
+
+[extend]
+useDefault = true
