@@ -1,0 +1,236 @@
+import 'package:device_info_plus/device_info_plus.dart';
+import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../api/api_error.dart';
+import '../api/api_models.dart';
+import '../api/auth_api.dart';
+import '../api/auth_interceptor.dart';
+import '../config/app_config.dart';
+import 'session_store.dart';
+
+final secureKeyValueStoreProvider = Provider<SecureKeyValueStore>(
+  (ref) => const FlutterSecureKeyValueStore(),
+);
+
+final sessionStoreProvider = Provider<SessionStore>(
+  (ref) => SessionStore(ref.watch(secureKeyValueStoreProvider)),
+);
+
+/// The label shown in the user's session list: the phone model, 1..64 chars.
+final deviceNameProvider = Provider<Future<String> Function()>((ref) {
+  return () async {
+    var name = '';
+    try {
+      name = (await DeviceInfoPlugin().androidInfo).model.trim();
+    } on Object {
+      // Fall through to the generic label.
+    }
+    if (name.isEmpty) name = 'Android';
+    return name.length > 64 ? name.substring(0, 64) : name;
+  };
+});
+
+final dioProvider = Provider<Dio>((ref) {
+  final dio = Dio(
+    BaseOptions(
+      baseUrl: AppConfig.apiBaseUrl,
+      connectTimeout: const Duration(seconds: 15),
+      receiveTimeout: const Duration(seconds: 30),
+      sendTimeout: const Duration(seconds: 30),
+      responseType: ResponseType.json,
+      headers: {'Accept': 'application/json'},
+    ),
+  );
+  ref.onDispose(dio.close);
+  return dio;
+});
+
+final authApiProvider = Provider<AuthApi>((ref) {
+  final dio = ref.watch(dioProvider);
+  final api = AuthApi(dio);
+  dio.interceptors.add(
+    AuthInterceptor(
+      dio: dio,
+      session: ref.watch(sessionStoreProvider),
+      refresh: (refreshToken, deviceId) =>
+          api.refresh(refreshToken: refreshToken, deviceId: deviceId),
+      onSessionExpired: () {
+        ref.read(authControllerProvider.notifier).sessionExpired();
+      },
+    ),
+  );
+  return api;
+});
+
+enum AuthStatus { unknown, signedOut, signedIn }
+
+/// In-memory auth state. The profile (including the email) is never persisted.
+class AuthState {
+  const AuthState._(this.status, {this.user, this.profileFailed = false});
+
+  const AuthState.unknown() : this._(AuthStatus.unknown);
+  const AuthState.signedOut() : this._(AuthStatus.signedOut);
+  const AuthState.signedIn({Me? user, bool profileFailed = false})
+    : this._(AuthStatus.signedIn, user: user, profileFailed: profileFailed);
+
+  final AuthStatus status;
+
+  /// Null while the profile has not been fetched yet (e.g. offline start).
+  final Me? user;
+
+  /// The last attempt to fetch the profile failed; the user can retry.
+  final bool profileFailed;
+
+  /// Signed in, but whether the email step is done is not known yet: the shell
+  /// stays closed until the profile has been loaded.
+  bool get needsProfile => status == AuthStatus.signedIn && user == null;
+
+  /// The app enforces the email step: a loaded profile without a verified
+  /// email must complete it before anything else.
+  bool get needsEmail => status == AuthStatus.signedIn && user != null && user!.email == null;
+}
+
+final authControllerProvider = NotifierProvider<AuthController, AuthState>(
+  AuthController.new,
+);
+
+class AuthController extends Notifier<AuthState> {
+  AuthApi get _api => ref.read(authApiProvider);
+  SessionStore get _session => ref.read(sessionStoreProvider);
+
+  Future<void>? _profileLoad;
+
+  @override
+  AuthState build() {
+    Future.microtask(_bootstrap);
+    return const AuthState.unknown();
+  }
+
+  /// A stored refresh token means "signed in": the access token is fetched
+  /// lazily by the interceptor on the first 401. Offline start stays signed in,
+  /// but waits for the profile before the app opens.
+  Future<void> _bootstrap() async {
+    final refreshToken = await _session.readRefreshToken();
+    if (!ref.mounted) return;
+    if (refreshToken == null) {
+      state = const AuthState.signedOut();
+      return;
+    }
+    state = const AuthState.signedIn();
+    await loadProfile();
+  }
+
+  /// Fetches the missing profile; calls made while one is running share it.
+  Future<void> loadProfile() =>
+      _profileLoad ??= _loadProfile().whenComplete(() => _profileLoad = null);
+
+  Future<void> _loadProfile() async {
+    if (!state.needsProfile) return;
+    final generation = _session.generation;
+    bool isCurrent() =>
+        ref.mounted && state.needsProfile && generation == _session.generation;
+    state = const AuthState.signedIn();
+    try {
+      final me = await _api.me();
+      if (isCurrent()) state = AuthState.signedIn(user: me);
+    } on ApiException {
+      // invalid_token already moved us to signed-out via sessionExpired();
+      // anything else (offline, 503) keeps the stored session.
+      if (isCurrent()) state = const AuthState.signedIn(profileFailed: true);
+    }
+  }
+
+  Future<DeviceInfo> _device() async => DeviceInfo(
+    deviceId: await _session.deviceId(),
+    name: await ref.read(deviceNameProvider)(),
+  );
+
+  Future<void> login({required String phone, required String password}) async {
+    final result = await _api.login(
+      phone: phone,
+      password: password,
+      device: await _device(),
+    );
+    await _start(result);
+  }
+
+  Future<void> signup({
+    required String phone,
+    required String displayName,
+    required String password,
+  }) async {
+    final result = await _api.signup(
+      phone: phone,
+      password: password,
+      displayName: displayName,
+      device: await _device(),
+    );
+    await _start(result);
+  }
+
+  /// Step 1 of a password reset: ask for the emailed code. The server answers
+  /// the same for every number.
+  Future<void> recoverRequest({required String phone}) =>
+      _api.recoverRequest(phone: phone);
+
+  /// Step 2: set the new password with the emailed [code]; signs the user in.
+  Future<void> recover({
+    required String phone,
+    required String code,
+    required String newPassword,
+  }) async {
+    final result = await _api.recover(
+      phone: phone,
+      code: code,
+      newPassword: newPassword,
+      device: await _device(),
+    );
+    await _start(result);
+  }
+
+  Future<void> _start(AuthResult result) async {
+    await _session.saveTokens(result.tokens);
+    state = AuthState.signedIn(user: result.user);
+  }
+
+  /// Sends a verification code to [email]; the profile then shows it as
+  /// `pending_email`.
+  Future<void> setEmail(String email, {required String currentPassword}) async {
+    final me = await _api.setEmail(email: email, currentPassword: currentPassword);
+    _updateUser(me);
+  }
+
+  /// Confirms the pending email. On success the router lets the user in.
+  Future<void> verifyEmail(String code) async {
+    final me = await _api.verifyEmail(code: code);
+    _updateUser(me);
+  }
+
+  void _updateUser(Me me) {
+    if (ref.mounted && state.status == AuthStatus.signedIn) {
+      state = AuthState.signedIn(user: me);
+    }
+  }
+
+  /// Revokes the session on the server (best effort) and clears it locally.
+  ///
+  /// A token refresh still in flight is ignored rather than waited for:
+  /// [SessionStore] stops persisting as soon as logout starts, and clearing the
+  /// session makes any later result stale.
+  Future<void> logout() async {
+    final session = _session..beginLogout();
+    try {
+      await _api.logout();
+    } on ApiException {
+      // The local session is cleared either way.
+    }
+    await session.clearSession();
+    if (ref.mounted) state = const AuthState.signedOut();
+  }
+
+  /// Called by the interceptor when the refresh token was rejected.
+  void sessionExpired() {
+    if (ref.mounted) state = const AuthState.signedOut();
+  }
+}

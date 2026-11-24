@@ -10,5 +10,82 @@
   "newEvent": "دورهمی جدید",
   "@newEvent": {"description": "Floating action button: create a new event"},
   "serverNotConfigured": "سرور تنظیم نشده است",
-  "@serverNotConfigured": {"description": "Debug banner shown when API_BASE_URL is empty"}
+  "@serverNotConfigured": {"description": "Debug banner shown when API_BASE_URL is empty"},
+
+  "authTagline": "مدیریت شفاف دونگ و هزینه‌های دورهمی",
+  "@authTagline": {"description": "Login screen subtitle under the app name"},
+  "phoneLabel": "شماره تلفن یا موبایل",
+  "@phoneLabel": {"description": "Phone field label; landlines are allowed"},
+  "passwordLabel": "رمز عبور",
+  "newPasswordLabel": "رمز عبور جدید",
+  "confirmPasswordLabel": "تکرار رمز عبور",
+  "displayNameLabel": "نام نمایشی",
+  "@displayNameLabel": {"description": "Name friends see in events"},
+  "showPassword": "نمایش رمز عبور",
+  "hidePassword": "پنهان کردن رمز عبور",
+  "saveCredentialsOnDevice": "ذخیره شماره موبایل و رمز عبور در این دستگاه",
+  "@saveCredentialsOnDevice": {"description": "Login checkbox: lets Android offer to save the credentials"},
+  "loginButton": "ورود به دونگینو",
+  "forgotPassword": "فراموشی رمز عبور",
+  "createAccount": "ساخت حساب جدید",
+  "authFooterNote": "نسخه متن‌باز اندروید • داده‌های هر برنامه فقط برای حاضرین قابل مشاهده است",
+
+  "signupTitle": "ساخت حساب جدید",
+  "signupButton": "ساخت حساب",
+  "signupPhoneNote": "شماره‌ات تأیید نمی‌شود؛ دوستانت فقط با آن تو را می‌شناسند.",
+  "@signupPhoneNote": {"description": "Sign-up hint: the phone number is not verified (no SMS)"},
+
+  "recoverTitle": "بازیابی رمز عبور",
+  "recoverRequestIntro": "شماره‌ای را که با آن ثبت‌نام کردی وارد کن تا کد بازیابی به ایمیل تأییدشده‌ات فرستاده شود.",
+  "sendResetCode": "ارسال کد",
+  "recoverNeutral": "اگر این شماره ایمیل تأییدشده داشته باشد، کد ۶ رقمی به آن فرستاده شد",
+  "@recoverNeutral": {"description": "Shown after a reset request for ANY number; must never claim the mail was sent"},
+  "recoverButton": "تغییر رمز عبور",
+  "codeLabel": "کد ۶ رقمی",
+
+  "emailSetupTitle": "تأیید ایمیل",
+  "emailSetupExplain": "برای بازیابی رمز عبور، کد به این ایمیل فرستاده می‌شود",
+  "emailLabel": "ایمیل",
+  "currentPasswordLabel": "رمز عبور فعلی",
+  "sendCodeButton": "ارسال کد تأیید",
+  "emailCodeSentTo": "کد ۶ رقمی به {email} فرستاده شد",
+  "@emailCodeSentTo": {"placeholders": {"email": {"type": "String"}}},
+  "verifyButton": "تأیید",
+  "resendCode": "ارسال دوباره",
+  "resendCodeIn": "ارسال دوباره ({seconds} ثانیه)",
+  "@resendCodeIn": {
+    "description": "Disabled resend button during the 60 s countdown",
+    "placeholders": {"seconds": {"type": "int", "format": "decimalPattern"}}
+  },
+  "changeEmail": "تغییر ایمیل",
+  "exitAccount": "خروج",
+
+  "profileLoading": "در حال دریافت پروفایل",
+  "profileLoadFailed": "پروفایل دریافت نشد؛ اینترنت را بررسی کن و دوباره امتحان کن",
+  "retryButton": "تلاش دوباره",
+
+  "logout": "خروج از حساب",
+
+  "fieldRequired": "این فیلد الزامی است",
+  "passwordLengthError": "رمز عبور باید بین ۸ تا ۱۲۸ نویسه باشد",
+  "passwordMismatch": "تکرار رمز عبور با رمز عبور یکی نیست",
+
+  "errorInvalidPhone": "شماره واردشده معتبر نیست",
+  "errorWeakPassword": "رمز عبور پذیرفته نشد؛ باید ۸ تا ۱۲۸ نویسه باشد و برابر شماره‌ات نباشد",
+  "errorInvalidDisplayName": "نام نمایشی معتبر نیست؛ ۱ تا ۶۴ نویسه بدون نویسه‌های کنترلی",
+  "errorInvalidEmail": "این ایمیل معتبر نیست",
+  "errorInvalidCode": "کد واردشده درست نیست یا منقضی شده است؛ کد جدید بگیر",
+  "errorPhoneUnavailable": "برای این شماره قبلاً حساب ساخته شده است",
+  "errorInvalidCredentials": "اطلاعات واردشده درست نیست؛ شماره، رمز عبور یا کد را بررسی کن",
+  "errorWrongPassword": "رمز عبور درست نیست",
+  "errorInvalidToken": "نشست شما پایان یافته است؛ دوباره وارد شو",
+  "errorRateLimited": "تلاش‌های زیاد؛ {seconds} ثانیه دیگر دوباره امتحان کن",
+  "@errorRateLimited": {
+    "description": "429 rate_limited with a Retry-After header",
+    "placeholders": {"seconds": {"type": "int", "format": "decimalPattern"}}
+  },
+  "errorRateLimitedNoWait": "تلاش‌های زیاد؛ کمی بعد دوباره امتحان کن",
+  "errorUnavailable": "سرویس موقتاً در دسترس نیست؛ کمی بعد دوباره امتحان کن",
+  "errorNetwork": "ارتباط با سرور برقرار نشد؛ اینترنت را بررسی کن",
+  "errorUnknown": "خطایی رخ داد؛ دوباره امتحان کن"
 }
