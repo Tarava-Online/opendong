@@ -43,6 +43,28 @@ git config core.hooksPath tool/git-hooks
 The hook runs [gitleaks](https://github.com/gitleaks/gitleaks) on staged changes. Install
 gitleaks first. CI runs the same checks.
 
+## CI
+
+GitHub Actions runs five gates: `secrets` (gitleaks on the full history), `server` (ruff,
+pytest, bandit, pip-audit, semgrep), `deps` (osv-scanner on the lock files), `app`
+(`flutter analyze` and `flutter test`) and, on `main` only, `apk` (a debug build). Each job
+calls `tool/ci.sh`, so you can run exactly the same gates locally:
+
+```sh
+export OPENDONG_TEST_DATABASE_URL='postgresql+asyncpg://<user>:<password>@127.0.0.1:<port>/<name>_test'
+tool/ci.sh all          # secrets, server, deps, app
+tool/ci.sh server       # a single gate
+tool/ci.sh all --apk    # also build the debug APK
+```
+
+The script prints a summary table and exits non-zero if any gate failed. It does not start
+a database for you: the server tests need a disposable local Postgres (see
+`server/README.md`). Flutter is taken from `PATH` or `$FLUTTER_ROOT/bin`;
+`tool/install/flutter.sh` installs the pinned SDK. gitleaks and osv-scanner are downloaded
+on first use by `tool/install/*.sh`, which verify a pinned SHA-256 before installing.
+Semgrep needs network access and is skipped with a warning when offline
+(`CI_SKIP_SEMGREP=1` skips it explicitly).
+
 ## Secrets and deployment details
 
 Never commit secrets or deployment details. That includes hosts, domains, server paths,

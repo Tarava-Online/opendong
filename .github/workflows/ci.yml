@@ -1,0 +1,144 @@
+name: CI
+
+# Every job runs a gate of tool/ci.sh, so `tool/ci.sh all` reproduces this pipeline locally.
+# Only GitHub-owned actions are used, pinned to full commit SHAs.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secrets:
+    name: secrets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: tool/ci.sh secrets
+
+  server:
+    name: server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:16.15-alpine
+        env:
+          # Throwaway credentials for the CI-only service container.
+          POSTGRES_USER: opendong
+          POSTGRES_PASSWORD: opendong-ci
+          POSTGRES_DB: opendong_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U opendong -d opendong_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      OPENDONG_TEST_DATABASE_URL: postgresql+asyncpg://opendong:opendong-ci@127.0.0.1:5432/opendong_test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install uv
+        run: |
+          . tool/versions.env
+          python -m pip install --disable-pip-version-check "uv==${UV_VERSION}"
+      - run: tool/ci.sh server
+
+  deps:
+    name: deps
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: tool/ci.sh deps
+
+  app:
+    name: app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Cache Flutter SDK, pub cache and Gradle
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/opendong-tools/flutter-3.44.6
+            ~/.pub-cache
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: app-${{ runner.os }}-${{ hashFiles('tool/install/flutter.sh', 'app/pubspec.lock', 'app/android/gradle/wrapper/gradle-wrapper.properties', 'app/android/**/*.gradle.kts') }}
+          restore-keys: |
+            app-${{ runner.os }}-
+      - name: Install Flutter
+        run: tool/install/flutter.sh
+      - run: tool/ci.sh app
+
+  apk:
+    name: apk
+    needs: app
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Cache Flutter SDK, pub cache and Gradle
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/opendong-tools/flutter-3.44.6
+            ~/.pub-cache
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: app-${{ runner.os }}-${{ hashFiles('tool/install/flutter.sh', 'app/pubspec.lock', 'app/android/gradle/wrapper/gradle-wrapper.properties', 'app/android/**/*.gradle.kts') }}
+          restore-keys: |
+            app-${{ runner.os }}-
+      - name: Install Flutter
+        run: tool/install/flutter.sh
+      - run: tool/ci.sh apk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dongino-foss-debug
+          path: app/build/app/outputs/flutter-apk/app-foss-debug.apk
+          if-no-files-found: error
+          retention-days: 3
