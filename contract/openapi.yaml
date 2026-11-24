@@ -15,13 +15,14 @@ info:
 
     Errors use the `Error` body: a stable machine code in `error`, never a human sentence.
     Request-body validation failures return 422 with FastAPI's standard `detail` list.
-    Auth design: docs/adr/0002-auth-without-sms.md.
+    Auth design: docs/adr/0002-auth-without-sms.md, password reset by email:
+    docs/adr/0003-email-recovery.md.
 servers:
   - url: https://api.example.org
 tags:
   - name: health
   - name: auth
-    description: Sign-up, login, token refresh, recovery. No SMS or one-time codes.
+    description: Sign-up, login, token refresh, password reset by email code. No SMS.
   - name: me
     description: The signed-in user's own profile, sessions, export and deletion.
 paths:
@@ -79,10 +80,12 @@ paths:
       tags: [auth]
       summary: Create an account with phone number and password
       description: |
-        The phone number is not verified (no SMS). The response carries a one-time recovery
-        code; the app must show it once and ask the user to keep it. It is the only way to
-        reset a forgotten password. A taken number answers 409 (this reveals that the number
-        has an account; accepted, see ADR-0002) and is rate limited per IP.
+        The phone number is not verified (no SMS). The new account has no email yet
+        (`user.email` is null); the app must then ask for one and verify it
+        (PUT /v1/me/email, POST /v1/me/email/verify) before anything else, because a verified
+        email is the only way to reset a forgotten password (ADR-0003). A taken number
+        answers 409 (this reveals that the number has an account; accepted, see ADR-0002)
+        and is rate limited per IP.
       requestBody:
         required: true
         content:
@@ -103,11 +106,10 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [tokens, user, recovery_code]
+                required: [tokens, user]
                 properties:
                   tokens: { $ref: "#/components/schemas/TokenPair" }
                   user: { $ref: "#/components/schemas/Me" }
-                  recovery_code: { $ref: "#/components/schemas/RecoveryCode" }
         "400": { $ref: "#/components/responses/BadInput" }
         "409":
           description: "`phone_unavailable`: the number already has an account."
@@ -193,16 +195,17 @@ paths:
         "422": { $ref: "#/components/responses/ValidationFailed" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/Unavailable" }
-  /v1/auth/recover:
+  /v1/auth/recover/request:
     post:
-      operationId: authRecover
+      operationId: authRecoverRequest
       x-opendong-status: planned
       tags: [auth]
-      summary: Set a new password with the recovery code
+      summary: Email a 6-digit password-reset code to the account's verified email
       description: |
-        Succeeds only with the current recovery code. On success every other session is
-        revoked, a session for this device is created and a NEW recovery code is returned
-        (the old one stops working). Failures share the login lockout of the number.
+        Always answers 202 with no body, in about the same time, whether or not the number
+        has an account or a verified email: the response never reveals either. When it has
+        both, a new code (valid 10 minutes, 5 tries) replaces any earlier one and is sent in
+        the background. At most 3 sends per number per hour.
       requestBody:
         required: true
         content:
@@ -210,10 +213,38 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [phone, recovery_code, new_password, device]
+              required: [phone]
               properties:
                 phone: { $ref: "#/components/schemas/PhoneInput" }
-                recovery_code: { type: string, minLength: 1, maxLength: 64 }
+      responses:
+        "202": { description: "Accepted. If the account has a verified email, a code is on its way." }
+        "400": { $ref: "#/components/responses/BadInput" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/auth/recover:
+    post:
+      operationId: authRecover
+      x-opendong-status: planned
+      tags: [auth]
+      summary: Set a new password with the emailed code
+      description: |
+        Succeeds only with the current, unexpired code from POST /v1/auth/recover/request.
+        The code works once; 5 wrong tries void it. On success every other session is
+        revoked, a session for this device is created and a notice goes to the email.
+        Wrong, expired or missing codes answer 401 `invalid_credentials` and share the
+        login lockout of the number.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [phone, code, new_password, device]
+              properties:
+                phone: { $ref: "#/components/schemas/PhoneInput" }
+                code: { $ref: "#/components/schemas/EmailCode" }
                 new_password: { $ref: "#/components/schemas/NewPassword" }
                 device: { $ref: "#/components/schemas/DeviceInfo" }
       responses:
@@ -223,11 +254,10 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [tokens, user, recovery_code]
+                required: [tokens, user]
                 properties:
                   tokens: { $ref: "#/components/schemas/TokenPair" }
                   user: { $ref: "#/components/schemas/Me" }
-                  recovery_code: { $ref: "#/components/schemas/RecoveryCode" }
         "400": { $ref: "#/components/responses/BadInput" }
         "401": { $ref: "#/components/responses/InvalidCredentials" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
@@ -365,12 +395,20 @@ paths:
         "403": { $ref: "#/components/responses/WrongPassword" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
         "429": { $ref: "#/components/responses/RateLimited" }
-  /v1/me/recovery-code:
-    post:
-      operationId: meRecoveryCodeRegenerate
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/me/email:
+    put:
+      operationId: meEmailSet
       x-opendong-status: planned
       tags: [me]
-      summary: Issue a new recovery code (the old one stops working)
+      summary: Set or change the email used for password reset (sends a code)
+      description: |
+        Stores the address as `pending_email` and emails it a 6-digit code (10 minutes,
+        5 tries); a new request replaces the earlier code. The verified `email` stays in use
+        until POST /v1/me/email/verify succeeds. When the account already has a verified
+        email, `current_password` is required (403 `wrong_password` when missing or wrong).
+        Addresses are not unique across accounts, so the answer never reveals another
+        account. At most 3 sends per user per hour.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -379,23 +417,54 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [password]
+              required: [email]
               properties:
-                password: { $ref: "#/components/schemas/PasswordInput" }
+                email: { $ref: "#/components/schemas/EmailInput" }
+                current_password: { $ref: "#/components/schemas/PasswordInput" }
       responses:
-        "200":
-          description: New recovery code, shown once.
+        "202":
+          description: Code sent; the profile now shows `pending_email`.
           content:
             application/json:
-              schema:
-                type: object
-                required: [recovery_code]
-                properties:
-                  recovery_code: { $ref: "#/components/schemas/RecoveryCode" }
+              schema: { $ref: "#/components/schemas/Me" }
+        "400": { $ref: "#/components/responses/BadInput" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/WrongPassword" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
         "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/me/email/verify:
+    post:
+      operationId: meEmailVerify
+      x-opendong-status: planned
+      tags: [me]
+      summary: Confirm the pending email with the emailed code
+      description: |
+        On success `pending_email` becomes `email`. When it replaces an earlier verified
+        address, a notice goes to the old address. A wrong, expired or used-up code, or no
+        pending email, answers 400 `invalid_code`; 5 wrong tries void the code.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [code]
+              properties:
+                code: { $ref: "#/components/schemas/EmailCode" }
+      responses:
+        "200":
+          description: Verified; the updated profile.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "400": { $ref: "#/components/responses/BadInput" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /v1/me/sessions:
     get:
       operationId: meSessionsList
@@ -451,7 +520,7 @@ paths:
       description: |
         Sent with `Content-Disposition: attachment`. Later epics add their data under new
         top-level keys; `format_version` changes only on incompatible changes. Never contains
-        password or recovery hashes, tokens or other users' personal data.
+        password hashes, email codes, tokens or other users' personal data.
       security: [{ bearerAuth: [] }]
       responses:
         "200":
@@ -468,7 +537,7 @@ paths:
       tags: [me]
       summary: Delete the account (password required)
       description: |
-        Anonymises the user: phone, name, photo, card, IBAN and credentials are erased, every
+        Anonymises the user: phone, name, email, photo, card, IBAN and credentials are erased, every
         session is revoked, and the number becomes free again. The row stays so group
         ledgers stay balanced (shown as "deleted member"). From E5 on, a non-zero balance
         answers 409 `balance_not_zero` unless `confirm_balance` is true.
@@ -513,8 +582,9 @@ components:
           type: string
           description: |
             Stable code. Auth and profile codes: invalid_phone, weak_password,
-            invalid_display_name, invalid_card, invalid_iban, unsupported_image, too_large,
-            phone_unavailable, invalid_credentials, wrong_password, invalid_token,
+            invalid_display_name, invalid_email, invalid_code, invalid_card, invalid_iban,
+            unsupported_image, too_large, phone_unavailable, invalid_credentials,
+            wrong_password, invalid_token,
             unauthenticated, not_found, rate_limited, balance_not_zero, unavailable.
           examples: [invalid_credentials]
     PhoneInput:
@@ -542,12 +612,20 @@ components:
       type: string
       minLength: 1
       maxLength: 256
-    RecoveryCode:
+    EmailInput:
       description: |
-        100-bit code in Crockford base32, five groups of four: "7KQ2-M9XD-1F4A-ZPRT-0WEB".
-        Input is case-insensitive; dashes and spaces are ignored; O reads as 0, I and L as 1.
+        An email address. The server trims it, lower-cases the domain and checks the syntax
+        (no DNS lookup); a bad address answers 400 `invalid_email`.
       type: string
-      pattern: "^[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4}){4}$"
+      minLength: 3
+      maxLength: 254
+    EmailCode:
+      description: |
+        The 6-digit code from the email. Persian or Arabic-Indic digits and spaces are
+        accepted; anything else that is not 6 digits is simply wrong.
+      type: string
+      minLength: 1
+      maxLength: 16
     DeviceInfo:
       type: object
       additionalProperties: false
@@ -578,11 +656,17 @@ components:
         refresh_expires_in: { type: integer, description: Seconds until the refresh token expires if unused (30 days). }
     Me:
       type: object
-      required: [id, phone, display_name, avatar_url, payment_card, iban, created_at]
+      required: [id, phone, display_name, email, pending_email, avatar_url, payment_card, iban, created_at]
       properties:
         id: { type: string, format: uuid }
         phone: { type: string, description: E.164 }
         display_name: { type: string }
+        email:
+          type: [string, "null"]
+          description: The verified email used for password reset; null until one is verified. Visible only to the user.
+        pending_email:
+          type: [string, "null"]
+          description: An address waiting for its code (PUT /v1/me/email), else null.
         avatar_url:
           type: [string, "null"]
           format: uri
@@ -608,11 +692,12 @@ components:
         exported_at: { type: string, format: date-time }
         user:
           type: object
-          required: [id, phone, display_name, has_avatar, payment_card, iban, created_at, password_changed_at]
+          required: [id, phone, display_name, email, has_avatar, payment_card, iban, created_at, password_changed_at]
           properties:
             id: { type: string, format: uuid }
             phone: { type: string }
             display_name: { type: string }
+            email: { type: [string, "null"] }
             has_avatar: { type: boolean }
             payment_card: { type: [string, "null"] }
             iban: { type: [string, "null"] }

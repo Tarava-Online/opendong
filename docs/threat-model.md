@@ -109,7 +109,7 @@ bank SMS (never leaves the phone), and the phone's local encryption key.
 | Read or modify traffic (I, T) | Disclosure, tampering | TLS only; Android cleartext traffic disabled | App manifest, deployment (E0, E14) | planned E0, E14 |
 | Forged server via a bad certificate on a hostile network (S) | Credential theft | Standard certificate validation; pinning not used in v1 because operators choose their own server | App (E1) | planned E1 |
 | Replay of captured tokens (S) | Session hijack | Access token 10 minutes, rotating refresh token | API (E1) | planned E1 |
-| Credential stuffing and brute force on login or recovery code (S, D) | Account takeover | Argon2id, per-phone and per-IP rate limits, progressive lockout, generic login errors, constant-time dummy hash | API (E1) | planned E1 |
+| Credential stuffing and brute force on login or the emailed reset code (S, D) | Account takeover | Argon2id, per-phone and per-IP rate limits, progressive lockout, generic login errors, constant-time dummy hash | API (E1) | planned E1 |
 | Eavesdrop on WebSocket chat or location (I) | Disclosure | WSS only; auth on connect; subscription checks | API (E8, E10) | planned E8, E10 |
 | Intercept presigned media URLs (I) | Media leak | HTTPS object store, URLs of 5 minutes or less | Object store (E9) | planned E9 |
 
@@ -132,7 +132,8 @@ The provider (a UnifiedPush distributor or FCM) sees device tokens, timing and p
 | API URL is readable from the APK | Accepted. The URL is public by design; authorization never depends on hiding it. |
 | Phone numbers are not verified: anyone can register a number they do not own (ADR-0002) | Accepted. The number is a label among friends; group access is by invitation (E2), so a squatted number gains no group data. |
 | Sign-up answers 409 for a taken number, revealing that it has an account | Accepted; per-IP sign-up rate limit. Login and recovery do not reveal it. |
-| A user who loses both password and recovery code loses the account | Accepted; they create a new account and are re-invited (E2). |
+| A user who loses both password and access to their verified email (or never verified one) loses the account | Accepted; the app asks for the email at every login until verified; otherwise they create a new account and are re-invited (E2). |
+| Whoever controls the user's mailbox can reset the password | Accepted; codes last 10 minutes with 5 tries, reset revokes every other session, resets and email changes send a notice to the email (ADR-0003). |
 | Push provider sees metadata (timing, device token) | Accepted; content-free payloads limit it to metadata. |
 | Rooted device or malware on the phone defeats local protections | Accepted; out of scope. |
 | Group members can screenshot or forward what they legitimately see | Accepted; cannot be prevented. |

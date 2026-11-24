@@ -1,6 +1,6 @@
 # 0002. Authentication without SMS: phone + password, recovery code, rotating tokens
 
-- Status: Accepted
+- Status: Accepted; recovery partly superseded by [0003](0003-email-recovery.md)
 - Date: 2026-11-24
 
 ## Context
