@@ -123,3 +123,18 @@ Redis errors answer 503 `unavailable` (fail closed), as in ADR-0002.
   then reveal whether an address belongs to another account. Not needed for reset.
 - **Codes in a database table**: needs RLS and another `SECURITY DEFINER` function for the
   pre-auth path. Redis already holds short-lived security state with TTLs.
+
+## Amendment 2026-11-24
+
+From the security review of the implementation. Where it differs from the text above, this
+section wins.
+
+- `PUT /v1/me/email` **always** needs `current_password`, also for the first address (403
+  `wrong_password`, shared per-user lockout). Without it, whoever holds an access token of an
+  account with no verified email could set their own address, verify it and reset the
+  password, taking over the account.
+- An outstanding reset code is deleted when the password is changed, a new email is
+  verified or the password is reset.
+- Reset confirm (`/v1/auth/recover`) is also limited per IP: 20 per 5 minutes. A successful
+  reset clears the per-number login lockout.
+- The `console` mail backend is refused at startup unless `OPENDONG_DEBUG=true`.

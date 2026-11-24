@@ -55,3 +55,23 @@ async def tenant_session(
     async with sessionmaker() as session, session.begin():
         await session.execute(_SET_TENANT, {"uid": str(user_id), "gid": str(group_id)})
         yield session
+
+
+_SET_USER = text("SELECT set_config('app.user_id', :uid, true)")
+
+
+@asynccontextmanager
+async def user_session(
+    user_id: uuid.UUID,
+    *,
+    sessionmaker: async_sessionmaker[AsyncSession],
+) -> AsyncIterator[AsyncSession]:
+    """Open a session whose single transaction is bound to one user (``app.user_id`` only).
+
+    Same pattern as ``tenant_session``: ``set_config(..., true)`` is transaction-local and takes
+    a bound parameter. Use it only with a user id that was already authenticated (a verified
+    access token) or looked up by one of the ``auth_*`` SECURITY DEFINER functions.
+    """
+    async with sessionmaker() as session, session.begin():
+        await session.execute(_SET_USER, {"uid": str(user_id)})
+        yield session

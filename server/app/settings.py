@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from pydantic import SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic.fields import FieldInfo
 from pydantic_settings import (
     BaseSettings,
@@ -39,6 +39,25 @@ class Settings(BaseSettings):
     # Connection used by Alembic: the schema owner `opendong_owner`. Optional at runtime.
     migration_database_url: SecretStr | None = None
     debug: bool = False
+    # Auth (ADR-0002). All optional here so tests can build Settings with only a database URL;
+    # app.auth.setup validates them at startup (lifespan) and fails fast.
+    # PKCS#8 PEM of the Ed25519 signing key (OPENDONG_JWT_PRIVATE_KEY_FILE).
+    jwt_private_key: SecretStr | None = None
+    # PEM bundle of older public keys that still verify during a key rotation.
+    jwt_previous_public_keys: str | None = None
+    jwt_issuer: str = "opendong"
+    redis_url: SecretStr | None = None
+    # Number of reverse proxies in front of the API; 0 ignores X-Forwarded-For.
+    trusted_proxy_hops: int = Field(default=0, ge=0, le=8)
+    # Mail (ADR-0003). `mail_backend` is required at startup: "smtp" or "console" (needs `debug`).
+    # Kept as plain strings and validated in app.mail.setup so errors never echo values.
+    mail_backend: str | None = None
+    smtp_host: str | None = None
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_username: str | None = None
+    smtp_password: SecretStr | None = None
+    mail_from: str | None = None
+    smtp_tls: str = "starttls"  # "starttls" or "tls"
 
     @field_validator("database_url")
     @classmethod

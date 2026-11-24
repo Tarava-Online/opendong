@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from app.main import create_app
 from app.settings import Settings
-from tests.conftest import DbEnv
+from tests.conftest import DbEnv, new_ed25519_pem
 
 CLOSED_PORT_URL = "postgresql://u:p@127.0.0.1:1/db"
 
@@ -34,7 +34,18 @@ async def test_healthz_headers_and_no_docs() -> None:
 
 
 def test_security_headers_on_unhandled_500() -> None:
-    app = create_app(Settings(database_url=CLOSED_PORT_URL))
+    # TestClient runs the lifespan, which validates the auth settings (the Redis client connects
+    # lazily and is never used here).
+    app = create_app(
+        Settings(
+            database_url=CLOSED_PORT_URL,
+            jwt_private_key=new_ed25519_pem(),
+            redis_url="redis://localhost:6379/0",
+            mail_backend="smtp",  # console needs debug, which would drop the CSP checked here
+            smtp_host="smtp.example.org",
+            mail_from="noreply@example.org",
+        )
+    )
 
     @app.get("/boom")
     async def boom() -> None:

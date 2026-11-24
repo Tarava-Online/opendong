@@ -53,9 +53,76 @@ Every value comes from an environment variable, or from a file named by `<VARIAB
 | --- | --- | --- |
 | `OPENDONG_DATABASE_URL` | yes | URL for the running API (role `opendong_app`), e.g. `postgresql://opendong_app:<password>@<db-host>:5432/opendong` |
 | `OPENDONG_MIGRATION_DATABASE_URL` | for migrations | same database, role `opendong_owner` |
-| `OPENDONG_DEBUG` | no | `true` enables `/docs`, `/redoc`, `/openapi.json` (default `false`) |
+| `OPENDONG_DEBUG` | no | development mode, never in production: `true` enables `/docs`, `/redoc`, `/openapi.json`, drops the CSP and allows the `console` mail backend (default `false`) |
+| `OPENDONG_JWT_PRIVATE_KEY` | yes | PKCS#8 PEM of the Ed25519 key that signs access tokens; normally supplied as `OPENDONG_JWT_PRIVATE_KEY_FILE=<path>` |
+| `OPENDONG_JWT_PREVIOUS_PUBLIC_KEYS` | no | PEM bundle of older public keys that still verify tokens during a key rotation (`..._FILE` works too) |
+| `OPENDONG_JWT_ISSUER` | no | `iss` claim (default `opendong`) |
+| `OPENDONG_REDIS_URL` | yes | e.g. `redis://:<password>@<redis-host>:6379/0`; rate limits and lockout (see below) |
+| `OPENDONG_TRUSTED_PROXY_HOPS` | no | number of reverse proxies in front of the API (default `0`) |
+| `OPENDONG_MAIL_BACKEND` | yes | `smtp`, or `console` (only with `OPENDONG_DEBUG=true`, see Mail) |
+| `OPENDONG_SMTP_HOST` | with `smtp` | e.g. `smtp.example.org` |
+| `OPENDONG_SMTP_PORT` | no | default `587` |
+| `OPENDONG_SMTP_USERNAME` | no | login is attempted only when set |
+| `OPENDONG_SMTP_PASSWORD` | no | normally `OPENDONG_SMTP_PASSWORD_FILE=<path>` |
+| `OPENDONG_MAIL_FROM` | with `smtp` | sender address, e.g. `noreply@example.org` |
+| `OPENDONG_SMTP_TLS` | no | `starttls` (default) or `tls` (implicit); plain text is not offered |
 | `OPENDONG_ENV_FILE` | no | path of a dotenv file to load |
 | `OPENDONG_<NAME>_FILE` | no | read `OPENDONG_<NAME>` from this file instead |
+
+The server refuses to start (without printing any value) when the JWT key, the Redis URL or the
+mail backend is missing or invalid.
+
+## Authentication
+
+Design: [ADR-0002](../docs/adr/0002-auth-without-sms.md), recovery amended by
+[ADR-0003](../docs/adr/0003-email-recovery.md). Phone + password, no SMS: the number is not
+verified. After sign-up the app collects an email (`PUT /v1/me/email`, which always needs the
+account password), confirms it with a
+6-digit code (`POST /v1/me/email/verify`), and a forgotten password is reset with a 6-digit code
+sent to that verified email (`POST /v1/auth/recover/request`, then `/v1/auth/recover`).
+
+### Mail
+
+Codes and notices are plain-text mail (Persian then English, no links). They are sent after the
+HTTP response, so a slow or failing mail server never delays or breaks a request; a failure is
+logged without the address or the code. Codes live in Redis only (SHA-256, 10 minutes, 5 tries).
+
+- `smtp`: standard-library `smtplib`, 10-second timeout, STARTTLS by default or implicit TLS
+  (`OPENDONG_SMTP_TLS=tls`). Needs `OPENDONG_SMTP_HOST` and `OPENDONG_MAIL_FROM`; the provider is
+  the operator's choice.
+- `console`: **development only.** Prints every message, including the codes, to standard
+  output, and the server logs a warning at startup. The server refuses to start with it unless
+  `OPENDONG_DEBUG=true`. Never use it in production.
+
+Generate the signing key once and keep it out of the repository and the image:
+
+```sh
+openssl genpkey -algorithm ed25519 -out jwt.pem     # PKCS#8 PEM
+chmod 600 jwt.pem                                   # then OPENDONG_JWT_PRIVATE_KEY_FILE=<path to jwt.pem>
+```
+
+To rotate, generate a new key, put the old **public** key in the previous-keys bundle
+(`openssl pkey -in <old private key> -pubout`), restart, and drop it from the bundle after the
+longest access-token lifetime (10 minutes) has passed.
+
+**Redis is required** for rate limits and the progressive lockout. If Redis is unreachable,
+sign-up, login, recover, refresh and the password confirmations answer `503 unavailable` (fail
+closed). Windows are fixed windows. The lockout is atomic (one Redis script, counted before the
+password or code is checked): per phone number (keyed by a SHA-256 of the number) at most 5
+checks, then a 60 s lock that doubles with every further attempt up to 1 hour. Login and the
+reset code share it, and a successful reset clears it. A pending reset code is also voided when
+the password is changed or a new email is verified. The reset confirm step is limited to 20
+attempts per client IP in 5 minutes.
+
+**Client address.** Limits are per client IP. By default the peer address is used and
+`X-Forwarded-For` is ignored. Behind a reverse proxy set `OPENDONG_TRUSTED_PROXY_HOPS` to the
+number of proxies; the entry that many positions from the **right** of `X-Forwarded-For` is
+used (the left-most entry is client-controlled and never trusted). Make sure the proxy appends
+to, or overwrites, the header and that the API is reachable only through it.
+
+The migration `0002_auth` creates `users`, `sessions`, `refresh_tokens` (RLS enabled and forced)
+and four `SECURITY DEFINER` functions used before a user is known. Every request after that
+runs through `app.db.user_session`, which sets only `app.user_id`.
 
 ## Run
 

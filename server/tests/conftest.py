@@ -2,20 +2,28 @@
 
 import asyncio
 import os
+import re
 import secrets
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from pathlib import Path
 
+import fakeredis
+import httpx
 import pytest
 from alembic import command
 from alembic.config import Config
+from argon2 import PasswordHasher
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db import make_engine, make_sessionmaker
+from app.main import create_app
+from app.settings import Settings
 
 SERVER_DIR = Path(__file__).resolve().parent.parent
 
@@ -68,6 +76,12 @@ async def _setup_roles(admin_url: str, owner_pw: str, app_pw: str) -> None:
 
 
 RESET_STATEMENTS = [
+    "DROP TABLE IF EXISTS refresh_tokens, sessions, users CASCADE",
+    "DROP FUNCTION IF EXISTS auth_signup(text, text, text, text)",  # earlier 0002 draft
+    "DROP FUNCTION IF EXISTS auth_signup(text, text, text)",
+    "DROP FUNCTION IF EXISTS auth_login_lookup(text)",
+    "DROP FUNCTION IF EXISTS auth_recovery_lookup(text)",
+    "DROP FUNCTION IF EXISTS auth_refresh_lookup(bytea)",
     "DROP TABLE IF EXISTS rls_probe",
     "DROP FUNCTION IF EXISTS app_current_group_id()",
     "DROP FUNCTION IF EXISTS app_current_user_id()",
@@ -151,3 +165,202 @@ async def app_sessionmaker(db_env: DbEnv) -> AsyncIterator[async_sessionmaker[As
 def ids() -> tuple[uuid.UUID, uuid.UUID, uuid.UUID]:
     """(user, group A, group B)."""
     return uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+
+
+async def admin_query(admin_url: str, sql: str, **params: object) -> list[tuple]:
+    """Run SQL as the superuser (bypasses RLS) and return the rows, if any."""
+    engine = make_engine(admin_url, pooled=False)
+    try:
+        async with engine.begin() as conn:
+            result = await conn.execute(text(sql), params)
+            return [tuple(r) for r in result.fetchall()] if result.returns_rows else []
+    finally:
+        await engine.dispose()
+
+
+# ---------------------------------------------------------------- auth API fixtures
+PHONE = "09121234567"
+PASSWORD = "correct horse battery"
+
+
+def new_ed25519_pem() -> str:
+    key = Ed25519PrivateKey.generate()
+    return key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode()
+
+
+EMAIL = "ali@example.org"
+
+
+@dataclass
+class SentMail:
+    to: str
+    subject: str
+    body: str
+
+
+class FakeMailer:
+    """In-memory mailer: records messages; ``fail`` makes every send raise."""
+
+    def __init__(self) -> None:
+        self.sent: list[SentMail] = []
+        self.fail = False
+
+    async def send(self, to: str, subject: str, body: str) -> None:
+        if self.fail:
+            raise OSError("smtp down")
+        self.sent.append(SentMail(to, subject, body))
+
+    def to(self, address: str) -> list[SentMail]:
+        return [m for m in self.sent if m.to == address]
+
+    def last_code(self, address: str) -> str:
+        """The 6-digit code of the newest mail to ``address``."""
+        found = re.findall(r"(?<!\d)\d{6}(?!\d)", self.to(address)[-1].body)
+        assert found, "no 6-digit code in the mail"
+        return found[0]
+
+
+class AuthApi:
+    """An app wired to fakeredis, a fake mailer and the test database, with helpers."""
+
+    def __init__(
+        self, app, client: httpx.AsyncClient, server, redis, mailer, db_env: DbEnv, pem: str
+    ):
+        self.app = app
+        self.client = client
+        self.server = server
+        self.redis = redis
+        self.mailer: FakeMailer = mailer
+        self.db_env = db_env
+        self.pem = pem
+
+    def device(self, device_id: str | None = None, name: str = "Pixel") -> dict:
+        return {"device_id": device_id or str(uuid.uuid4()), "name": name, "platform": "android"}
+
+    async def signup(
+        self, phone: str = PHONE, password: str = PASSWORD, name: str = "Ali", device=None
+    ) -> httpx.Response:
+        return await self.client.post(
+            "/v1/auth/signup",
+            json={
+                "phone": phone,
+                "password": password,
+                "display_name": name,
+                "device": device or self.device(),
+            },
+        )
+
+    async def login(
+        self, phone: str = PHONE, password: str = PASSWORD, device=None, **kw
+    ) -> httpx.Response:
+        return await self.client.post(
+            "/v1/auth/login",
+            json={"phone": phone, "password": password, "device": device or self.device()},
+            **kw,
+        )
+
+    async def refresh(self, token: str, device_id: str) -> httpx.Response:
+        return await self.client.post(
+            "/v1/auth/refresh", json={"refresh_token": token, "device_id": device_id}
+        )
+
+    async def recover_request(self, phone: str = PHONE) -> httpx.Response:
+        return await self.client.post("/v1/auth/recover/request", json={"phone": phone})
+
+    async def recover(self, code: str, new_password: str, phone: str = PHONE, device=None):
+        return await self.client.post(
+            "/v1/auth/recover",
+            json={
+                "phone": phone,
+                "code": code,
+                "new_password": new_password,
+                "device": device or self.device(),
+            },
+        )
+
+    async def set_email(self, tokens: dict, email: str = EMAIL, **extra) -> httpx.Response:
+        """Sends ``PASSWORD`` as current_password; pass ``current_password=None`` to omit it."""
+        body = {"email": email, "current_password": PASSWORD, **extra}
+        return await self.client.put(
+            "/v1/me/email",
+            json={k: v for k, v in body.items() if v is not None},
+            headers=self.bearer(tokens),
+        )
+
+    async def verify_email_code(self, tokens: dict, code: str) -> httpx.Response:
+        return await self.client.post(
+            "/v1/me/email/verify", json={"code": code}, headers=self.bearer(tokens)
+        )
+
+    async def verify_email(self, tokens: dict, email: str = EMAIL) -> httpx.Response:
+        """Set ``email`` and confirm it with the code the fake mailer received."""
+        assert (await self.set_email(tokens, email)).status_code == 202
+        return await self.verify_email_code(tokens, self.mailer.last_code(email))
+
+    async def verified_account(
+        self, phone: str = PHONE, email: str = EMAIL, device=None
+    ) -> tuple[dict, str]:
+        """Sign up, verify an email; returns (tokens, device_id)."""
+        device = device or self.device()
+        tokens = (await self.signup(phone=phone, device=device)).json()["tokens"]
+        assert (await self.verify_email(tokens, email)).status_code == 200
+        return tokens, device["device_id"]
+
+    @staticmethod
+    def bearer(tokens: dict) -> dict:
+        return {"Authorization": f"Bearer {tokens['access_token']}"}
+
+    async def sql(self, sql: str, **params: object) -> list[tuple]:
+        return await admin_query(self.db_env.admin_url, sql, **params)
+
+
+# Cheap Argon2 parameters keep the suite fast; the production profile has its own test.
+TEST_HASHER = PasswordHasher(time_cost=1, memory_cost=8, parallelism=1)
+
+
+@pytest.fixture
+def jwt_pem() -> str:
+    return new_ed25519_pem()
+
+
+@pytest.fixture
+async def make_api(db_env: DbEnv, jwt_pem: str):
+    """Factory for an AuthApi; extra Settings fields and the client address are arguments."""
+    await admin_query(db_env.admin_url, "TRUNCATE refresh_tokens, sessions, users CASCADE")
+    opened: list = []
+
+    async def factory(*, client_addr=("203.0.113.9", 5000), pem=None, hasher=TEST_HASHER, **extra):
+        server = fakeredis.FakeServer()
+        redis = fakeredis.FakeAsyncRedis(server=server, decode_responses=True)
+        mailer = FakeMailer()
+        settings = Settings(
+            database_url=db_env.app_url,
+            jwt_private_key=pem or jwt_pem,
+            redis_url="redis://localhost:6379/0",
+            mail_backend="console",
+            **extra,
+        )
+        app = create_app(settings, redis_client=redis, hasher=hasher, mailer=mailer)
+        lifespan = app.router.lifespan_context(app)
+        await lifespan.__aenter__()
+        client = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, client=client_addr),
+            base_url="http://localhost",
+        )
+        opened.append((lifespan, client, redis))
+        return AuthApi(app, client, server, redis, mailer, db_env, pem or jwt_pem)
+
+    yield factory
+    for lifespan, client, redis in opened:
+        await client.aclose()
+        await lifespan.__aexit__(None, None, None)
+        await redis.aclose()
+
+
+@pytest.fixture
+async def api(make_api) -> AuthApi:
+    return await make_api()

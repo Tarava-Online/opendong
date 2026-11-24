@@ -76,7 +76,6 @@ paths:
   /v1/auth/signup:
     post:
       operationId: authSignup
-      x-opendong-status: planned
       tags: [auth]
       summary: Create an account with phone number and password
       description: |
@@ -122,7 +121,6 @@ paths:
   /v1/auth/login:
     post:
       operationId: authLogin
-      x-opendong-status: planned
       tags: [auth]
       summary: Log in with phone number and password
       description: |
@@ -159,7 +157,6 @@ paths:
   /v1/auth/refresh:
     post:
       operationId: authRefresh
-      x-opendong-status: planned
       tags: [auth]
       summary: Exchange a refresh token for a new token pair (rotation)
       description: |
@@ -198,7 +195,6 @@ paths:
   /v1/auth/recover/request:
     post:
       operationId: authRecoverRequest
-      x-opendong-status: planned
       tags: [auth]
       summary: Email a 6-digit password-reset code to the account's verified email
       description: |
@@ -225,7 +221,6 @@ paths:
   /v1/auth/recover:
     post:
       operationId: authRecover
-      x-opendong-status: planned
       tags: [auth]
       summary: Set a new password with the emailed code
       description: |
@@ -233,7 +228,9 @@ paths:
         The code works once; 5 wrong tries void it. On success every other session is
         revoked, a session for this device is created and a notice goes to the email.
         Wrong, expired or missing codes answer 401 `invalid_credentials` and share the
-        login lockout of the number.
+        login lockout of the number; a successful reset clears it. Also limited per IP
+        (20 per 5 minutes). An outstanding code is voided when the password changes or a
+        new email is verified.
       requestBody:
         required: true
         content:
@@ -266,7 +263,6 @@ paths:
   /v1/auth/logout:
     post:
       operationId: authLogout
-      x-opendong-status: planned
       tags: [auth]
       summary: Revoke the current session
       security: [{ bearerAuth: [] }]
@@ -278,7 +274,6 @@ paths:
   /v1/me:
     get:
       operationId: meGet
-      x-opendong-status: planned
       tags: [me]
       summary: The signed-in user's profile
       security: [{ bearerAuth: [] }]
@@ -372,7 +367,6 @@ paths:
   /v1/me/password:
     post:
       operationId: mePasswordChange
-      x-opendong-status: planned
       tags: [me]
       summary: Change password (current password required)
       description: Every other session is revoked; the current one stays.
@@ -399,14 +393,14 @@ paths:
   /v1/me/email:
     put:
       operationId: meEmailSet
-      x-opendong-status: planned
       tags: [me]
       summary: Set or change the email used for password reset (sends a code)
       description: |
         Stores the address as `pending_email` and emails it a 6-digit code (10 minutes,
         5 tries); a new request replaces the earlier code. The verified `email` stays in use
-        until POST /v1/me/email/verify succeeds. When the account already has a verified
-        email, `current_password` is required (403 `wrong_password` when missing or wrong).
+        until POST /v1/me/email/verify succeeds. `current_password` is always required, also
+        for the first email (403 `wrong_password` when missing or wrong; shared per-user
+        lockout).
         Addresses are not unique across accounts, so the answer never reveals another
         account. At most 3 sends per user per hour.
       security: [{ bearerAuth: [] }]
@@ -417,7 +411,7 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [email]
+              required: [email, current_password]
               properties:
                 email: { $ref: "#/components/schemas/EmailInput" }
                 current_password: { $ref: "#/components/schemas/PasswordInput" }
@@ -436,7 +430,6 @@ paths:
   /v1/me/email/verify:
     post:
       operationId: meEmailVerify
-      x-opendong-status: planned
       tags: [me]
       summary: Confirm the pending email with the emailed code
       description: |
@@ -468,7 +461,6 @@ paths:
   /v1/me/sessions:
     get:
       operationId: meSessionsList
-      x-opendong-status: planned
       tags: [me]
       summary: Active sessions (one per device)
       security: [{ bearerAuth: [] }]
@@ -484,7 +476,6 @@ paths:
   /v1/me/sessions/{session_id}:
     delete:
       operationId: meSessionRevoke
-      x-opendong-status: planned
       tags: [me]
       summary: Revoke one session ("log out that device")
       security: [{ bearerAuth: [] }]
@@ -504,7 +495,6 @@ paths:
   /v1/me/sessions/revoke-others:
     post:
       operationId: meSessionsRevokeOthers
-      x-opendong-status: planned
       tags: [me]
       summary: Log out every other device
       security: [{ bearerAuth: [] }]
