@@ -8,6 +8,7 @@ google-services.json
 **/secrets/
 # build output
 build/
+dist/
 .dart_tool/
 __pycache__/
 .venv/

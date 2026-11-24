@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# Build signed release APKs for Dongino. Used locally and by .github/workflows/release.yml.
+#
+#   tool/build_release.sh --key-properties <file> --env-file <dart-define json>
+#                         [--flavor foss|play|all] [--out <dir>]
+#
+#   --key-properties  key.properties with storeFile (absolute), storePassword, keyAlias,
+#                     keyPassword (see tool/make_release_key.sh)
+#   --env-file        JSON passed to --dart-define-from-file; must contain an https
+#                     API_BASE_URL
+#   --flavor          foss, play or all (default: all)
+#   --out             output directory (default: <repo>/dist)
+#
+# Writes <out>/dongino-<version>-<flavor>.apk and <out>/SHA256SUMS. Fails when a signing
+# input is missing or when an APK turns out to be signed with the Android debug key.
+# Needs: flutter (PATH or FLUTTER_ROOT), jq, and the Android SDK (ANDROID_HOME) for apksigner.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+CALLER_DIR="$PWD"
+
+die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+usage() { sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+
+abs_path() {
+  case "$1" in
+    /*) printf '%s\n' "$1" ;;
+    *) printf '%s/%s\n' "$CALLER_DIR" "$1" ;;
+  esac
+}
+
+KEY_PROPS="" ENV_FILE="" FLAVOR="all" OUT="$ROOT/dist"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --key-properties) [ "$#" -ge 2 ] || usage; KEY_PROPS="$2"; shift 2 ;;
+    --env-file) [ "$#" -ge 2 ] || usage; ENV_FILE="$2"; shift 2 ;;
+    --flavor) [ "$#" -ge 2 ] || usage; FLAVOR="$2"; shift 2 ;;
+    --out) [ "$#" -ge 2 ] || usage; OUT="$(abs_path "$2")"; shift 2 ;;
+    -h|--help) usage ;;
+    *) die "unknown argument: $1 (see --help)" ;;
+  esac
+done
+
+[ -n "$KEY_PROPS" ] || die "--key-properties is required"
+[ -n "$ENV_FILE" ] || die "--env-file is required"
+KEY_PROPS="$(abs_path "$KEY_PROPS")"
+ENV_FILE="$(abs_path "$ENV_FILE")"
+[ -f "$KEY_PROPS" ] || die "key.properties not found: $KEY_PROPS"
+[ -f "$ENV_FILE" ] || die "env file not found: $ENV_FILE"
+
+case "$FLAVOR" in
+  foss|play) FLAVORS=("$FLAVOR") ;;
+  all) FLAVORS=(foss play) ;;
+  *) die "--flavor must be foss, play or all" ;;
+esac
+
+command -v jq >/dev/null 2>&1 || die "jq not found on PATH"
+
+# --- validate inputs -----------------------------------------------------------------------
+api_url="$(jq -r 'if (.API_BASE_URL | type) == "string" then .API_BASE_URL else empty end' "$ENV_FILE" 2>/dev/null)" \
+  || die "env file is not valid JSON: $ENV_FILE"
+[ -n "$api_url" ] || die "env file has no non-empty API_BASE_URL"
+case "$api_url" in
+  https://?*) ;;
+  *) die "API_BASE_URL must start with https://" ;;
+esac
+
+prop() { grep -m1 "^$1=" "$KEY_PROPS" | cut -d= -f2- || true; }
+for key in storeFile storePassword keyAlias keyPassword; do
+  [ -n "$(prop "$key")" ] || die "key.properties has no value for $key"
+done
+store_file="$(prop storeFile)"
+case "$store_file" in
+  /*) ;;
+  *) die "storeFile in key.properties must be an absolute path" ;;
+esac
+[ -f "$store_file" ] || die "keystore not found: $store_file"
+
+TARGET_PROPS="$ROOT/app/android/key.properties"
+[ ! -e "$TARGET_PROPS" ] \
+  || die "app/android/key.properties already exists. Move it away first: this script installs its own copy for the build and deletes it afterwards, so it never touches yours."
+
+# --- toolchain -----------------------------------------------------------------------------
+if ! command -v flutter >/dev/null 2>&1; then
+  if [ -n "${FLUTTER_ROOT:-}" ] && [ -x "$FLUTTER_ROOT/bin/flutter" ]; then
+    export PATH="$FLUTTER_ROOT/bin:$PATH"
+  else
+    die "flutter not found: put it on PATH or set FLUTTER_ROOT (tool/install/flutter.sh installs it)"
+  fi
+fi
+
+sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+[ -n "$sdk" ] || die "ANDROID_HOME is not set (needed to find apksigner)"
+APKSIGNER="$(find "$sdk"/build-tools -mindepth 2 -maxdepth 2 -name apksigner 2>/dev/null | sort -V | tail -n1)"
+[ -n "$APKSIGNER" ] || die "apksigner not found under $sdk/build-tools"
+
+version="$(sed -n 's/^version:[[:space:]]*\([^+[:space:]]*\).*/\1/p' "$ROOT/app/pubspec.yaml" | head -n1)"
+[ -n "$version" ] || die "cannot read version from app/pubspec.yaml"
+
+# --- build ---------------------------------------------------------------------------------
+cleanup() { rm -f "${TARGET_PROPS:?}"; }
+trap cleanup EXIT
+install -m 600 "$KEY_PROPS" "$TARGET_PROPS"
+
+mkdir -p "$OUT"
+APKS=()
+for flavor in "${FLAVORS[@]}"; do
+  printf '==> building %s release\n' "$flavor"
+  (cd "$ROOT/app" && flutter build apk --release --flavor "$flavor" --dart-define-from-file="$ENV_FILE")
+  built="$ROOT/app/build/app/outputs/flutter-apk/app-$flavor-release.apk"
+  [ -f "$built" ] || die "expected APK not found: $built"
+  name="dongino-$version-$flavor.apk"
+  apk="$OUT/$name"
+  cp "$built" "$apk"
+
+  certs="$("$APKSIGNER" verify --print-certs "$apk")" || die "apksigner verification failed for $name"
+  if printf '%s\n' "$certs" | grep -q 'CN=Android Debug'; then
+    die "$name is signed with the Android debug certificate; refusing to keep it (delete $apk)"
+  fi
+  printf '%s\n' "$certs" | grep -E 'certificate (DN|SHA-256 digest)' | sed "s/^/$name: /"
+  APKS+=("$name")
+done
+
+(cd "$OUT" && sha256sum "${APKS[@]}" >SHA256SUMS)
+printf '==> done: %s\n' "$OUT"

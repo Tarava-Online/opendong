@@ -53,6 +53,40 @@ in your keystore path, passwords and alias. Without that file the release build 
 signed with the debug key and Gradle prints a warning, so such an APK is for local
 testing only. Never commit a keystore or `key.properties`.
 
+## Release builds
+
+Release APKs must be signed with the project's release key; the build tooling refuses
+to fall back to the debug key.
+
+**Local.** Create the key once (keep the output directory outside the repository):
+
+```sh
+tool/make_release_key.sh ~/dongino-release-key   # prints the SHA-256 fingerprint
+tool/build_release.sh --key-properties ~/dongino-release-key/key.properties \
+  --env-file env.prod.json --flavor all --out dist
+```
+
+`env.prod.json` is a dart-define file with an `https://` `API_BASE_URL`. The script
+verifies each APK with `apksigner`, rejects the Android debug certificate and writes
+`dist/dongino-<version>-<flavor>.apk` plus `dist/SHA256SUMS`.
+
+**CI.** `.github/workflows/release.yml` runs on a `v*` tag push (builds, then creates a
+GitHub release with the APKs and `SHA256SUMS`) and on manual dispatch (builds and
+uploads the `dongino-release` artifact only). It needs the repository secrets
+`ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
+`ANDROID_KEY_PASSWORD` and `APP_API_BASE_URL`; `tool/make_release_key.sh` prints the exact
+`gh secret set` commands that load them from the generated files. The build fails early
+if one is empty. When the repository goes public the secrets will move into a protected
+`release` environment (environments need a public repository on the Free plan).
+
+**Check the fingerprint.** Compare the signer of a downloaded APK with the fingerprint
+published by the maintainers:
+
+```sh
+apksigner verify --print-certs dongino-<version>-foss.apk | grep 'SHA-256 digest'
+sha256sum -c SHA256SUMS
+```
+
 ## Fonts and icons
 
 Vazirmatn, IBM Plex Sans Arabic and Material Symbols are bundled in `assets/fonts/`

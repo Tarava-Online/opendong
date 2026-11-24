@@ -1,0 +1,117 @@
+name: Release
+
+# Builds signed release APKs (foss and play) with tool/build_release.sh.
+#   - push of a v* tag: build, then publish a GitHub release with the APKs and SHA256SUMS
+#   - manual dispatch:  build and upload the APKs as a workflow artifact only (no release)
+# Signing inputs come from repository secrets (see app/README.md, "Release builds").
+# Only GitHub-owned actions are used, pinned to full commit SHAs.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit to build
+        required: false
+        default: main
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Cache Flutter SDK, pub cache and Gradle
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/opendong-tools/flutter-3.44.6
+            ~/.pub-cache
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: app-${{ runner.os }}-${{ hashFiles('tool/install/flutter.sh', 'app/pubspec.lock', 'app/android/gradle/wrapper/gradle-wrapper.properties', 'app/android/**/*.gradle.kts') }}
+          restore-keys: |
+            app-${{ runner.os }}-
+      - name: Install Flutter
+        run: tool/install/flutter.sh
+      - name: Prepare signing inputs
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          APP_API_BASE_URL: ${{ secrets.APP_API_BASE_URL }}
+        run: |
+          set -euo pipefail
+          umask 077
+          for name in ANDROID_KEYSTORE_B64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS \
+                      ANDROID_KEY_PASSWORD APP_API_BASE_URL; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Repository secret $name is empty or not set; cannot sign a release."
+              exit 1
+            fi
+          done
+          dir="$RUNNER_TEMP/release-signing"
+          mkdir -p "$dir"
+          printf '%s' "$ANDROID_KEYSTORE_B64" | base64 -d >"$dir/release.p12"
+          {
+            printf 'storeFile=%s\n' "$dir/release.p12"
+            printf 'storePassword=%s\n' "$ANDROID_KEYSTORE_PASSWORD"
+            printf 'keyAlias=%s\n' "$ANDROID_KEY_ALIAS"
+            printf 'keyPassword=%s\n' "$ANDROID_KEY_PASSWORD"
+          } >"$dir/key.properties"
+          jq -n --arg url "$APP_API_BASE_URL" '{API_BASE_URL: $url}' >"$dir/env.json"
+      - name: Build signed APKs
+        run: |
+          tool/build_release.sh \
+            --key-properties "$RUNNER_TEMP/release-signing/key.properties" \
+            --env-file "$RUNNER_TEMP/release-signing/env.json" \
+            --flavor all \
+            --out dist
+      - name: Remove signing inputs
+        if: always()
+        run: rm -rf "${RUNNER_TEMP:?}/release-signing"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dongino-release
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: publish
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dongino-release
+          path: dist
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
+            dist/*.apk dist/SHA256SUMS
