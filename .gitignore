@@ -1,0 +1,19 @@
+# secrets and local config: never commit
+.env
+.env.*
+*.jks
+*.keystore
+key.properties
+google-services.json
+**/secrets/
+# build output
+build/
+.dart_tool/
+__pycache__/
+.venv/
+# deployment values and private ops notes: never commit
+env.*.json
+!env.example.json
+docs/github-setup.md
+ops/
+*.private.md
