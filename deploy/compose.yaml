@@ -1,0 +1,123 @@
+# One Open Dong server: API, PostgreSQL, Redis and a Garage object store.
+# Usage and first start: deploy/README.md. Nothing here names a real deployment; every
+# value comes from deploy/.env (untracked) and the files in deploy/secrets/ (untracked).
+name: opendong
+
+x-server: &server
+  build: ../server
+  image: opendong-server:${OPENDONG_VERSION:-local}
+  restart: unless-stopped
+  env_file: .env
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_healthy }
+
+services:
+  # Runs the migrations as the schema owner, then exits: `docker compose run --rm migrate`.
+  migrate:
+    <<: *server
+    profiles: [migrate]
+    restart: "no"
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      OPENDONG_MIGRATION_DATABASE_URL_FILE: /run/secrets/migration_database_url
+      OPENDONG_DATABASE_URL_FILE: /run/secrets/migration_database_url
+    secrets: [migration_database_url]
+
+  api:
+    <<: *server
+    # The image's default command. Client addresses come from X-Forwarded-For through
+    # OPENDONG_TRUSTED_PROXY_HOPS only, so uvicorn's own proxy-header handling stays off.
+    environment:
+      OPENDONG_DATABASE_URL_FILE: /run/secrets/database_url
+      OPENDONG_REDIS_URL_FILE: /run/secrets/redis_url
+      OPENDONG_JWT_PRIVATE_KEY_FILE: /run/secrets/jwt_private_key
+      OPENDONG_INVITE_CODE_KEY_FILE: /run/secrets/invite_code_key
+      OPENDONG_S3_ACCESS_KEY_FILE: /run/secrets/s3_access_key
+      OPENDONG_S3_SECRET_KEY_FILE: /run/secrets/s3_secret_key
+      OPENDONG_SMTP_PASSWORD_FILE: /run/secrets/smtp_password
+    secrets:
+      - database_url
+      - redis_url
+      - jwt_private_key
+      - invite_code_key
+      - s3_access_key
+      - s3_secret_key
+      - smtp_password
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${API_PORT:-8000}:8000"
+
+  postgres:
+    image: postgres:16.15-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: opendong
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets: [postgres_password, db_owner_password, db_app_password]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Creates opendong_owner and opendong_app on the first start only (empty volume).
+      - ./initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "opendong"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7.4.11-alpine
+    restart: unless-stopped
+    # The password is read from the secret file and handed to Redis on stdin, so it never
+    # appears in the process list.
+    entrypoint: ["sh", "-c"]
+    command:
+      - 'printf "requirepass %s\nappendonly yes\n" "$$(cat /run/secrets/redis_password)" | exec redis-server -'
+    secrets: [redis_password]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD-SHELL", 'redis-cli -a "$$(cat /run/secrets/redis_password)" --no-auth-warning ping | grep -q PONG']
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  # S3-compatible store for profile photos. The apps load photos from it directly, so its
+  # S3 port must be published behind your HTTPS reverse proxy (deploy/README.md).
+  garage:
+    image: dxflrs/garage:v2.5.0
+    restart: unless-stopped
+    environment:
+      GARAGE_RPC_SECRET_FILE: /run/secrets/garage_rpc_secret
+      GARAGE_ADMIN_TOKEN_FILE: /run/secrets/garage_admin_token
+      # Compose mounts secret files with their host mode; deploy/secrets/ itself is 0700.
+      GARAGE_ALLOW_WORLD_READABLE_SECRETS: "true"
+    secrets: [garage_rpc_secret, garage_admin_token]
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${S3_PORT:-3900}:3900"
+    volumes:
+      - ./garage.toml:/etc/garage.toml:ro
+      - garagemeta:/var/lib/garage/meta
+      - garagedata:/var/lib/garage/data
+
+secrets:
+  postgres_password: { file: ./secrets/postgres_password }
+  db_owner_password: { file: ./secrets/db_owner_password }
+  db_app_password: { file: ./secrets/db_app_password }
+  database_url: { file: ./secrets/database_url }
+  migration_database_url: { file: ./secrets/migration_database_url }
+  redis_password: { file: ./secrets/redis_password }
+  redis_url: { file: ./secrets/redis_url }
+  jwt_private_key: { file: ./secrets/jwt_private_key }
+  invite_code_key: { file: ./secrets/invite_code_key }
+  garage_rpc_secret: { file: ./secrets/garage_rpc_secret }
+  garage_admin_token: { file: ./secrets/garage_admin_token }
+  s3_access_key: { file: ./secrets/s3_access_key }
+  s3_secret_key: { file: ./secrets/s3_secret_key }
+  smtp_password: { file: ./secrets/smtp_password }
+
+volumes:
+  pgdata:
+  redisdata:
+  garagemeta:
+  garagedata:

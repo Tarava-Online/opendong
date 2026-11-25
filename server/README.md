@@ -5,6 +5,9 @@ uv.
 
 ## Setup
 
+To run a server for real users, use the Docker Compose kit in
+[deploy/README.md](../deploy/README.md). The steps below are for development.
+
 ```sh
 cd server
 uv python install 3.12          # if 3.12 is missing
