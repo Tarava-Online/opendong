@@ -16,7 +16,7 @@ info:
     Errors use the `Error` body: a stable machine code in `error`, never a human sentence.
     Request-body validation failures return 422 with FastAPI's standard `detail` list.
     Auth design: docs/adr/0002-auth-without-sms.md, password reset by email:
-    docs/adr/0003-email-recovery.md.
+    docs/adr/0003-email-recovery.md. Groups: docs/adr/0004-groups-households-invites.md.
 servers:
   - url: https://api.example.org
 tags:
@@ -25,6 +25,8 @@ tags:
     description: Sign-up, login, token refresh, password reset by email code. No SMS.
   - name: me
     description: The signed-in user's own profile, sessions, export and deletion.
+  - name: groups
+    description: Groups, members, dependents, households (bearers), weights and invites (ADR-0004).
 paths:
   /healthz:
     get:
@@ -550,8 +552,485 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
         "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/me/invites:
+    get:
+      operationId: meInvitesList
+      x-opendong-status: planned
+      tags: [groups]
+      summary: Pending phone invites addressed to the signed-in user's number
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Unexpired, unanswered phone invites for this number, newest first.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/PhoneInviteForMe" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+  /v1/me/invites/{invite_id}/accept:
+    post:
+      operationId: meInviteAccept
+      x-opendong-status: planned
+      tags: [groups]
+      summary: Join the group of a pending phone invite
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/InviteId"
+      responses:
+        "200":
+          description: Joined (also when already a member). The group.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Group" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/InvalidInvite" }
+        "409": { $ref: "#/components/responses/LimitReached" }
+  /v1/me/invites/{invite_id}/decline:
+    post:
+      operationId: meInviteDecline
+      x-opendong-status: planned
+      tags: [groups]
+      summary: Decline a pending phone invite
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/InviteId"
+      responses:
+        "204": { description: Declined; the invite no longer shows. }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/InvalidInvite" }
+
+  # ---------------------------------------------------------------- groups (bearer token)
+  /v1/groups:
+    get:
+      operationId: groupsList
+      x-opendong-status: planned
+      tags: [groups]
+      summary: Groups the signed-in user is an active member of
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Active memberships, oldest join first.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Group" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+    post:
+      operationId: groupCreate
+      x-opendong-status: planned
+      tags: [groups]
+      summary: Create a group; the caller becomes its first admin
+      description: At most 30 active groups per user (409 `limit_reached`) and 10 creations per hour.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name: { $ref: "#/components/schemas/GroupName" }
+                my_weight_permille: { $ref: "#/components/schemas/WeightPermille" }
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Group" }
+        "400": { $ref: "#/components/responses/BadInput" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "409": { $ref: "#/components/responses/LimitReached" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/groups/{group_id}:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+    get:
+      operationId: groupGet
+      x-opendong-status: planned
+      tags: [groups]
+      summary: One group
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: The group.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Group" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
+    patch:
+      operationId: groupUpdate
+      x-opendong-status: planned
+      tags: [groups]
+      summary: Rename the group or set the fund custodian (admins only)
+      description: |
+        Only the fields present change. `custodian_person_id` must be an active member
+        (not a dependent) of this group, or null.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                name: { $ref: "#/components/schemas/GroupName" }
+                custodian_person_id: { type: [string, "null"], format: uuid }
+      responses:
+        "200":
+          description: Updated group.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Group" }
+        "400": { $ref: "#/components/responses/BadInput" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/NotAdmin" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /v1/groups/{group_id}/leave:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+    post:
+      operationId: groupLeave
+      x-opendong-status: planned
+      tags: [groups]
+      summary: Leave the group
+      description: |
+        The caller's dependents leave with them; people whose bearer was the caller bear
+        their own share again. The last admin of a group that still has other members gets
+        409 `last_admin` and must promote someone first. From E5 on, a non-zero balance
+        answers 409 `balance_not_zero`.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "204": { description: Left. }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
+        "409":
+          description: "`last_admin` or `balance_not_zero` (E5)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/groups/{group_id}/people:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+    get:
+      operationId: groupPeopleList
+      x-opendong-status: planned
+      tags: [groups]
+      summary: Active members and dependents of the group
+      description: Members first (admins first), then dependents; within each by join time.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: People.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Person" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
+  /v1/groups/{group_id}/dependents:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+    post:
+      operationId: groupDependentCreate
+      x-opendong-status: planned
+      tags: [groups]
+      summary: Add a dependent (a person without an account, e.g. a child)
+      description: |
+        The guardian is the caller unless an admin names another active member. The bearer
+        starts as the guardian. At most 100 active people per group (409 `limit_reached`).
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [display_name, weight_permille]
+              properties:
+                display_name: { $ref: "#/components/schemas/DisplayName" }
+                weight_permille: { $ref: "#/components/schemas/WeightPermille" }
+                guardian_person_id: { type: string, format: uuid, description: Admins only. }
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Person" }
+        "400": { $ref: "#/components/responses/BadInput" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/NotAdmin" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
+        "409": { $ref: "#/components/responses/LimitReached" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /v1/groups/{group_id}/people/{person_id}:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/PersonId"
+    patch:
+      operationId: groupPersonUpdate
+      x-opendong-status: planned
+      tags: [groups]
+      summary: Change a person's name, weight, bearer, role or guardian
+      description: |
+        Only the fields present change. Who may change what (403 `not_admin` otherwise):
+
+        | field | member | dependent |
+        | --- | --- | --- |
+        | display_name | not here (PATCH /v1/me) | guardian or admin |
+        | weight_permille | admin | guardian or admin |
+        | bearer_person_id | admin | guardian or admin |
+        | role | admin | — (400 `invalid_field`) |
+        | guardian_person_id | — (400 `invalid_field`) | admin |
+
+        `bearer_person_id` must be an active member of the group who bears their own
+        share; a person who bears others cannot get another bearer (409 `bearer_chain`).
+        Demoting the last admin answers 409 `last_admin`.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                display_name: { $ref: "#/components/schemas/DisplayName" }
+                weight_permille: { $ref: "#/components/schemas/WeightPermille" }
+                bearer_person_id: { type: string, format: uuid }
+                role: { $ref: "#/components/schemas/GroupRole" }
+                guardian_person_id: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Updated person.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Person" }
+        "400": { $ref: "#/components/responses/BadInput" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/NotAdmin" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
+        "409":
+          description: "`bearer_chain` or `last_admin`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    delete:
+      operationId: groupPersonRemove
+      x-opendong-status: planned
+      tags: [groups]
+      summary: Remove a dependent (guardian or admin) or a member (admin)
+      description: |
+        Removing a member works like that member leaving (their dependents go too). To
+        remove yourself use POST /leave. From E5 on, a non-zero balance answers 409
+        `balance_not_zero`.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "204": { description: Removed. }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/NotAdmin" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
+        "409":
+          description: "`last_admin` (target is yourself) or `balance_not_zero` (E5)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/groups/{group_id}/invites:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+    get:
+      operationId: groupInvitesList
+      x-opendong-status: planned
+      tags: [groups]
+      summary: Active invites of the group (admins only; codes are never shown again)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Unexpired, unrevoked invites with uses left, newest first.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Invite" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/NotAdmin" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
+    post:
+      operationId: groupInviteCreate
+      x-opendong-status: planned
+      tags: [groups]
+      summary: Create an invite code (admins only)
+      description: |
+        The answer is the only time `code` is shown; the server keeps only its hash. Valid
+        7 days. At most 20 active invites per group (409 `limit_reached`), 20 creations per
+        group per hour.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                max_uses: { type: integer, minimum: 1, maximum: 50, default: 10 }
+      responses:
+        "201":
+          description: Created, with the code.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InviteCreated" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/NotAdmin" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
+        "409": { $ref: "#/components/responses/LimitReached" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/groups/{group_id}/invites/{invite_id}:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/InviteId"
+    delete:
+      operationId: groupInviteRevoke
+      x-opendong-status: planned
+      tags: [groups]
+      summary: Revoke an invite code or phone invite (admins only)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "204": { description: Revoked (also when already expired or used up). }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/NotAdmin" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
+  /v1/groups/{group_id}/phone-invites:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+    post:
+      operationId: groupPhoneInviteCreate
+      x-opendong-status: planned
+      tags: [groups]
+      summary: Invite a phone number (admins only)
+      description: |
+        Always answers 202 with no body whether or not the number has an account, so the
+        answer never reveals one. The user with that number sees the invite in
+        GET /v1/me/invites (now or after signing up) for 30 days. Inviting the same number
+        again refreshes the expiry. At most 20 phone invites per group per day.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [phone]
+              properties:
+                phone: { $ref: "#/components/schemas/PhoneInput" }
+      responses:
+        "202": { description: Accepted. }
+        "400": { $ref: "#/components/responses/BadInput" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/NotAdmin" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/invites/preview:
+    post:
+      operationId: inviteCodePreview
+      x-opendong-status: planned
+      tags: [groups]
+      summary: Show which group an invite code leads to, before joining
+      description: |
+        Wrong, expired, revoked and used-up codes all answer 404 `invalid_invite`.
+        Preview and accept share a limit of 10 failed codes per user per hour and 30 per IP
+        per hour (429).
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [code]
+              properties:
+                code: { $ref: "#/components/schemas/InviteCode" }
+      responses:
+        "200":
+          description: The group behind the code.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InvitePreview" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/InvalidInvite" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/invites/accept:
+    post:
+      operationId: inviteCodeAccept
+      x-opendong-status: planned
+      tags: [groups]
+      summary: Join a group with an invite code
+      description: |
+        Joins as a member with weight 1000 bearing their own share. Already being an active
+        member answers 200 with the group and uses nothing. Limits as for preview.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [code]
+              properties:
+                code: { $ref: "#/components/schemas/InviteCode" }
+      responses:
+        "200":
+          description: Joined; the group.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Group" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/InvalidInvite" }
+        "409": { $ref: "#/components/responses/LimitReached" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
 
 components:
+  parameters:
+    GroupId:
+      name: group_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    PersonId:
+      name: person_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    InviteId:
+      name: invite_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
   securitySchemes:
     bearerAuth:
       type: http
@@ -572,6 +1051,8 @@ components:
             unsupported_image, too_large, phone_unavailable, invalid_credentials,
             wrong_password, invalid_token,
             unauthenticated, not_found, rate_limited, balance_not_zero, unavailable.
+            Group codes: invalid_group_name, invalid_field, invalid_person, not_admin,
+            last_admin, bearer_chain, invalid_invite, limit_reached.
           examples: [invalid_credentials]
     PhoneInput:
       description: |
@@ -670,9 +1151,116 @@ components:
         created_at: { type: string, format: date-time }
         last_seen_at: { type: string, format: date-time }
         current: { type: boolean, description: True for the session that made this request. }
+    GroupName:
+      description: 1 to 64 characters after trimming, no control or bidi-override characters (400 `invalid_group_name`).
+      type: string
+      minLength: 1
+      maxLength: 256
+    WeightPermille:
+      description: Share multiplier in per mille (adult 1000, child e.g. 500). Default 1000.
+      type: integer
+      minimum: 1
+      maximum: 1000
+    GroupRole:
+      type: string
+      enum: [admin, member]
+    Group:
+      type: object
+      required: [id, name, currency, custodian_person_id, created_at, my_person_id, my_role, member_count, people_count]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        currency:
+          type: string
+          const: IRT
+          description: Toman; amounts are integers. Other currencies may come later.
+        custodian_person_id:
+          type: [string, "null"]
+          format: uuid
+          description: The member who holds the fund (used from E5), or null.
+        created_at: { type: string, format: date-time }
+        my_person_id: { type: string, format: uuid }
+        my_role: { $ref: "#/components/schemas/GroupRole" }
+        member_count: { type: integer, description: Active members (with accounts). }
+        people_count: { type: integer, description: Active members plus dependents. }
+    Person:
+      type: object
+      description: |
+        A participant of the group: a member (has an account) or a dependent (no account,
+        managed by a guardian). A household is a bearer plus everyone whose
+        `bearer_person_id` points at them. Phone numbers, emails, cards and IBANs of other
+        members are never shown here.
+      required: [id, kind, display_name, avatar_url, role, weight_permille, bearer_person_id, guardian_person_id, is_me, joined_at]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [member, dependent] }
+        display_name:
+          type: [string, "null"]
+          description: Null only for a member whose account was deleted ("deleted member").
+        avatar_url:
+          type: [string, "null"]
+          format: uri
+          description: Members only; presigned, valid at most 5 minutes.
+        role:
+          oneOf:
+            - { $ref: "#/components/schemas/GroupRole" }
+            - { type: "null" }
+          description: Null for dependents.
+        weight_permille: { $ref: "#/components/schemas/WeightPermille" }
+        bearer_person_id:
+          type: string
+          format: uuid
+          description: Who pays this person's share; equals `id` when they bear it themself.
+        guardian_person_id:
+          type: [string, "null"]
+          format: uuid
+          description: Dependents only; the member who manages them.
+        is_me: { type: boolean }
+        joined_at: { type: string, format: date-time }
+    InviteCode:
+      description: |
+        10 characters of Crockford base32, shown as "ABCDE-FGHJK". Lower case, spaces and
+        dashes are accepted; I/L read as 1 and O as 0.
+      type: string
+      minLength: 1
+      maxLength: 32
+    Invite:
+      type: object
+      required: [id, kind, phone, max_uses, uses, expires_at, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [code, phone] }
+        phone: { type: [string, "null"], description: "E.164, phone invites only." }
+        max_uses: { type: integer }
+        uses: { type: integer }
+        expires_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+    InviteCreated:
+      allOf:
+        - { $ref: "#/components/schemas/Invite" }
+        - type: object
+          required: [code]
+          properties:
+            code: { type: string, description: 'Formatted "ABCDE-FGHJK". Shown only in this answer.' }
+    InvitePreview:
+      type: object
+      required: [group_name, member_count, expires_at, already_member]
+      properties:
+        group_name: { type: string }
+        member_count: { type: integer }
+        expires_at: { type: string, format: date-time }
+        already_member: { type: boolean }
+    PhoneInviteForMe:
+      type: object
+      required: [id, group_name, invited_by, expires_at]
+      properties:
+        id: { type: string, format: uuid }
+        group_name: { type: string }
+        invited_by: { type: [string, "null"], description: Display name of the inviting admin. }
+        expires_at: { type: string, format: date-time }
     ExportDocument:
       type: object
-      required: [format_version, exported_at, user, sessions]
+      required: [format_version, exported_at, user, sessions, groups]
       properties:
         format_version: { type: integer, const: 1 }
         exported_at: { type: string, format: date-time }
@@ -700,8 +1288,50 @@ components:
               created_at: { type: string, format: date-time }
               last_seen_at: { type: string, format: date-time }
               revoked_at: { type: [string, "null"], format: date-time }
+        groups:
+          description: Every group membership of the user, also ones they left, with the dependents they guard.
+          type: array
+          items:
+            type: object
+            required: [group_id, group_name, role, weight_permille, joined_at, left_at, dependents]
+            properties:
+              group_id: { type: string, format: uuid }
+              group_name: { type: string }
+              role: { $ref: "#/components/schemas/GroupRole" }
+              weight_permille: { type: integer }
+              joined_at: { type: string, format: date-time }
+              left_at: { type: [string, "null"], format: date-time }
+              dependents:
+                type: array
+                items:
+                  type: object
+                  required: [display_name, weight_permille, left_at]
+                  properties:
+                    display_name: { type: string }
+                    weight_permille: { type: integer }
+                    left_at: { type: [string, "null"], format: date-time }
 
   responses:
+    GroupNotFound:
+      description: "`not_found`: no such group or person, or the caller is not an active member (same answer)."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotAdmin:
+      description: "`not_admin`: the caller's role or relation does not allow this change."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    InvalidInvite:
+      description: "`invalid_invite`: wrong, expired, revoked, declined or used-up invite (same answer)."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    LimitReached:
+      description: "`limit_reached`: a size limit (groups per user, people per group, active invites) is reached."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
     BadInput:
       description: Semantic input error; `error` is one of the input codes of `Error`.
       content:

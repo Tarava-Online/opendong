@@ -1,0 +1,126 @@
+# 0004. Groups, households, dependents, weights and invites
+
+- Status: Accepted
+- Date: 2026-11-25
+
+## Context
+
+Epic E2 adds the group: a circle of friends with one currency, one ledger and one fund
+(ledger and fund arrive in E5). The spec needs people with and without accounts (children,
+a spouse without a phone), a member who pays for others (a household), share weights below
+one, two roles, and invites. Group data must stay inside the group: a member of one group
+must not read or change another group's rows, and the API must not reveal whether a phone
+number has an account (ADR-0002 accepted that only for sign-up).
+
+Postgres row-level security is the second enforcement layer (ADR-0001). The `users` table
+is visible only to its own row (ADR-0002), so a member cannot read other members' names
+through it.
+
+## Decision
+
+### Data model
+
+We will add three tables, all with `FORCE ROW LEVEL SECURITY`:
+
+- `groups(id, name, currency, custodian_person_id, created_by_user_id, created_at)`.
+  `currency` is `IRT` (toman, integer amounts) in v1.
+- `group_people(id, group_id, kind, user_id, display_name, role, weight_permille,
+  bearer_person_id, guardian_person_id, joined_at, left_at)`. One row per participant:
+  - `kind = member`: has `user_id`, `role` in (`admin`, `member`), `display_name` NULL (the
+    name comes from `users`), `guardian_person_id` NULL.
+  - `kind = dependent`: no `user_id`, no `role`, own `display_name`, `guardian_person_id`
+    set to an active member.
+  - `weight_permille` is an integer 1..1000 (adult 1000; the app offers 1000/750/500/250).
+  - `bearer_person_id` is the person who pays this person's share; it equals `id` for
+    someone who bears their own share. A household is a bearer plus everyone pointing at
+    them. A bearer must be an active member who bears their own share, so there are no
+    chains (409 `bearer_chain`). A dependent's bearer starts as its guardian.
+  - Leaving or removal sets `left_at`; rows are never deleted because the E5 ledger will
+    reference them. A user has at most one active row per group (partial unique index).
+- `group_invites(id, group_id, kind, code_hash, phone, max_uses, uses, created_by_person_id,
+  expires_at, revoked_at, declined_at, created_at)`.
+  - `kind = code`: 10 Crockford base32 characters (50 bits) from `secrets`, stored only as
+    HMAC-SHA256 with a server key, valid 7 days, `max_uses` 1..50.
+  - `kind = phone`: an E.164 number, valid 30 days, one use; re-inviting refreshes it.
+
+Events (E3) and the ledger (E5) copy weight and bearer into each attendance when an event
+is finalized, so later edits in the group do not change finished events.
+
+### Who may do what
+
+The creator is the first admin. Admins rename the group, set the custodian, invite,
+revoke invites, change roles, weights and bearers, and remove people. A member manages the
+dependents they guard (name, weight, bearer, removal). A member's own name and photo are
+changed through `/v1/me`. The last admin cannot leave or be demoted while other members
+remain (409 `last_admin`); when the last admin deletes their account, the longest-standing
+member becomes admin. When a member leaves or is removed, their dependents leave too and
+everyone they bore bears their own share again.
+
+### Isolation
+
+- The `opendong_app` policy on each of the three tables is
+  `USING (group_id = app_current_group_id() AND app_is_group_member())` with the same
+  `WITH CHECK` (for `groups` the column is `id`). `app_current_group_id()` already uses
+  `NULLIF`, so an empty setting matches nothing. As in migration 0002, a separate policy
+  `TO opendong_owner` lets the `SECURITY DEFINER` functions (which run as the owner) see
+  rows despite `FORCE ROW LEVEL SECURITY`.
+- `app_is_group_member()` is a `STABLE SECURITY DEFINER` function returning whether
+  `app_current_user_id()` has an active `kind = member` row in `app_current_group_id()`. So
+  even a route that opens `tenant_session(user, group)` for the wrong group sees no rows.
+- The API still checks membership before opening a group session and answers 404
+  `not_found` for a group that does not exist and for one the caller is not in.
+- Steps that happen before the caller is a member, or across groups, go through narrow
+  `SECURITY DEFINER` functions. Each is owned by `opendong_owner`, has
+  `SET search_path = pg_catalog, public`, schema-qualifies every table, reads the caller
+  only from `app_current_user_id()` (never from an argument), is `REVOKE`d from `PUBLIC`
+  and `GRANT EXECUTE`d only to `opendong_app`:
+  - `group_create(name, weight)`: inserts the group and the creator's admin row.
+  - `my_group_memberships()`: the caller's active groups with person id and role.
+  - `group_member_profiles()`: for `app_current_group_id()`, and only when
+    `app_is_group_member()`, the members' person id, display name, avatar key and deleted
+    flag. No phone, email, card or IBAN.
+  - `invite_code_lookup(code_hash)` and `invite_code_redeem(code_hash)`: preview and join;
+    the redeem locks the invite row, checks expiry, revocation and `uses < max_uses`,
+    increments `uses` and inserts the member row in one transaction.
+  - `my_phone_invites()`, `phone_invite_accept(id)`, `phone_invite_decline(id)`: match the
+    caller's own phone from `users` inside the function.
+- Phone invites answer 202 whether or not the number has an account. Wrong, expired,
+  revoked and used-up codes all answer 404 `invalid_invite`; failed codes are limited per
+  user and per IP in Redis (fail closed, as in ADR-0002).
+- Size limits stop abuse: 30 active groups per user, 100 active people per group, 20
+  active invites per group.
+
+### Privacy toward other members
+
+Group members see each other's display name and photo (presigned, at most 5 minutes) and
+the people list. Phone numbers, emails, cards and IBANs stay private; card and IBAN become
+visible to debtors in E5 (DONG-37). The data export lists the user's memberships and the
+dependents they guard.
+
+## Consequences
+
+- Two layers protect group data: the route's membership check and RLS with a membership
+  test. A forgotten check in a route returns nothing instead of another group's rows.
+- `app_is_group_member()` runs in every policy; it is a primary-key lookup on a small
+  table and `STABLE`, so the cost is low. If it shows up in profiles, the membership can be
+  cached in a session setting by `tenant_session`.
+- Nine `SECURITY DEFINER` functions must stay minimal; any new column they return needs a
+  security review (global gate, checklist items 1 to 4).
+- Dependents have no login; a child who later gets an account is added as a new member and
+  the dependent row is removed. Merging the two histories is future work.
+- Invite links that open the app (verified domain deep links) wait for E14; until then the
+  code is shared as text.
+
+## Alternatives considered
+
+- **Policies on `group_id` only, membership checked only in routes:** one missed check
+  would expose a group. Adding the membership function costs little.
+- **A membership subquery directly in each policy:** a policy on `group_people` that reads
+  `group_people` recurses; a `SECURITY DEFINER` helper avoids that.
+- **Separate tables for members and dependents:** two shapes for the same ledger
+  participant; E5 would need a union everywhere.
+- **Bearer chains (A pays for B who pays for C):** harder to explain and to compute; a
+  household with one payer covers the real cases.
+- **Invite by phone answering "no such user":** reveals accounts; rejected.
+- **Readable stored invite codes (show again later):** a database leak would hand out
+  working codes; admins create a new code instead.

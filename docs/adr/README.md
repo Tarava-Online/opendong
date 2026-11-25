@@ -7,6 +7,7 @@ We use the format described by Michael Nygard: one short file per decision.
 | [0001](0001-architecture.md) | Architecture and technology baseline | Accepted | 2026-11-24 |
 | [0002](0002-auth-without-sms.md) | Authentication without SMS: phone + password, recovery code, rotating tokens | Accepted; recovery superseded by 0003 | 2026-11-24 |
 | [0003](0003-email-recovery.md) | Password reset by a code sent to a verified email | Accepted | 2026-11-24 |
+| [0004](0004-groups-households-invites.md) | Groups, households, dependents, weights and invites | Accepted | 2026-11-25 |
 
 ## Adding an ADR
 
