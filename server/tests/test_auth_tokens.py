@@ -283,8 +283,9 @@ async def test_startup_fails_fast_without_key_or_redis(db_env) -> None:
     from app.auth.setup import StartupConfigError
     from app.main import create_app
     from app.settings import Settings
+    from tests.conftest import S3_SETTINGS
 
-    base = {"database_url": db_env.app_url, "mail_backend": "console", "debug": True}
+    base = {"database_url": db_env.app_url, "mail_backend": "console", "debug": True} | S3_SETTINGS
     app = create_app(Settings(**base, redis_url="redis://localhost"))
     with pytest.raises(StartupConfigError, match="JWT_PRIVATE_KEY"):
         async with app.router.lifespan_context(app):
@@ -298,13 +299,14 @@ async def test_startup_fails_fast_without_key_or_redis(db_env) -> None:
 async def _start(db_env, **settings) -> None:
     from app.main import create_app
     from app.settings import Settings
+    from tests.conftest import S3_SETTINGS
 
     app = create_app(
         Settings(
             database_url=db_env.app_url,
             jwt_private_key=new_ed25519_pem(),
             redis_url="redis://localhost",
-            **settings,
+            **(S3_SETTINGS | settings),
         )
     )
     async with app.router.lifespan_context(app):

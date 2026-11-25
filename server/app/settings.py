@@ -58,6 +58,15 @@ class Settings(BaseSettings):
     smtp_password: SecretStr | None = None
     mail_from: str | None = None
     smtp_tls: str = "starttls"  # "starttls" or "tls"
+    # S3-compatible object store for avatars (ADR-0002). All required at startup; validated in
+    # app.storage.setup so errors never echo values.
+    s3_endpoint_url: str | None = None
+    s3_bucket: str | None = None
+    s3_region: str | None = None
+    s3_access_key: SecretStr | None = None
+    s3_secret_key: SecretStr | None = None
+    # How often the background sweeper retries queued object deletions.
+    object_sweep_interval_seconds: int = Field(default=300, ge=1, le=86400)
 
     @field_validator("database_url")
     @classmethod

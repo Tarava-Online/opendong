@@ -286,7 +286,6 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
     patch:
       operationId: meUpdate
-      x-opendong-status: planned
       tags: [me]
       summary: Change display name and the account that receives payments
       description: |
@@ -323,7 +322,6 @@ paths:
   /v1/me/avatar:
     put:
       operationId: meAvatarPut
-      x-opendong-status: planned
       tags: [me]
       summary: Upload or replace the profile photo
       description: |
@@ -357,7 +355,6 @@ paths:
         "503": { $ref: "#/components/responses/Unavailable" }
     delete:
       operationId: meAvatarDelete
-      x-opendong-status: planned
       tags: [me]
       summary: Remove the profile photo
       security: [{ bearerAuth: [] }]
@@ -504,7 +501,6 @@ paths:
   /v1/me/export:
     get:
       operationId: meExport
-      x-opendong-status: planned
       tags: [me]
       summary: Download all of the user's own data as JSON
       description: |
@@ -523,7 +519,6 @@ paths:
   /v1/me/delete:
     post:
       operationId: meDelete
-      x-opendong-status: planned
       tags: [me]
       summary: Delete the account (password required)
       description: |

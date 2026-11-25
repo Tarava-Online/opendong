@@ -12,6 +12,8 @@ from app.auth.tokens import KeyConfigError, KeyRing
 from app.mail import Mailer
 from app.mail.setup import MailConfigError, build_mailer
 from app.settings import Settings
+from app.storage import ObjectStore
+from app.storage.setup import StorageConfigError, build_store
 
 REDIS_TIMEOUT_SECONDS = 2
 
@@ -27,10 +29,11 @@ def build_auth(
     redis_client: Redis | None = None,
     hasher: PasswordHasher | None = None,
     mailer: Mailer | None = None,
+    store: ObjectStore | None = None,
 ) -> tuple[AuthService, Redis | None]:
     """Return the service and the Redis client this call created (None if one was injected).
 
-    ``redis_client``, ``hasher`` and ``mailer`` are test injection points."""
+    ``redis_client``, ``hasher``, ``mailer`` and ``store`` are test injection points."""
     if settings.jwt_private_key is None or not settings.jwt_private_key.get_secret_value().strip():
         raise StartupConfigError(
             "OPENDONG_JWT_PRIVATE_KEY (or OPENDONG_JWT_PRIVATE_KEY_FILE) is required"
@@ -49,6 +52,11 @@ def build_auth(
         try:
             mailer = build_mailer(settings)
         except MailConfigError as exc:
+            raise StartupConfigError(str(exc)) from None
+    if store is None:
+        try:
+            store = build_store(settings)
+        except StorageConfigError as exc:
             raise StartupConfigError(str(exc)) from None
     created: Redis | None = None
     if redis_client is None:
@@ -74,5 +82,6 @@ def build_auth(
         EmailCodes(client),
         mailer,
         settings.trusted_proxy_hops,
+        store,
     )
     return service, created

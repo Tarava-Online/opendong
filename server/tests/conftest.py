@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.db import make_engine, make_sessionmaker
 from app.main import create_app
 from app.settings import Settings
+from app.storage.memory import MemoryObjectStore
 
 SERVER_DIR = Path(__file__).resolve().parent.parent
 
@@ -76,6 +77,10 @@ async def _setup_roles(admin_url: str, owner_pw: str, app_pw: str) -> None:
 
 
 RESET_STATEMENTS = [
+    "DROP TABLE IF EXISTS pending_object_deletes",
+    "DROP FUNCTION IF EXISTS object_delete_pending(integer)",
+    "DROP FUNCTION IF EXISTS object_delete_done(text)",
+    "DROP FUNCTION IF EXISTS object_delete_failed(text)",
     "DROP TABLE IF EXISTS refresh_tokens, sessions, users CASCADE",
     "DROP FUNCTION IF EXISTS auth_signup(text, text, text, text)",  # earlier 0002 draft
     "DROP FUNCTION IF EXISTS auth_signup(text, text, text)",
@@ -194,6 +199,15 @@ def new_ed25519_pem() -> str:
 
 EMAIL = "ali@example.org"
 
+# A complete (fake) object-store configuration, for tests that start the real backends.
+S3_SETTINGS = {
+    "s3_endpoint_url": "http://127.0.0.1:1",
+    "s3_bucket": "opendong-test",
+    "s3_region": "garage",
+    "s3_access_key": "test-access-key",
+    "s3_secret_key": "test-secret-key",
+}
+
 
 @dataclass
 class SentMail:
@@ -228,8 +242,9 @@ class AuthApi:
     """An app wired to fakeredis, a fake mailer and the test database, with helpers."""
 
     def __init__(
-        self, app, client: httpx.AsyncClient, server, redis, mailer, db_env: DbEnv, pem: str
+        self, app, client: httpx.AsyncClient, server, redis, mailer, store, db_env: DbEnv, pem: str
     ):
+        self.store: MemoryObjectStore = store
         self.app = app
         self.client = client
         self.server = server
@@ -330,10 +345,21 @@ def jwt_pem() -> str:
 @pytest.fixture
 async def make_api(db_env: DbEnv, jwt_pem: str):
     """Factory for an AuthApi; extra Settings fields and the client address are arguments."""
-    await admin_query(db_env.admin_url, "TRUNCATE refresh_tokens, sessions, users CASCADE")
+    await admin_query(
+        db_env.admin_url,
+        "TRUNCATE refresh_tokens, sessions, users, pending_object_deletes CASCADE",
+    )
     opened: list = []
 
-    async def factory(*, client_addr=("203.0.113.9", 5000), pem=None, hasher=TEST_HASHER, **extra):
+    async def factory(
+        *,
+        client_addr=("203.0.113.9", 5000),
+        pem=None,
+        hasher=TEST_HASHER,
+        balance_guard=None,
+        **extra,
+    ):
+        store = MemoryObjectStore()
         server = fakeredis.FakeServer()
         redis = fakeredis.FakeAsyncRedis(server=server, decode_responses=True)
         mailer = FakeMailer()
@@ -344,7 +370,14 @@ async def make_api(db_env: DbEnv, jwt_pem: str):
             mail_backend="console",
             **extra,
         )
-        app = create_app(settings, redis_client=redis, hasher=hasher, mailer=mailer)
+        app = create_app(
+            settings,
+            redis_client=redis,
+            hasher=hasher,
+            mailer=mailer,
+            store=store,
+            balance_guard=balance_guard,
+        )
         lifespan = app.router.lifespan_context(app)
         await lifespan.__aenter__()
         client = httpx.AsyncClient(
@@ -352,7 +385,7 @@ async def make_api(db_env: DbEnv, jwt_pem: str):
             base_url="http://localhost",
         )
         opened.append((lifespan, client, redis))
-        return AuthApi(app, client, server, redis, mailer, db_env, pem or jwt_pem)
+        return AuthApi(app, client, server, redis, mailer, store, db_env, pem or jwt_pem)
 
     yield factory
     for lifespan, client, redis in opened:

@@ -66,11 +66,18 @@ Every value comes from an environment variable, or from a file named by `<VARIAB
 | `OPENDONG_SMTP_PASSWORD` | no | normally `OPENDONG_SMTP_PASSWORD_FILE=<path>` |
 | `OPENDONG_MAIL_FROM` | with `smtp` | sender address, e.g. `noreply@example.org` |
 | `OPENDONG_SMTP_TLS` | no | `starttls` (default) or `tls` (implicit); plain text is not offered |
+| `OPENDONG_S3_ENDPOINT_URL` | yes | URL of the S3-compatible store, `https`; plain `http` only for a loopback host or with `OPENDONG_DEBUG=true`. It must be reachable by the apps too (see Profile) |
+| `OPENDONG_S3_BUCKET` | yes | a **private** bucket, e.g. `opendong-media` |
+| `OPENDONG_S3_REGION` | yes | e.g. `garage` for the development Garage |
+| `OPENDONG_S3_ACCESS_KEY` | yes | access key id (`..._FILE` works) |
+| `OPENDONG_S3_SECRET_KEY` | yes | secret key; normally `OPENDONG_S3_SECRET_KEY_FILE=<path>` |
+| `OPENDONG_OBJECT_SWEEP_INTERVAL_SECONDS` | no | how often queued object deletions are retried (default `300`, 1 to 86400) |
 | `OPENDONG_ENV_FILE` | no | path of a dotenv file to load |
 | `OPENDONG_<NAME>_FILE` | no | read `OPENDONG_<NAME>` from this file instead |
 
-The server refuses to start (without printing any value) when the JWT key, the Redis URL or the
-mail backend is missing or invalid.
+The server refuses to start (without printing any value) when the JWT key, the Redis URL, the
+mail backend or the object store settings are missing or invalid. It does not contact the store
+at startup.
 
 ## Authentication
 
@@ -124,6 +131,46 @@ The migration `0002_auth` creates `users`, `sessions`, `refresh_tokens` (RLS ena
 and four `SECURITY DEFINER` functions used before a user is known. Every request after that
 runs through `app.db.user_session`, which sets only `app.user_id`.
 
+## Profile, photo, export and deletion
+
+- `PATCH /v1/me` changes the display name, payment card (Luhn) and IBAN (`IR`, mod 97). Persian
+  and Arabic-Indic digits are stored as ASCII. Card and IBAN are returned only to their owner
+  (who else may see them is decided in E5).
+- `PUT /v1/me/avatar` accepts JPEG, PNG or WebP (decided by content) up to 5 MiB and 25 million
+  pixels. The upload is read after authentication, stays in memory, and is re-encoded to a JPEG
+  of at most 512 px with no metadata, stored as `avatars/<random uuid>.jpg`. Only the first frame
+  of an animation is kept. At most two images are decoded at a time per process. Limit the
+  request body size at the reverse proxy too (a little over 5 MiB).
+- Uploads are limited to 10 per user per hour (429; counted before the body is read, 503 if
+  Redis is down). An upload that waits more than 5 seconds for a free decoder answers 503.
+- `avatar_url` is a presigned GET URL valid for 300 seconds. It is signed for
+  `OPENDONG_S3_ENDPOINT_URL` (path style), so that address must be reachable by the apps, over
+  HTTPS in production. Keep the bucket private.
+- Replacing or removing a photo, and deleting the account, queue the old key in
+  `pending_object_deletes` in the same transaction, then delete the object right after the
+  commit. If the store fails then, the request still succeeds and the row stays. A background
+  task in every API process retries the queue (100 keys per round, `attempts` counts the
+  failures; it never gives up). An upload that fails after, or while, storing its object is
+  queued too. An upload while the store is down answers 503. A process that is killed between
+  storing an object and committing the upload can still leave an orphan; to find one, compare
+  the `avatars/` listing with `users.avatar_key`.
+- The application role can only `INSERT` into the queue. The sweeper uses the same role through
+  three `SECURITY DEFINER` functions, which never return a key that a user still uses, so the
+  API does not need the owner's credentials.
+- `GET /v1/me/export` returns the user's own data as a JSON attachment (5 per hour; 503 if Redis
+  is down).
+- `POST /v1/me/delete` needs the password (shared lockout). The `users` row stays as a tombstone
+  with every personal column set to NULL, all sessions are revoked, outstanding email codes are
+  removed, and the number can sign up again. The device name of every session is set to an empty
+  string. Session rows (with the random device ids) and token hashes remain for reuse detection;
+  no request can reach them. `app.me.balance.BalanceGuard` always reports 0 until the ledger
+  exists.
+
+The migration `0003_profile` creates the queue and its functions. Run
+`alembic upgrade head` **before** starting this version: without it, replacing or removing a
+photo and deleting an account with a photo fail. Downgrading drops the queue, including keys
+that are still pending.
+
 ## Run
 
 ```sh
@@ -138,10 +185,16 @@ cp .env.dev.example .env.dev     # then edit the placeholders; .env.dev is untra
 docker compose --env-file .env.dev -f compose.dev.yaml up -d
 ```
 
+`.env.dev.example` also holds every `OPENDONG_*` setting the server needs to start in
+development (debug mode, console mail, the local Postgres, Redis and Garage). After replacing the
+placeholders, creating the [database roles](#database-roles-created-by-the-operator-not-by-migrations)
+and the Garage setup below (it prints the S3 key pair), run the two commands above under "Run"
+with `export OPENDONG_ENV_FILE=.env.dev`.
+
 Garage needs a one-time setup after the first start (single node, one bucket):
 
 ```sh
-G="docker compose -f compose.dev.yaml exec garage /garage"
+G="docker compose --env-file .env.dev -f compose.dev.yaml exec garage /garage"
 $G status                                   # copy the node id
 $G layout assign -z dev -c 1G <node-id> && $G layout apply --version 1
 $G key create opendong-dev && $G bucket create opendong-media

@@ -17,8 +17,12 @@ from app.db import make_engine, make_sessionmaker
 from app.errors import install_error_handlers
 from app.mail import Mailer
 from app.me import routes as me_routes
+from app.me.balance import BalanceGuard, NoLedgerBalanceGuard
+from app.me.profile import ProfileService
 from app.security import SecurityHeadersMiddleware
 from app.settings import Settings
+from app.storage import ObjectStore
+from app.storage.outbox import ObjectDeleteQueue
 
 READY_TIMEOUT_SECONDS = 5
 logger = logging.getLogger("opendong.readyz")
@@ -30,16 +34,20 @@ def create_app(
     redis_client: Redis | None = None,
     hasher: PasswordHasher | None = None,
     mailer: Mailer | None = None,
+    store: ObjectStore | None = None,
+    balance_guard: BalanceGuard | None = None,
 ) -> FastAPI:
-    """``redis_client``, ``hasher`` and ``mailer`` are injection points for tests."""
+    """The keyword arguments are injection points for tests (``balance_guard`` is also where
+    the ledger of E5 plugs in)."""
     settings = settings or Settings()  # values come from the environment
     engine = make_engine(settings.database_url.get_secret_value())
     sessionmaker = make_sessionmaker(engine)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        # Fails fast (StartupConfigError, never echoing values) on missing/invalid auth settings.
+        # Fails fast (StartupConfigError, never echoing values) on missing/invalid settings.
         created_redis = None
+        sweeper = None
         try:
             app.state.auth, created_redis = build_auth(
                 settings,
@@ -47,9 +55,25 @@ def create_app(
                 redis_client=redis_client,
                 hasher=hasher,
                 mailer=mailer,
+                store=store,
             )
+            deletes = ObjectDeleteQueue(sessionmaker, app.state.auth.store)
+            app.state.profile = ProfileService(
+                app.state.auth,
+                app.state.auth.store,
+                balance_guard or NoLedgerBalanceGuard(),
+                deletes,
+            )
+            sweeper = asyncio.create_task(
+                deletes.run(settings.object_sweep_interval_seconds), name="object-sweeper"
+            )
+            app.state.object_sweeper = sweeper
             yield
         finally:
+            if sweeper is not None:
+                sweeper.cancel()
+                # wait() does not raise the task's CancelledError.
+                await asyncio.wait([sweeper])
             if created_redis is not None:
                 await created_redis.aclose()
             await engine.dispose()

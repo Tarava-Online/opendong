@@ -35,6 +35,7 @@ from app.auth.schemas import (
 from app.db import user_session
 from app.errors import ApiError, unauthenticated
 from app.mail import Mailer, send_quietly, templates
+from app.storage import ObjectStore
 
 logger = logging.getLogger("opendong.auth")
 
@@ -50,7 +51,23 @@ MAX_EMAIL_LENGTH = 254
 NIL_USER = uuid.UUID(int=0)  # stand-in so an unknown number does the same Redis work
 LAST_SEEN_RESOLUTION_SECONDS = 60
 MAX_DISPLAY_NAME = 64
-_BAD_NAME_CATEGORIES = {"Cc", "Cs", "Zl", "Zp"}
+AVATAR_URL_TTL_SECONDS = 300
+_BAD_NAME_CATEGORIES = {"Cc", "Cs", "Zl", "Zp", "Co", "Cn"}
+# Bidirectional controls and the byte order mark can make a name display as something else.
+# Not all of category Cf: Persian needs ZWNJ (U+200C), and ZWJ (U+200D) joins emoji.
+_BAD_NAME_CHARS = frozenset(
+    map(
+        chr,
+        (
+            0x061C,  # Arabic letter mark
+            0x200E,  # left-to-right mark
+            0x200F,  # right-to-left mark
+            *range(0x202A, 0x202F),  # embeddings and overrides
+            *range(0x2066, 0x206A),  # isolates
+            0xFEFF,  # byte order mark
+        ),
+    )
+)
 
 Sm = async_sessionmaker[AsyncSession]
 
@@ -73,7 +90,9 @@ def clean_display_name(raw: str) -> str:
     name = raw.strip()
     if not 1 <= len(name) <= MAX_DISPLAY_NAME:
         raise ApiError(400, "invalid_display_name")
-    if any(unicodedata.category(ch) in _BAD_NAME_CATEGORIES for ch in name):
+    if any(
+        ch in _BAD_NAME_CHARS or unicodedata.category(ch) in _BAD_NAME_CATEGORIES for ch in name
+    ):
         raise ApiError(400, "invalid_display_name")
     return name
 
@@ -87,14 +106,14 @@ def _pair(access: str, refresh: str) -> dict[str, Any]:
     }
 
 
-def _me(row: Any) -> dict[str, Any]:
+def _me(row: Any, avatar_url: str | None) -> dict[str, Any]:
     return {
         "id": row["id"],
         "phone": row["phone_e164"],
         "display_name": row["display_name"],
         "email": row["email"],
         "pending_email": row["pending_email"],
-        "avatar_url": None,  # avatars arrive with the profile task
+        "avatar_url": avatar_url,
         "payment_card": row["payment_card"],
         "iban": row["iban"],
         "created_at": row["created_at"],
@@ -114,8 +133,8 @@ def clean_email(raw: str) -> str:
 
 
 _SELECT_ME = text(
-    "SELECT id, phone_e164, display_name, email, pending_email, payment_card, iban, created_at "
-    "FROM users WHERE id = :id"
+    "SELECT id, phone_e164, display_name, email, pending_email, avatar_key, payment_card, iban, "
+    "created_at FROM users WHERE id = :id AND deleted_at IS NULL"
 )
 
 
@@ -129,6 +148,7 @@ class AuthService:
         codes: EmailCodes,
         mailer: Mailer,
         trusted_proxy_hops: int,
+        store: ObjectStore,
     ) -> None:
         self.sm = sessionmaker
         self.keys = keys
@@ -137,8 +157,14 @@ class AuthService:
         self.codes = codes
         self.mailer = mailer
         self.trusted_proxy_hops = trusted_proxy_hops
+        self.store = store
 
     # ------------------------------------------------------------------ helpers
+    def _me_payload(self, row: Any) -> dict[str, Any]:
+        key = row["avatar_key"]
+        url = self.store.presigned_get_url(key, AVATAR_URL_TTL_SECONDS) if key else None
+        return _me(row, url)
+
     def _user(self, user_id: uuid.UUID):  # noqa: ANN202 - context manager
         return user_session(user_id, sessionmaker=self.sm)
 
@@ -173,9 +199,17 @@ class AuthService:
         """Replace the device's session, create a new one and its first refresh token.
 
         The user row is locked first, so concurrent logins of one user queue up instead of
-        racing on the unique index ``sessions_active_device``.
+        racing on the unique index ``sessions_active_device``. A deletion that committed after
+        the caller checked the credentials is seen here, and the transaction rolls back.
         """
-        await s.execute(text("SELECT id FROM users WHERE id = :uid FOR UPDATE"), {"uid": user_id})
+        live = await s.execute(
+            # NO KEY UPDATE: a concurrent refresh holds its session lock and needs KEY SHARE
+            # on this row (foreign key of the new token); FOR UPDATE could deadlock with it.
+            text("SELECT id FROM users WHERE id = :uid AND deleted_at IS NULL FOR NO KEY UPDATE"),
+            {"uid": user_id},
+        )
+        if live.first() is None:
+            raise invalid_credentials()
         await s.execute(
             text(
                 "UPDATE sessions SET revoked_at = now(), revoke_reason = 'replaced' "
@@ -243,7 +277,7 @@ class AuthService:
         async with self._user(user_id) as s:
             pair = await self._open_session(s, user_id, body.device)
             me = (await s.execute(_SELECT_ME, {"id": user_id})).mappings().one()
-        return {"tokens": pair, "user": _me(me)}
+        return {"tokens": pair, "user": self._me_payload(me)}
 
     # ------------------------------------------------------------------ login
     async def login(self, ip: str, body: LoginIn) -> dict[str, Any]:
@@ -274,7 +308,7 @@ class AuthService:
                 )
             pair = await self._open_session(s, user_id, body.device)
             me = (await s.execute(_SELECT_ME, {"id": user_id})).mappings().one()
-        return {"tokens": pair, "user": _me(me)}
+        return {"tokens": pair, "user": self._me_payload(me)}
 
     # ------------------------------------------------------------------ refresh
     async def refresh(self, ip: str, body: RefreshIn) -> dict[str, Any]:
@@ -443,7 +477,7 @@ class AuthService:
         background.add_task(
             send_quietly, self.mailer, row["email"], *templates.password_reset_notice()
         )
-        return {"tokens": pair, "user": _me(me)}
+        return {"tokens": pair, "user": self._me_payload(me)}
 
     # ------------------------------------------------------------------ authenticated
     async def authenticate(self, token: str) -> AuthContext:
@@ -478,7 +512,7 @@ class AuthService:
             row = (await s.execute(_SELECT_ME, {"id": ctx.user_id})).mappings().first()
         if row is None:
             raise unauthenticated()
-        return _me(row)
+        return self._me_payload(row)
 
     async def _confirm_password(self, ctx: AuthContext, password: str) -> str:
         """Check the signed-in user's password under the shared per-user lockout.
@@ -490,7 +524,10 @@ class AuthService:
             row = (
                 (
                     await s.execute(
-                        text("SELECT password_hash, phone_e164 FROM users WHERE id = :id"),
+                        text(
+                            "SELECT password_hash, phone_e164 FROM users "
+                            "WHERE id = :id AND deleted_at IS NULL"
+                        ),
                         {"id": ctx.user_id},
                     )
                 )
@@ -510,13 +547,15 @@ class AuthService:
             raise ApiError(400, "weak_password")
         new_hash = await self.passwords.hash(body.new_password)
         async with self._user(ctx.user_id) as s:
-            await s.execute(
+            changed = await s.execute(
                 text(
                     "UPDATE users SET password_hash = :h, password_changed_at = now(), "
-                    "updated_at = now() WHERE id = :id"
+                    "updated_at = now() WHERE id = :id AND deleted_at IS NULL RETURNING id"
                 ),
                 {"h": new_hash, "id": ctx.user_id},
             )
+            if changed.first() is None:
+                raise unauthenticated()
             await self.codes.revoke(PURPOSE_RESET_PASSWORD, ctx.user_id)
             await self._revoke_others(s, ctx.user_id, ctx.session_id, "password_changed")
 
@@ -535,14 +574,19 @@ class AuthService:
             # The UPDATE locks the user row until commit and the code is issued under that lock,
             # so concurrent requests cannot leave one address pending with the code that was
             # mailed to another. A Redis failure rolls the pending address back.
-            await s.execute(
-                text("UPDATE users SET pending_email = :e, updated_at = now() WHERE id = :id"),
+            changed = await s.execute(
+                text(
+                    "UPDATE users SET pending_email = :e, updated_at = now() "
+                    "WHERE id = :id AND deleted_at IS NULL RETURNING id"
+                ),
                 {"e": email, "id": ctx.user_id},
             )
+            if changed.first() is None:
+                raise unauthenticated()
             code = await self.codes.issue(PURPOSE_VERIFY_EMAIL, ctx.user_id)
             me = (await s.execute(_SELECT_ME, {"id": ctx.user_id})).mappings().one()
         background.add_task(send_quietly, self.mailer, email, *templates.verify_email_code(code))
-        return _me(me)
+        return self._me_payload(me)
 
     async def verify_email(
         self, ctx: AuthContext, body: EmailCodeIn, background: BackgroundTasks
@@ -551,7 +595,8 @@ class AuthService:
         async with self._user(ctx.user_id) as s:
             pending = (
                 await s.execute(
-                    text("SELECT pending_email FROM users WHERE id = :id"), {"id": ctx.user_id}
+                    text("SELECT pending_email FROM users WHERE id = :id AND deleted_at IS NULL"),
+                    {"id": ctx.user_id},
                 )
             ).scalar_one_or_none()
         if pending is None:
@@ -562,19 +607,25 @@ class AuthService:
             row = (
                 (
                     await s.execute(
-                        text("SELECT email, pending_email FROM users WHERE id = :id FOR UPDATE"),
+                        text(
+                            "SELECT email, pending_email FROM users "
+                            "WHERE id = :id AND deleted_at IS NULL FOR UPDATE"
+                        ),
                         {"id": ctx.user_id},
                     )
                 )
                 .mappings()
-                .one()
+                .first()
             )
+            if row is None:
+                raise unauthenticated()
             if row["pending_email"] != pending:  # changed while we were checking the code
                 raise ApiError(400, "invalid_code")
             await s.execute(
                 text(
                     "UPDATE users SET email = pending_email, email_verified_at = now(), "
-                    "pending_email = NULL, updated_at = now() WHERE id = :id"
+                    "pending_email = NULL, updated_at = now() "
+                    "WHERE id = :id AND deleted_at IS NULL"
                 ),
                 {"id": ctx.user_id},
             )
@@ -584,7 +635,7 @@ class AuthService:
         old = row["email"]
         if old is not None and old != pending:
             background.add_task(send_quietly, self.mailer, old, *templates.email_changed_notice())
-        return _me(me)
+        return self._me_payload(me)
 
     async def list_sessions(self, ctx: AuthContext) -> list[dict[str, Any]]:
         async with self._user(ctx.user_id) as s:

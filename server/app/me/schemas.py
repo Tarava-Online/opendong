@@ -1,0 +1,63 @@
+"""Request and export models of the profile operations (mirror contract/openapi.yaml)."""
+
+import uuid
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field, StrictBool, field_validator, model_validator
+
+from app.auth.schemas import Strict
+
+
+class MeUpdateIn(Strict):
+    """Only the fields present change; ``model_fields_set`` tells absent from ``null``."""
+
+    display_name: str | None = Field(default=None, min_length=1, max_length=256)
+    payment_card: str | None = Field(default=None, max_length=32)
+    iban: str | None = Field(default=None, max_length=40)
+
+    @field_validator("display_name")
+    @classmethod
+    def _name_cannot_be_cleared(cls, value: str | None) -> str:
+        if value is None:  # validators run only for fields that were sent
+            raise ValueError("cannot be null")
+        return value
+
+    @model_validator(mode="after")
+    def _at_least_one_field(self) -> "MeUpdateIn":
+        if not self.model_fields_set:
+            raise ValueError("at least one field is required")
+        return self
+
+
+class AccountDeleteIn(Strict):
+    password: str = Field(min_length=1, max_length=128)
+    confirm_balance: StrictBool = False
+
+
+# The export models are allow-lists: a column reaches the document only if it is named here.
+class ExportUserOut(BaseModel):
+    id: uuid.UUID
+    phone: str
+    display_name: str
+    email: str | None
+    has_avatar: bool
+    payment_card: str | None
+    iban: str | None
+    created_at: datetime
+    password_changed_at: datetime
+
+
+class ExportSessionOut(BaseModel):
+    device_name: str
+    platform: str
+    created_at: datetime
+    last_seen_at: datetime
+    revoked_at: datetime | None
+
+
+class ExportOut(BaseModel):
+    format_version: Literal[1] = 1
+    exported_at: datetime
+    user: ExportUserOut
+    sessions: list[ExportSessionOut]

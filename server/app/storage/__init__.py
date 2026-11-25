@@ -1,0 +1,21 @@
+"""Object storage for user files: a tiny interface, an S3 backend and an in-memory fake."""
+
+from typing import Protocol
+
+
+class ObjectStoreError(Exception):
+    """The store failed. Never carries a key, URL or credential."""
+
+
+class ObjectStore(Protocol):
+    async def put(self, key: str, data: bytes, content_type: str) -> None:
+        """Create or replace one object. Raises ``ObjectStoreError``."""
+        ...
+
+    async def delete(self, key: str) -> None:
+        """Remove one object; a missing object is not an error. Raises ``ObjectStoreError``."""
+        ...
+
+    def presigned_get_url(self, key: str, expires_in: int) -> str:
+        """A URL that lets its holder read the object for ``expires_in`` seconds (no I/O)."""
+        ...

@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from app.main import create_app
 from app.settings import Settings
-from tests.conftest import DbEnv, new_ed25519_pem
+from tests.conftest import S3_SETTINGS, DbEnv, new_ed25519_pem
 
 CLOSED_PORT_URL = "postgresql://u:p@127.0.0.1:1/db"
 
@@ -44,6 +44,7 @@ def test_security_headers_on_unhandled_500() -> None:
             mail_backend="smtp",  # console needs debug, which would drop the CSP checked here
             smtp_host="smtp.example.org",
             mail_from="noreply@example.org",
+            **S3_SETTINGS,
         )
     )
 
