@@ -17,6 +17,7 @@ from sqlalchemy import text
 from app.auth.emailcode import PURPOSE_RESET_PASSWORD, PURPOSE_VERIFY_EMAIL
 from app.auth.service import AuthContext, AuthService, clean_display_name
 from app.errors import ApiError, unauthenticated, unavailable
+from app.groups.membership import export_groups, leave_all_groups
 from app.me.balance import BalanceGuard
 from app.me.images import UnsupportedImage, process_avatar
 from app.me.schemas import AccountDeleteIn, MeUpdateIn
@@ -208,10 +209,12 @@ class ProfileService:
                 .mappings()
                 .all()
             )
+            groups = await export_groups(s)
         return {
             "exported_at": datetime.now(UTC),
             "user": dict(user),
             "sessions": [dict(r) for r in sessions],
+            "groups": groups,
         }
 
     # ------------------------------------------------------------------ delete
@@ -223,6 +226,8 @@ class ProfileService:
                 raise unauthenticated()
             if await self.guard.balance(s, ctx.user_id) != 0 and not body.confirm_balance:
                 raise ApiError(409, "balance_not_zero")
+            # Under the user row lock, in the same transaction (ADR-0004).
+            await leave_all_groups(s, ctx.user_id)
             # The row stays (future ledgers refer to it); everything personal goes. The
             # number leaves the partial unique index, so it can sign up again.
             await s.execute(

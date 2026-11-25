@@ -24,10 +24,11 @@ def normalize_url(url: str) -> str:
 
 def make_engine(url: str, *, pooled: bool = True) -> AsyncEngine:
     target = normalize_url(url)
-    connect_args = {"timeout": 5}
+    # hide_parameters: a database error that gets logged must not carry names or phone numbers.
+    options = {"connect_args": {"timeout": 5}, "hide_parameters": True}
     if pooled:
-        return create_async_engine(target, connect_args=connect_args, pool_pre_ping=True)
-    return create_async_engine(target, connect_args=connect_args, poolclass=NullPool)
+        return create_async_engine(target, pool_pre_ping=True, **options)
+    return create_async_engine(target, poolclass=NullPool, **options)
 
 
 def make_sessionmaker(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
@@ -55,6 +56,19 @@ async def tenant_session(
     async with sessionmaker() as session, session.begin():
         await session.execute(_SET_TENANT, {"uid": str(user_id), "gid": str(group_id)})
         yield session
+
+
+_SET_GROUP = text("SELECT set_config('app.group_id', :gid, true)")
+
+
+async def bind_group(session: AsyncSession, group_id: uuid.UUID | None) -> None:
+    """Move the open transaction of a user session to one group (``None``: to no group).
+
+    For work that spans the caller's own groups in one transaction (the group list, leaving
+    every group when the account is deleted). Same rule as ``tenant_session``: only ids the
+    caller is already authorised for, e.g. from ``my_group_memberships()``.
+    """
+    await session.execute(_SET_GROUP, {"gid": "" if group_id is None else str(group_id)})
 
 
 _SET_USER = text("SELECT set_config('app.user_id', :uid, true)")

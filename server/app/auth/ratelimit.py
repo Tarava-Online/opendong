@@ -47,6 +47,14 @@ return {1, 0}
 """
 
 
+# KEYS: a rate-limit counter. Gives one hit back; DECR keeps the window's expiry, and a window
+# that has ended is not recreated.
+_REFUND = """
+if tonumber(redis.call('GET', KEYS[1]) or '0') > 0 then return redis.call('DECR', KEYS[1]) end
+return 0
+"""
+
+
 def digest(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
 
@@ -72,6 +80,13 @@ class RateLimiter:
     def __init__(self, redis: Redis) -> None:
         self.redis = redis
         self._begin = redis.register_script(_BEGIN_ATTEMPT)
+        self._refund = redis.register_script(_REFUND)
+
+    async def refund(self, name: str, ident: str) -> None:
+        """Take back one ``hit``, for limits where only failures count (count first, then
+        refund a success, so parallel attempts can never exceed the limit)."""
+        with fail_closed():
+            await self._refund(keys=[f"{PREFIX}rl:{name}:{ident}"])
 
     async def hit(self, name: str, ident: str, limit: int, window: int) -> None:
         """Count one attempt; raise 429 once more than ``limit`` happened in the window."""

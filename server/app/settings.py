@@ -65,6 +65,9 @@ class Settings(BaseSettings):
     s3_region: str | None = None
     s3_access_key: SecretStr | None = None
     s3_secret_key: SecretStr | None = None
+    # HMAC key of the stored invite codes (ADR-0004), at least 32 bytes. Required at startup;
+    # validated in app.groups.codes so errors never echo it.
+    invite_code_key: SecretStr | None = None
     # How often the background sweeper retries queued object deletions.
     object_sweep_interval_seconds: int = Field(default=300, ge=1, le=86400)
 

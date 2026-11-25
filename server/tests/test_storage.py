@@ -165,6 +165,8 @@ async def test_the_example_env_file_is_enough_to_start(
 
     example = (SERVER_DIR / ".env.dev.example").read_text(encoding="utf-8")
     filled = example.replace("REPLACE_ME_private_key_pem", new_ed25519_pem().strip())
+    # `openssl rand -hex 32` gives 64 characters; the generic dummy below is too short.
+    filled = filled.replace("REPLACE_ME_invite_code_key", "ab" * 32)
     env_file = tmp_path / ".env.dev"
     env_file.write_text(re.sub(r"REPLACE_ME\w*", "dummyvalue", filled), encoding="utf-8")
     for name in [n for n in os.environ if n.startswith("OPENDONG_")]:

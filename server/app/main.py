@@ -15,6 +15,9 @@ from app.auth import routes as auth_routes
 from app.auth.setup import build_auth
 from app.db import make_engine, make_sessionmaker
 from app.errors import install_error_handlers
+from app.groups import routes as group_routes
+from app.groups.codes import build_invite_codes
+from app.groups.service import GroupService
 from app.mail import Mailer
 from app.me import routes as me_routes
 from app.me.balance import BalanceGuard, NoLedgerBalanceGuard
@@ -57,6 +60,7 @@ def create_app(
                 mailer=mailer,
                 store=store,
             )
+            app.state.groups = GroupService(app.state.auth, build_invite_codes(settings))
             deletes = ObjectDeleteQueue(sessionmaker, app.state.auth.store)
             app.state.profile = ProfileService(
                 app.state.auth,
@@ -92,6 +96,7 @@ def create_app(
     install_error_handlers(app)
     app.include_router(auth_routes.router)
     app.include_router(me_routes.router)
+    app.include_router(group_routes.router)
 
     # Wrap the complete stack so the headers also reach responses that Starlette's
     # ServerErrorMiddleware builds for unhandled exceptions (add_middleware would sit inside it).

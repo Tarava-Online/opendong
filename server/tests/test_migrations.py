@@ -4,7 +4,7 @@ from alembic import command
 from sqlalchemy import text
 
 from app.db import make_engine
-from tests.conftest import DbEnv, alembic_config
+from tests.conftest import DbEnv, admin_query, alembic_config
 
 
 async def _probe_exists(admin_url: str) -> bool:
@@ -48,6 +48,32 @@ async def _auth_objects(admin_url: str) -> tuple[bool, int]:
             return tables == 3, functions
     finally:
         await engine.dispose()
+
+
+async def _group_objects(admin_url: str) -> tuple[int, int, int]:
+    """(tables, functions, policies) of 0004_groups."""
+    ((tables, functions, policies),) = await admin_query(
+        admin_url,
+        "SELECT (SELECT count(*) FROM pg_class WHERE relkind = 'r' "
+        "AND relname IN ('groups', 'group_people', 'group_invites')), "
+        "(SELECT count(*) FROM pg_proc WHERE proname IN ('app_is_group_member', "
+        "'group_create', 'my_group_memberships', 'group_member_profiles', "
+        "'invite_code_lookup', 'invite_code_redeem', 'my_phone_invites', "
+        "'phone_invite_accept', 'phone_invite_decline', 'my_group_export')), "
+        "(SELECT count(*) FROM pg_policies WHERE tablename "
+        "IN ('groups', 'group_people', 'group_invites'))",
+    )
+    return tables, functions, policies
+
+
+def test_groups_migration_downgrade_then_upgrade(db_env: DbEnv) -> None:
+    cfg = alembic_config(db_env.owner_url)
+    assert asyncio.run(_group_objects(db_env.admin_url)) == (3, 10, 6)
+    command.downgrade(cfg, "0003_profile")
+    assert asyncio.run(_group_objects(db_env.admin_url)) == (0, 0, 0)
+    assert asyncio.run(_auth_objects(db_env.admin_url)) == (True, 4)  # 0002 is untouched
+    command.upgrade(cfg, "head")
+    assert asyncio.run(_group_objects(db_env.admin_url)) == (3, 10, 6)
 
 
 def test_auth_migration_downgrade_then_upgrade(db_env: DbEnv) -> None:

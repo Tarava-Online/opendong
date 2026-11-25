@@ -555,7 +555,6 @@ paths:
   /v1/me/invites:
     get:
       operationId: meInvitesList
-      x-opendong-status: planned
       tags: [groups]
       summary: Pending phone invites addressed to the signed-in user's number
       security: [{ bearerAuth: [] }]
@@ -571,7 +570,6 @@ paths:
   /v1/me/invites/{invite_id}/accept:
     post:
       operationId: meInviteAccept
-      x-opendong-status: planned
       tags: [groups]
       summary: Join the group of a pending phone invite
       security: [{ bearerAuth: [] }]
@@ -589,7 +587,6 @@ paths:
   /v1/me/invites/{invite_id}/decline:
     post:
       operationId: meInviteDecline
-      x-opendong-status: planned
       tags: [groups]
       summary: Decline a pending phone invite
       security: [{ bearerAuth: [] }]
@@ -604,7 +601,6 @@ paths:
   /v1/groups:
     get:
       operationId: groupsList
-      x-opendong-status: planned
       tags: [groups]
       summary: Groups the signed-in user is an active member of
       security: [{ bearerAuth: [] }]
@@ -619,7 +615,6 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
     post:
       operationId: groupCreate
-      x-opendong-status: planned
       tags: [groups]
       summary: Create a group; the caller becomes its first admin
       description: At most 30 active groups per user (409 `limit_reached`) and 10 creations per hour.
@@ -652,7 +647,6 @@ paths:
       - $ref: "#/components/parameters/GroupId"
     get:
       operationId: groupGet
-      x-opendong-status: planned
       tags: [groups]
       summary: One group
       security: [{ bearerAuth: [] }]
@@ -666,7 +660,6 @@ paths:
         "404": { $ref: "#/components/responses/GroupNotFound" }
     patch:
       operationId: groupUpdate
-      x-opendong-status: planned
       tags: [groups]
       summary: Rename the group or set the fund custodian (admins only)
       description: |
@@ -700,7 +693,6 @@ paths:
       - $ref: "#/components/parameters/GroupId"
     post:
       operationId: groupLeave
-      x-opendong-status: planned
       tags: [groups]
       summary: Leave the group
       description: |
@@ -723,7 +715,6 @@ paths:
       - $ref: "#/components/parameters/GroupId"
     get:
       operationId: groupPeopleList
-      x-opendong-status: planned
       tags: [groups]
       summary: Active members and dependents of the group
       description: Members first (admins first), then dependents; within each by join time.
@@ -743,7 +734,6 @@ paths:
       - $ref: "#/components/parameters/GroupId"
     post:
       operationId: groupDependentCreate
-      x-opendong-status: planned
       tags: [groups]
       summary: Add a dependent (a person without an account, e.g. a child)
       description: |
@@ -780,7 +770,6 @@ paths:
       - $ref: "#/components/parameters/PersonId"
     patch:
       operationId: groupPersonUpdate
-      x-opendong-status: planned
       tags: [groups]
       summary: Change a person's name, weight, bearer, role or guardian
       description: |
@@ -830,7 +819,6 @@ paths:
         "422": { $ref: "#/components/responses/ValidationFailed" }
     delete:
       operationId: groupPersonRemove
-      x-opendong-status: planned
       tags: [groups]
       summary: Remove a dependent (guardian or admin) or a member (admin)
       description: |
@@ -853,7 +841,6 @@ paths:
       - $ref: "#/components/parameters/GroupId"
     get:
       operationId: groupInvitesList
-      x-opendong-status: planned
       tags: [groups]
       summary: Active invites of the group (admins only; codes are never shown again)
       security: [{ bearerAuth: [] }]
@@ -870,13 +857,13 @@ paths:
         "404": { $ref: "#/components/responses/GroupNotFound" }
     post:
       operationId: groupInviteCreate
-      x-opendong-status: planned
       tags: [groups]
       summary: Create an invite code (admins only)
       description: |
         The answer is the only time `code` is shown; the server keeps only its hash. Valid
-        7 days. At most 20 active invites per group (409 `limit_reached`), 20 creations per
-        group per hour.
+        7 days. At most 20 active invite codes per group (409 `limit_reached`; phone invites
+        are not counted), 20 creations per group per hour. When the admin who created a code
+        or phone invite leaves, is removed or is demoted, the invite is revoked.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -906,7 +893,6 @@ paths:
       - $ref: "#/components/parameters/InviteId"
     delete:
       operationId: groupInviteRevoke
-      x-opendong-status: planned
       tags: [groups]
       summary: Revoke an invite code or phone invite (admins only)
       security: [{ bearerAuth: [] }]
@@ -920,7 +906,6 @@ paths:
       - $ref: "#/components/parameters/GroupId"
     post:
       operationId: groupPhoneInviteCreate
-      x-opendong-status: planned
       tags: [groups]
       summary: Invite a phone number (admins only)
       description: |
@@ -951,7 +936,6 @@ paths:
   /v1/invites/preview:
     post:
       operationId: inviteCodePreview
-      x-opendong-status: planned
       tags: [groups]
       summary: Show which group an invite code leads to, before joining
       description: |
@@ -983,7 +967,6 @@ paths:
   /v1/invites/accept:
     post:
       operationId: inviteCodeAccept
-      x-opendong-status: planned
       tags: [groups]
       summary: Join a group with an invite code
       description: |
@@ -1328,7 +1311,7 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     LimitReached:
-      description: "`limit_reached`: a size limit (groups per user, people per group, active invites) is reached."
+      description: "`limit_reached`: a size limit (groups per user, people per group, active invite codes) is reached."
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }

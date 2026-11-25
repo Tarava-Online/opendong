@@ -77,6 +77,17 @@ async def _setup_roles(admin_url: str, owner_pw: str, app_pw: str) -> None:
 
 
 RESET_STATEMENTS = [
+    "DROP TABLE IF EXISTS group_invites, group_people, groups CASCADE",
+    "DROP FUNCTION IF EXISTS app_is_group_member()",
+    "DROP FUNCTION IF EXISTS group_create(text, integer)",
+    "DROP FUNCTION IF EXISTS my_group_memberships()",
+    "DROP FUNCTION IF EXISTS group_member_profiles()",
+    "DROP FUNCTION IF EXISTS invite_code_lookup(bytea)",
+    "DROP FUNCTION IF EXISTS invite_code_redeem(bytea)",
+    "DROP FUNCTION IF EXISTS my_phone_invites()",
+    "DROP FUNCTION IF EXISTS phone_invite_accept(uuid)",
+    "DROP FUNCTION IF EXISTS phone_invite_decline(uuid)",
+    "DROP FUNCTION IF EXISTS my_group_export()",
     "DROP TABLE IF EXISTS pending_object_deletes",
     "DROP FUNCTION IF EXISTS object_delete_pending(integer)",
     "DROP FUNCTION IF EXISTS object_delete_done(text)",
@@ -198,6 +209,9 @@ def new_ed25519_pem() -> str:
 
 
 EMAIL = "ali@example.org"
+
+# A test-only HMAC key for invite codes; set here so that no environment variable is needed.
+INVITE_KEY = "test-only-invite-code-key-0123456789"
 
 # A complete (fake) object-store configuration, for tests that start the real backends.
 S3_SETTINGS = {
@@ -368,7 +382,7 @@ async def make_api(db_env: DbEnv, jwt_pem: str):
             jwt_private_key=pem or jwt_pem,
             redis_url="redis://localhost:6379/0",
             mail_backend="console",
-            **extra,
+            **({"invite_code_key": INVITE_KEY} | extra),
         )
         app = create_app(
             settings,

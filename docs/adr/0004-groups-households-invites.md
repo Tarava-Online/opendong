@@ -88,7 +88,9 @@ everyone they bore bears their own share again.
   revoked and used-up codes all answer 404 `invalid_invite`; failed codes are limited per
   user and per IP in Redis (fail closed, as in ADR-0002).
 - Size limits stop abuse: 30 active groups per user, 100 active people per group, 20
-  active invites per group.
+  active invite codes per group. Phone invites are not counted, so their 202 never depends
+  on the group's other invites; the limit of 20 per group per day bounds them.
+- Invites created by an admin are revoked when that admin leaves, is removed or is demoted.
 
 ### Privacy toward other members
 

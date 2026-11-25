@@ -299,12 +299,13 @@ async def test_startup_fails_fast_without_key_or_redis(db_env) -> None:
 async def _start(db_env, **settings) -> None:
     from app.main import create_app
     from app.settings import Settings
-    from tests.conftest import S3_SETTINGS
+    from tests.conftest import INVITE_KEY, S3_SETTINGS
 
     app = create_app(
         Settings(
             database_url=db_env.app_url,
             jwt_private_key=new_ed25519_pem(),
+            invite_code_key=INVITE_KEY,
             redis_url="redis://localhost",
             **(S3_SETTINGS | settings),
         )

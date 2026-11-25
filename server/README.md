@@ -38,10 +38,10 @@ so an unset session matches no rows.
 ## Tenant isolation rules
 
 - `tenant_session(user_id, group_id)` must only receive ids the caller has **already
-  authorised** (the membership check arrives with E2). RLS limits rows to the given group; it
-  does not decide whether the caller may act for that group.
-- Setting `app.*` variables by hand (`SET`, `set_config`) anywhere outside `tenant_session` is
-  forbidden.
+  authorised** (for groups: confirmed by `my_group_memberships()`). On the group tables RLS
+  also requires an active membership, but roles are decided by the API alone.
+- Setting `app.*` variables by hand (`SET`, `set_config`) anywhere outside `app/db.py`
+  (`tenant_session`, `user_session`, `bind_group`) is forbidden.
 - Never build SQL by string formatting or concatenation; use bound parameters.
 
 ## Configuration
@@ -71,12 +71,13 @@ Every value comes from an environment variable, or from a file named by `<VARIAB
 | `OPENDONG_S3_REGION` | yes | e.g. `garage` for the development Garage |
 | `OPENDONG_S3_ACCESS_KEY` | yes | access key id (`..._FILE` works) |
 | `OPENDONG_S3_SECRET_KEY` | yes | secret key; normally `OPENDONG_S3_SECRET_KEY_FILE=<path>` |
+| `OPENDONG_INVITE_CODE_KEY` | yes | secret of at least 32 bytes (`openssl rand -hex 32`) that keys the stored invite codes; normally `OPENDONG_INVITE_CODE_KEY_FILE=<path>`. Changing it voids every outstanding invite code |
 | `OPENDONG_OBJECT_SWEEP_INTERVAL_SECONDS` | no | how often queued object deletions are retried (default `300`, 1 to 86400) |
 | `OPENDONG_ENV_FILE` | no | path of a dotenv file to load |
 | `OPENDONG_<NAME>_FILE` | no | read `OPENDONG_<NAME>` from this file instead |
 
 The server refuses to start (without printing any value) when the JWT key, the Redis URL, the
-mail backend or the object store settings are missing or invalid. It does not contact the store
+mail backend, the object store settings or the invite code key are missing or invalid. It does not contact the store
 at startup.
 
 ## Authentication
@@ -158,7 +159,7 @@ runs through `app.db.user_session`, which sets only `app.user_id`.
   three `SECURITY DEFINER` functions, which never return a key that a user still uses, so the
   API does not need the owner's credentials.
 - `GET /v1/me/export` returns the user's own data as a JSON attachment (5 per hour; 503 if Redis
-  is down).
+  is down), including group memberships and the dependents the user guards.
 - `POST /v1/me/delete` needs the password (shared lockout). The `users` row stays as a tombstone
   with every personal column set to NULL, all sessions are revoked, outstanding email codes are
   removed, and the number can sign up again. The device name of every session is set to an empty
@@ -170,6 +171,25 @@ The migration `0003_profile` creates the queue and its functions. Run
 `alembic upgrade head` **before** starting this version: without it, replacing or removing a
 photo and deleting an account with a photo fail. Downgrading drops the queue, including keys
 that are still pending.
+
+## Groups and invites
+
+Design: [ADR-0004](../docs/adr/0004-groups-households-invites.md); the API is in the contract
+under the `groups` tag.
+
+- Migration `0004_groups` creates `groups`, `group_people` and `group_invites` (RLS enabled and
+  forced, no `DELETE` for the app role) and ten `SECURITY DEFINER` functions: the nine of the
+  ADR and `my_group_export()`, which gives the data export the memberships the user has left.
+  Run `alembic upgrade head` **before** starting this version; account deletion and the export
+  need it too. The downgrade deletes every group.
+- Every change in a group locks the group row first, so the last-admin, bearer and size rules
+  hold under parallel requests.
+- Limits: 30 active groups per user, 100 active people and 20 active invites per group; 10
+  group creations per user per hour, 20 invite codes per group per hour, 20 phone invites per
+  group per day; 10 failed invite codes per user and 30 per IP per hour. Redis down: 503.
+- Invite codes are shown once and stored as HMAC-SHA256 under `OPENDONG_INVITE_CODE_KEY`.
+- Leaving or removal sets `left_at`; when the last member goes, the group's invites are revoked.
+  Deleting an account leaves every group and promotes the longest-standing member where needed.
 
 ## Run
 

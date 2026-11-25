@@ -56,8 +56,25 @@ class ExportSessionOut(BaseModel):
     revoked_at: datetime | None
 
 
+class ExportDependentOut(BaseModel):
+    display_name: str
+    weight_permille: int
+    left_at: datetime | None
+
+
+class ExportGroupOut(BaseModel):
+    group_id: uuid.UUID
+    group_name: str
+    role: Literal["admin", "member"]
+    weight_permille: int
+    joined_at: datetime
+    left_at: datetime | None
+    dependents: list[ExportDependentOut]
+
+
 class ExportOut(BaseModel):
     format_version: Literal[1] = 1
     exported_at: datetime
     user: ExportUserOut
     sessions: list[ExportSessionOut]
+    groups: list[ExportGroupOut]
