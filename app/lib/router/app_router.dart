@@ -10,7 +10,11 @@ import '../features/auth/recover_confirm_screen.dart';
 import '../features/auth/recover_request_screen.dart';
 import '../features/auth/signup_screen.dart';
 import '../features/events/events_screen.dart';
+import '../features/profile/delete_account_screen.dart';
+import '../features/profile/profile_edit_screen.dart';
 import '../features/profile/profile_screen.dart';
+import '../features/profile/security_screen.dart';
+import '../features/profile/sessions_screen.dart';
 import '../features/settlement/settlement_screen.dart';
 import '../shell/app_shell.dart';
 
@@ -18,6 +22,11 @@ abstract final class AppRoutes {
   static const events = '/events';
   static const settlement = '/settlement';
   static const profile = '/profile';
+  static const profileEdit = '/profile/edit';
+  static const profileSecurity = '/profile/security';
+  static const profileEmail = '/profile/email';
+  static const profileSessions = '/profile/sessions';
+  static const profileDelete = '/profile/delete';
   static const splash = '/splash';
   static const login = '/login';
   static const signup = '/signup';
@@ -56,8 +65,24 @@ abstract final class AppRoutes {
 
 final appRouterProvider = Provider<GoRouter>((ref) {
   final authChanged = ValueNotifier<int>(0);
-  ref.listen(authControllerProvider, (_, _) => authChanged.value++);
+  // Only what the redirect reads. Refreshing on every profile edit would race
+  // with a screen closing itself and bring it back.
+  ref.listen(
+    authControllerProvider.select(
+      (auth) => (auth.status, auth.needsProfile, auth.needsEmail),
+    ),
+    (_, _) => authChanged.value++,
+  );
+  // Profile sub-screens cover the shell: leaving one disposes it, which also
+  // lifts its screenshot protection.
+  final rootKey = GlobalKey<NavigatorState>();
+  GoRoute fullScreen(String path, Widget screen) => GoRoute(
+    path: path,
+    parentNavigatorKey: rootKey,
+    builder: (context, state) => screen,
+  );
   final router = GoRouter(
+    navigatorKey: rootKey,
     initialLocation: AppRoutes.events,
     refreshListenable: authChanged,
     redirect: (context, state) => AppRoutes.redirectFor(
@@ -123,6 +148,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               GoRoute(
                 path: AppRoutes.profile,
                 builder: (context, state) => const ProfileScreen(),
+                routes: [
+                  fullScreen('edit', const ProfileEditScreen()),
+                  fullScreen('security', const SecurityScreen()),
+                  fullScreen('email', const EmailSetupScreen(changing: true)),
+                  fullScreen('sessions', const SessionsScreen()),
+                  fullScreen('delete', const DeleteAccountScreen()),
+                ],
               ),
             ],
           ),

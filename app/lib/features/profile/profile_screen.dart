@@ -1,41 +1,170 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
+import '../../api/api_error.dart';
 import '../../auth/auth_providers.dart';
 import '../../l10n/gen/app_localizations.dart';
+import '../../router/app_router.dart';
+import '../../theme/app_icons.dart';
 import '../../theme/app_tokens.dart';
+import '../../theme/app_typography.dart';
+import 'avatar_section.dart';
+import 'platform_services.dart';
+import 'profile_widgets.dart';
 
-/// Placeholder until the profile epic lands; only the logout action is real.
-class ProfileScreen extends ConsumerWidget {
+/// Suggested name of the export file, e.g. `dongino-export-2026-11-25.json`.
+String exportFileName(DateTime now) {
+  String two(int v) => v.toString().padLeft(2, '0');
+  return 'dongino-export-${now.year}-${two(now.month)}-${two(now.day)}.json';
+}
+
+/// The profile tab: photo, name and the way into every account screen.
+class ProfileScreen extends ConsumerStatefulWidget {
   const ProfileScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ProfileScreen> createState() => _ProfileScreenState();
+}
+
+class _ProfileScreenState extends ConsumerState<ProfileScreen> {
+  bool _exporting = false;
+
+  AuthController get _auth => ref.read(authControllerProvider.notifier);
+
+  /// Downloads the user's data and hands it to the "save as" screen. The bytes
+  /// stay in memory: nothing is written anywhere the user did not choose.
+  Future<void> _export() async {
+    if (_exporting) return;
+    final api = ref.read(authApiProvider);
+    final save = ref.read(saveFileProvider);
+    setState(() => _exporting = true);
+    try {
+      final bytes = await api.export();
+      // Left the account meanwhile: the data is dropped.
+      if (!mounted) return;
+      final saved = await save(exportFileName(DateTime.now()), bytes);
+      if (saved && mounted) {
+        showMessage(context, AppLocalizations.of(context).exportSaved);
+      }
+    } on ApiException catch (e) {
+      if (mounted) showApiError(context, e);
+    } on Exception {
+      // The save screen or the chosen storage failed.
+      if (mounted) {
+        showMessage(context, AppLocalizations.of(context).exportSaveFailed);
+      }
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final scheme = Theme.of(context).colorScheme;
     final tokens = Theme.of(context).extension<AppTokens>()!;
     final user = ref.watch(authControllerProvider).user;
     return Scaffold(
       appBar: AppBar(title: Text(l10n.navProfile)),
-      body: Padding(
-        padding: EdgeInsets.all(tokens.pageMargin),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (user != null) ...[
-              Text(
-                user.displayName,
-                style: Theme.of(context).textTheme.headlineMedium,
+      body: user == null
+          ? const SizedBox.expand()
+          : RefreshIndicator(
+              onRefresh: _auth.refreshProfile,
+              child: ListView(
+                padding: EdgeInsets.all(tokens.pageMargin),
+                children: [
+                  AvatarSection(user: user),
+                  SizedBox(height: tokens.spaceSm),
+                  Text(
+                    user.displayName,
+                    textAlign: TextAlign.center,
+                    style: AppTypography.headlineMd.copyWith(
+                      color: scheme.onSurface,
+                    ),
+                  ),
+                  Text(
+                    user.phone,
+                    textAlign: TextAlign.center,
+                    textDirection: TextDirection.ltr,
+                    style: AppTypography.bodyMd.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                  SizedBox(height: tokens.spaceXl),
+                  Card(
+                    clipBehavior: Clip.antiAlias,
+                    child: Column(
+                      children: [
+                        _MenuTile(
+                          icon: AppIcons.edit,
+                          label: l10n.editProfile,
+                          onTap: () => context.push(AppRoutes.profileEdit),
+                        ),
+                        _MenuTile(
+                          icon: AppIcons.lock,
+                          label: l10n.securityTitle,
+                          onTap: () => context.push(AppRoutes.profileSecurity),
+                        ),
+                        _MenuTile(
+                          icon: AppIcons.devices,
+                          label: l10n.sessionsTitle,
+                          onTap: () => context.push(AppRoutes.profileSessions),
+                        ),
+                        _MenuTile(
+                          icon: AppIcons.download,
+                          label: l10n.exportData,
+                          busy: _exporting,
+                          onTap: _export,
+                        ),
+                      ],
+                    ),
+                  ),
+                  SizedBox(height: tokens.spaceLg),
+                  OutlinedButton.icon(
+                    onPressed: _auth.logout,
+                    icon: const Icon(AppIcons.logout),
+                    label: Text(l10n.logout),
+                  ),
+                  SizedBox(height: tokens.spaceSm),
+                  TextButton.icon(
+                    style: TextButton.styleFrom(foregroundColor: scheme.error),
+                    onPressed: () => context.push(AppRoutes.profileDelete),
+                    icon: const Icon(AppIcons.delete),
+                    label: Text(l10n.deleteAccount),
+                  ),
+                ],
               ),
-              SizedBox(height: tokens.spaceXl),
-            ],
-            OutlinedButton(
-              onPressed: () =>
-                  ref.read(authControllerProvider.notifier).logout(),
-              child: Text(l10n.logout),
             ),
-          ],
-        ),
-      ),
+    );
+  }
+}
+
+class _MenuTile extends StatelessWidget {
+  const _MenuTile({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.busy = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final bool busy;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      leading: Icon(icon),
+      title: Text(label, style: AppTypography.bodyMd),
+      trailing: busy
+          ? const SizedBox.square(
+              dimension: 20,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const Icon(AppIcons.chevron),
+      onTap: busy ? null : onTap,
     );
   }
 }

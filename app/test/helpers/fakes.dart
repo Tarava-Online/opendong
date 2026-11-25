@@ -99,16 +99,32 @@ Map<String, Object?> meJson({
   String name = 'Sara',
   String? email = 'sara@example.org',
   String? pendingEmail,
+  String? avatarUrl,
+  String? paymentCard,
+  String? iban,
 }) => {
   'id': '0b9a6a3e-6b0e-4a39-9f0d-0f3f6a1c2d11',
   'phone': '+989121234567',
   'display_name': name,
   'email': email,
   'pending_email': pendingEmail,
-  'avatar_url': null,
-  'payment_card': null,
-  'iban': null,
+  'avatar_url': avatarUrl,
+  'payment_card': paymentCard,
+  'iban': iban,
   'created_at': '2026-11-24T10:00:00Z',
+};
+
+Map<String, Object?> sessionJson({
+  required String id,
+  required String name,
+  bool current = false,
+}) => {
+  'id': id,
+  'device_name': name,
+  'platform': 'android',
+  'created_at': '2026-11-20T08:00:00Z',
+  'last_seen_at': '2026-11-24T12:30:00Z',
+  'current': current,
 };
 
 Map<String, Object?> tokensJson({

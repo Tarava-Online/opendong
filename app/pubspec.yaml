@@ -18,6 +18,8 @@ dependencies:
   flutter_secure_storage: ^11.2.0
   device_info_plus: ^13.3.0
   uuid: ^4.6.0
+  image_picker: ^1.2.4
+  file_picker: ^13.4.1
 
 dev_dependencies:
   flutter_test:

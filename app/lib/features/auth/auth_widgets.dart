@@ -117,6 +117,7 @@ class AuthTextField extends StatelessWidget {
     this.obscure = false,
     this.suffixIcon,
     this.monospace = false,
+    this.inputFormatters,
     super.key,
   });
 
@@ -133,6 +134,7 @@ class AuthTextField extends StatelessWidget {
   final bool obscure;
   final Widget? suffixIcon;
   final bool monospace;
+  final List<TextInputFormatter>? inputFormatters;
 
   @override
   Widget build(BuildContext context) {
@@ -162,6 +164,8 @@ class AuthTextField extends StatelessWidget {
           textInputAction: textInputAction,
           onFieldSubmitted: onSubmitted == null ? null : (_) => onSubmitted!(),
           obscureText: obscure,
+          inputFormatters: inputFormatters,
+          enableIMEPersonalizedLearning: false,
           // Never learn or suggest what the user types in a credential field.
           enableSuggestions: false,
           autocorrect: false,

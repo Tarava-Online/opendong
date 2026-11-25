@@ -13,14 +13,20 @@ import 'auth_widgets.dart';
 /// Seconds before "resend" is offered again.
 const int kResendCooldownSeconds = 60;
 
-/// Mandatory step until the account has a verified email (ADR-0003): stage 1
-/// asks for the address and the current password, stage 2 for the 6-digit code
-/// that was mailed to it. The router keeps the user here; only "log out" leaves.
+/// Stage 1 asks for the address and the current password, stage 2 for the
+/// 6-digit code that was mailed to it.
+///
+/// Used twice (ADR-0003): as the mandatory step until the account has a
+/// verified email, where the router keeps the user and only "log out" leaves;
+/// and, with [changing], from the profile to replace a verified email.
 ///
 /// The password stays only in this screen's text controller, so that "resend"
 /// can send it again. It is never persisted or logged.
 class EmailSetupScreen extends ConsumerStatefulWidget {
-  const EmailSetupScreen({super.key});
+  const EmailSetupScreen({this.changing = false, super.key});
+
+  /// Opened from the profile: it can be left, and closes itself on success.
+  final bool changing;
 
   @override
   ConsumerState<EmailSetupScreen> createState() => _EmailSetupScreenState();
@@ -113,8 +119,17 @@ class _EmailSetupScreenState extends ConsumerState<EmailSetupScreen>
     });
   }
 
-  // On success the profile has an email and the router leaves this screen.
-  Future<void> _verify() => submit(() => _auth.verifyEmail(_code.text.trim()));
+  // In the mandatory step the router leaves this screen once the profile has an
+  // email; when changing it, the screen closes itself.
+  Future<void> _verify() async {
+    final ok = await submit(() => _auth.verifyEmail(_code.text.trim()));
+    if (ok && mounted && widget.changing) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context).emailChanged)),
+      );
+      await Navigator.of(context).maybePop();
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -125,13 +140,16 @@ class _EmailSetupScreenState extends ConsumerState<EmailSetupScreen>
     final shownEmail = pending ?? _email.text.trim();
     return AuthPage(
       appBar: AppBar(
-        automaticallyImplyLeading: false,
-        title: Text(l10n.emailSetupTitle),
+        automaticallyImplyLeading: widget.changing,
+        title: Text(
+          widget.changing ? l10n.changeEmail : l10n.emailSetupTitle,
+        ),
         actions: [
-          TextButton(
-            onPressed: () => _auth.logout(),
-            child: Text(l10n.exitAccount),
-          ),
+          if (!widget.changing)
+            TextButton(
+              onPressed: () => _auth.logout(),
+              child: Text(l10n.exitAccount),
+            ),
         ],
       ),
       children: [

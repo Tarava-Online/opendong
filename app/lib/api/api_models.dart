@@ -90,6 +90,18 @@ class Me {
   final String? paymentCard;
   final String? iban;
   final DateTime createdAt;
+
+  Me withoutAvatar() => Me(
+    id: id,
+    phone: phone,
+    displayName: displayName,
+    email: email,
+    pendingEmail: pendingEmail,
+    avatarUrl: null,
+    paymentCard: paymentCard,
+    iban: iban,
+    createdAt: createdAt,
+  );
 }
 
 /// `Session` (one signed-in device).

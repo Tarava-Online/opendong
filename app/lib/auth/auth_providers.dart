@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -101,6 +103,10 @@ class AuthController extends Notifier<AuthState> {
 
   Future<void>? _profileLoad;
 
+  /// Counts profile changes, so that a slow re-fetch cannot overwrite a newer
+  /// profile.
+  int _userRevision = 0;
+
   @override
   AuthState build() {
     Future.microtask(_bootstrap);
@@ -196,21 +202,77 @@ class AuthController extends Notifier<AuthState> {
 
   /// Sends a verification code to [email]; the profile then shows it as
   /// `pending_email`.
-  Future<void> setEmail(String email, {required String currentPassword}) async {
-    final me = await _api.setEmail(email: email, currentPassword: currentPassword);
-    _updateUser(me);
-  }
+  Future<void> setEmail(String email, {required String currentPassword}) =>
+      _applyProfile(
+        () => _api.setEmail(email: email, currentPassword: currentPassword),
+      );
 
   /// Confirms the pending email. On success the router lets the user in.
-  Future<void> verifyEmail(String code) async {
-    final me = await _api.verifyEmail(code: code);
-    _updateUser(me);
+  Future<void> verifyEmail(String code) =>
+      _applyProfile(() => _api.verifyEmail(code: code));
+
+  /// Re-fetches the loaded profile (its `avatar_url` expires). A failure keeps
+  /// the profile already shown.
+  Future<void> refreshProfile() async {
+    if (state.user == null) return;
+    final generation = _session.generation;
+    final revision = _userRevision;
+    try {
+      final me = await _api.me();
+      if (ref.mounted &&
+          generation == _session.generation &&
+          revision == _userRevision) {
+        _updateUser(me);
+      }
+    } on ApiException {
+      // Keep what is shown; an expired session is handled by the interceptor.
+    }
+  }
+
+  Future<void> updateProfile(Map<String, String?> changes) =>
+      _applyProfile(() => _api.updateMe(changes));
+
+  Future<void> uploadAvatar(Uint8List bytes) =>
+      _applyProfile(() => _api.uploadAvatar(bytes));
+
+  Future<void> removeAvatar() => _applyProfile(() async {
+    await _api.deleteAvatar();
+    // 204: there is nothing to read back.
+    return ref.mounted ? state.user?.withoutAvatar() : null;
+  });
+
+  /// Runs a call that answers with the new profile. The answer is dropped when
+  /// its session ended in the meantime.
+  Future<void> _applyProfile(Future<Me?> Function() call) async {
+    final generation = _session.generation;
+    final me = await call();
+    if (me != null && ref.mounted && generation == _session.generation) {
+      _updateUser(me);
+    }
   }
 
   void _updateUser(Me me) {
     if (ref.mounted && state.status == AuthStatus.signedIn) {
+      _userRevision++;
       state = AuthState.signedIn(user: me);
     }
+  }
+
+  /// Deletes the account, then clears the local session (the server has already
+  /// revoked it, so there is no logout call).
+  Future<void> deleteAccount({
+    required String password,
+    bool confirmBalance = false,
+  }) async {
+    final session = _session;
+    final generation = session.generation;
+    await _api.deleteAccount(
+      password: password,
+      confirmBalance: confirmBalance,
+    );
+    if (generation != session.generation) return;
+    await session.clearSession();
+    if (ref.mounted) state = const AuthState.signedOut();
   }
 
   /// Revokes the session on the server (best effort) and clears it locally.

@@ -73,6 +73,9 @@ class AuthInterceptor extends Interceptor {
     }
 
     options.extra[_retriedExtra] = true;
+    // A multipart body can be sent only once: the retry needs a fresh copy.
+    final data = options.data;
+    if (data is FormData) options.data = data.clone();
     try {
       handler.resolve(await dio.fetch<Object?>(options));
     } on DioException catch (e) {

@@ -31,4 +31,38 @@ abstract final class AppIcons {
 
   /// `cloud_off`
   static const IconData cloudOff = IconData(0xe2c1, fontFamily: _family);
+
+  /// `edit`
+  static const IconData edit = IconData(0xe3c9, fontFamily: _family);
+
+  /// `lock`
+  static const IconData lock = IconData(0xe897, fontFamily: _family);
+
+  /// `devices`
+  static const IconData devices = IconData(0xe1b1, fontFamily: _family);
+
+  /// `smartphone`
+  static const IconData smartphone = IconData(0xe32c, fontFamily: _family);
+
+  /// `download`
+  static const IconData download = IconData(0xf090, fontFamily: _family);
+
+  /// `logout`
+  static const IconData logout = IconData(0xe9ba, fontFamily: _family);
+
+  /// `delete`
+  static const IconData delete = IconData(0xe872, fontFamily: _family);
+
+  /// `photo_camera`
+  static const IconData camera = IconData(0xe412, fontFamily: _family);
+
+  /// `photo_library`
+  static const IconData gallery = IconData(0xe413, fontFamily: _family);
+
+  /// `chevron_right`, mirrored in right-to-left layouts.
+  static const IconData chevron = IconData(
+    0xe5cc,
+    fontFamily: _family,
+    matchTextDirection: true,
+  );
 }

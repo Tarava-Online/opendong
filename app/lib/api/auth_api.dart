@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 
@@ -123,22 +124,117 @@ class AuthApi {
 
   Future<Me> me() async => Me.fromJson(await _send('GET', '/v1/me'));
 
+  /// Changes only the fields present in [changes] (`display_name`,
+  /// `payment_card`, `iban`); a null value clears a card or IBAN.
+  Future<Me> updateMe(Map<String, String?> changes) async =>
+      Me.fromJson(await _send('PATCH', '/v1/me', data: changes));
+
+  /// Uploads a profile photo. The server detects the type from the content, so
+  /// the file name is a fixed one and says nothing about the original file.
+  Future<Me> uploadAvatar(Uint8List bytes) async {
+    final json = await _send(
+      'PUT',
+      '/v1/me/avatar',
+      data: FormData.fromMap({
+        'file': MultipartFile.fromBytes(bytes, filename: 'avatar'),
+      }),
+      options: Options(sendTimeout: const Duration(minutes: 2)),
+    );
+    return Me.fromJson(json);
+  }
+
+  Future<void> deleteAvatar() async {
+    await _send('DELETE', '/v1/me/avatar');
+  }
+
+  /// The server revokes every other session on success.
+  Future<void> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    await _send(
+      'POST',
+      '/v1/me/password',
+      data: {
+        'current_password': currentPassword,
+        'new_password': newPassword,
+      },
+    );
+  }
+
+  /// Active sessions, newest activity first.
+  Future<List<Session>> sessions() => _guard(() async {
+    final body = await _request('GET', '/v1/me/sessions');
+    return [
+      for (final item in body! as List)
+        Session.fromJson(Map<String, Object?>.from(item as Map)),
+    ];
+  });
+
+  Future<void> revokeSession(String sessionId) async {
+    await _send('DELETE', '/v1/me/sessions/${Uri.encodeComponent(sessionId)}');
+  }
+
+  Future<void> revokeOtherSessions() async {
+    await _send('POST', '/v1/me/sessions/revoke-others');
+  }
+
+  /// The export document as indented UTF-8 JSON, ready to be written to a file.
+  /// It holds personal data: never log or keep it.
+  Future<Uint8List> export() async {
+    final json = await _send('GET', '/v1/me/export');
+    if (json.isEmpty) throw const ApiException(ApiErrorCode.unknown);
+    return utf8.encode(const JsonEncoder.withIndent('  ').convert(json));
+  }
+
+  /// Deletes the account. [confirmBalance] is sent only after the user was told
+  /// that their balance is not zero (409 `balance_not_zero`).
+  Future<void> deleteAccount({
+    required String password,
+    bool confirmBalance = false,
+  }) async {
+    await _send(
+      'POST',
+      '/v1/me/delete',
+      data: {
+        'password': password,
+        if (confirmBalance) 'confirm_balance': true,
+      },
+    );
+  }
+
   Future<Map<String, Object?>> _send(
     String method,
     String path, {
     Object? data,
     Options? options,
+  }) => _guard(() async {
+    final body = await _request(method, path, data: data, options: options);
+    if (body == null) return const <String, Object?>{};
+    return Map<String, Object?>.from(body as Map);
+  });
+
+  /// The decoded JSON body, null when the response has none.
+  Future<Object?> _request(
+    String method,
+    String path, {
+    Object? data,
+    Options? options,
   }) async {
+    final response = await _dio.request<Object?>(
+      path,
+      data: data,
+      options: (options ?? Options()).copyWith(method: method),
+    );
+    final body = response.data;
+    if (body is! String) return body;
+    return body.isEmpty ? null : jsonDecode(body);
+  }
+
+  /// Turns every failure into an [ApiException].
+  Future<T> _guard<T>(Future<T> Function() operation) async {
     try {
-      final response = await _dio.request<Object?>(
-        path,
-        data: data,
-        options: (options ?? Options()).copyWith(method: method),
-      );
-      final body = response.data;
-      if (body == null || (body is String && body.isEmpty)) return const {};
-      final decoded = body is String ? jsonDecode(body) : body;
-      return Map<String, Object?>.from(decoded! as Map);
+      return await operation();
     } on DioException catch (e) {
       throw ApiException.fromDio(e);
     } on FormatException {

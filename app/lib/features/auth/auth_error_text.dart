@@ -1,7 +1,7 @@
 import '../../api/api_error.dart';
 import '../../l10n/gen/app_localizations.dart';
 
-/// Localised message for every error the auth endpoints can produce.
+/// Localised message for every error of the auth and profile endpoints.
 String authErrorText(AppLocalizations l10n, ApiException e) {
   switch (e.code) {
     case ApiErrorCode.invalidPhone:
@@ -31,14 +31,22 @@ String authErrorText(AppLocalizations l10n, ApiException e) {
       return l10n.errorUnavailable;
     case ApiErrorCode.network:
       return l10n.errorNetwork;
-    case ApiErrorCode.validation:
     case ApiErrorCode.invalidCard:
+      return l10n.errorInvalidCard;
     case ApiErrorCode.invalidIban:
+      return l10n.errorInvalidIban;
     case ApiErrorCode.unsupportedImage:
+      return l10n.errorUnsupportedImage;
     case ApiErrorCode.tooLarge:
+      return l10n.errorImageTooLarge;
     case ApiErrorCode.unauthenticated:
+      return l10n.errorInvalidToken;
     case ApiErrorCode.notFound:
+      return l10n.errorNotFound;
     case ApiErrorCode.balanceNotZero:
+      return l10n.errorBalanceNotZero;
+    case ApiErrorCode.validation:
+      return l10n.errorValidation;
     case ApiErrorCode.unknown:
       return l10n.errorUnknown;
   }

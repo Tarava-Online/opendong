@@ -73,6 +73,13 @@ class ApiException implements Exception {
       code = ApiErrorCode.fromWire(data['error']);
     }
     int? retryAfter;
+    // A proxy in front of the server may reject an upload without the
+    // contract's error body.
+    if (code == ApiErrorCode.unknown && status == 413) {
+      code = ApiErrorCode.tooLarge;
+    } else if (code == ApiErrorCode.unknown && status == 415) {
+      code = ApiErrorCode.unsupportedImage;
+    }
     if (code == ApiErrorCode.rateLimited) {
       retryAfter = int.tryParse(response.headers.value('retry-after') ?? '');
     }
