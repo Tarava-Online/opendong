@@ -42,6 +42,9 @@ class SessionStore {
   static const refreshTokenKey = 'refresh_token';
   static const deviceIdKey = 'device_id';
 
+  /// The only piece of group data kept on the device: which group was open.
+  static const lastGroupIdKey = 'last_group_id';
+
   final SecureKeyValueStore _kv;
   String? _deviceId;
 
@@ -75,6 +78,12 @@ class SessionStore {
     return _deviceId = id;
   }
 
+  Future<String?> readLastGroupId() =>
+      _serialized(() => _kv.read(lastGroupIdKey));
+
+  Future<void> saveLastGroupId(String groupId) =>
+      _serialized(() => _kv.write(lastGroupIdKey, groupId));
+
   Future<String?> readRefreshToken() =>
       _serialized(() => _kv.read(refreshTokenKey));
 
@@ -106,11 +115,15 @@ class SessionStore {
   /// [clearSession], no token is persisted.
   void beginLogout() => _loggingOut = true;
 
-  /// Logout / expiry: drops both tokens, keeps the device id.
+  /// Logout / expiry: drops both tokens and the last open group, keeps the
+  /// device id.
   Future<void> clearSession() {
     _generation++;
     _loggingOut = false;
     accessToken = null;
-    return _serialized(() => _kv.delete(refreshTokenKey));
+    return _serialized(() async {
+      await _kv.delete(refreshTokenKey);
+      await _kv.delete(lastGroupIdKey);
+    });
   }
 }

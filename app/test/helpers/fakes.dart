@@ -6,6 +6,8 @@ import 'package:dio/dio.dart';
 import 'package:dongino/api/api_models.dart';
 import 'package:dongino/auth/auth_providers.dart';
 import 'package:dongino/auth/session_store.dart';
+import 'package:dongino/api/group_models.dart';
+import 'package:dongino/groups/group_providers.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 
 /// In-memory stand-in for the platform secure storage.
@@ -139,14 +141,53 @@ Map<String, Object?> tokensJson({
 };
 
 /// Provider overrides that route all HTTP to [adapter] and storage to [kv].
+///
+/// The user is in one group and nothing is asked about it, unless
+/// [liveGroups]: then groups come from [adapter] like everything else.
 List<Override> fakeBackendOverrides(
   FakeAdapter adapter, {
   MemoryKeyValueStore? kv,
+  bool liveGroups = false,
 }) => [
   secureKeyValueStoreProvider.overrideWithValue(kv ?? MemoryKeyValueStore()),
   dioProvider.overrideWithValue(fakeDio(adapter)),
   deviceNameProvider.overrideWithValue(() async => 'Pixel Test'),
+  if (!liveGroups)
+    groupsControllerProvider.overrideWith(FixedGroupsController.new),
 ];
+
+Map<String, Object?> groupJson({
+  String id = 'g1',
+  String name = 'رفقای کوه',
+  String role = 'admin',
+  String myPersonId = 'p1',
+  String? custodianId,
+  int members = 2,
+  int people = 3,
+}) => {
+  'id': id,
+  'name': name,
+  'currency': 'IRT',
+  'custodian_person_id': custodianId,
+  'created_at': '2026-11-20T08:00:00Z',
+  'my_person_id': myPersonId,
+  'my_role': role,
+  'member_count': members,
+  'people_count': people,
+};
+
+/// A user with one group, without any request.
+class FixedGroupsController extends GroupsController {
+  @override
+  GroupsState build() =>
+      GroupsState(groups: [Group.fromJson(groupJson())], selectedId: 'g1');
+
+  @override
+  Future<void> refresh() async {}
+
+  @override
+  Future<void> refreshInvites() async {}
+}
 
 final Me testMe = Me.fromJson(meJson());
 

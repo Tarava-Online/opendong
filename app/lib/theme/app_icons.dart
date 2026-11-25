@@ -59,6 +59,30 @@ abstract final class AppIcons {
   /// `photo_library`
   static const IconData gallery = IconData(0xe413, fontFamily: _family);
 
+  /// `arrow_drop_down`
+  static const IconData arrowDropDown = IconData(0xe5c5, fontFamily: _family);
+
+  /// `check`
+  static const IconData check = IconData(0xe5ca, fontFamily: _family);
+
+  /// `group`
+  static const IconData group = IconData(0xea21, fontFamily: _family);
+
+  /// `key`
+  static const IconData key = IconData(0xe73c, fontFamily: _family);
+
+  /// `mail`
+  static const IconData mail = IconData(0xe159, fontFamily: _family);
+
+  /// `person_add`
+  static const IconData personAdd = IconData(0xea4d, fontFamily: _family);
+
+  /// `more_vert`
+  static const IconData more = IconData(0xe5d4, fontFamily: _family);
+
+  /// `share`
+  static const IconData share = IconData(0xe80d, fontFamily: _family);
+
   /// `chevron_right`, mirrored in right-to-left layouts.
   static const IconData chevron = IconData(
     0xe5cc,

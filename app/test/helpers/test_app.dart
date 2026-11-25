@@ -1,5 +1,6 @@
 import 'package:dongino/app.dart';
 import 'package:dongino/auth/auth_providers.dart';
+import 'package:dongino/groups/group_providers.dart';
 import 'package:dongino/l10n/gen/app_localizations.dart';
 import 'package:dongino/theme/app_theme.dart';
 import 'package:flutter/material.dart';
@@ -57,7 +58,11 @@ Future<void> pumpApp(
   await tester.pumpWidget(
     ProviderScope(
       overrides:
-          overrides ?? [authControllerProvider.overrideWith(SignedInAuthController.new)],
+          overrides ??
+          [
+            authControllerProvider.overrideWith(SignedInAuthController.new),
+            groupsControllerProvider.overrideWith(FixedGroupsController.new),
+          ],
       child: const DonginoApp(),
     ),
   );

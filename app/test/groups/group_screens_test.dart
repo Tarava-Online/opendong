@@ -1,0 +1,663 @@
+import 'dart:async';
+
+import 'package:dongino/auth/auth_providers.dart';
+import 'package:dongino/auth/session_store.dart';
+import 'package:dongino/groups/group_providers.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/fakes.dart';
+import '../helpers/groups.dart';
+import '../helpers/profile.dart';
+import '../helpers/test_app.dart';
+
+const _shell = 'دورهمی جدید';
+const _start = 'شروع با گروه';
+const _neutral = 'اگر این شماره حساب داشته باشد یا بسازد، دعوت را می‌بیند';
+
+Finder _inside(Finder of, String text) =>
+    find.descendant(of: of, matching: find.text(text));
+
+Finder _row(String id) => find.byKey(Key('person-$id'));
+
+/// Opens the menu of a person's row.
+Future<void> _personMenu(WidgetTester tester, String id) => tapVisible(
+  tester,
+  find.descendant(of: _row(id), matching: find.byType(IconButton)),
+);
+
+String _title(WidgetTester tester) => tester
+    .widget<Text>(
+      find.descendant(
+        of: find.byTooltip('تغییر گروه'),
+        matching: find.byType(Text),
+      ),
+    )
+    .data!;
+
+void main() {
+  setUpAll(loadAppFonts);
+
+  group('start screen', () {
+    testWidgets('a user without a group lands on it and creates one', (
+      tester,
+    ) async {
+      late final GroupsFakes fakes;
+      fakes = GroupsFakes((r) {
+        if (r.method == 'POST' && r.path == '/v1/groups') {
+          return jsonBody(201, groupJson(id: 'g9', name: 'کوه‌نوردی'));
+        }
+        return null;
+      }, groups: []);
+      await openApp(tester, fakes);
+
+      expect(find.text(_start), findsOneWidget);
+      expect(find.byType(NavigationBar), findsNothing);
+
+      // An empty name is caught here.
+      await tapVisible(tester, find.byType(FilledButton));
+      expect(find.text('این فیلد الزامی است'), findsOneWidget);
+      expect(fakes.writes, isEmpty);
+
+      await tester.enterText(fieldLabelled('نام گروه'), '  کوه‌نوردی ');
+      await tapVisible(tester, find.textContaining('نوجوان'));
+      await tapVisible(tester, find.byType(FilledButton));
+
+      expect(fakes.writes.single.body, {
+        'name': 'کوه‌نوردی',
+        'my_weight_permille': 750,
+      });
+      expect(find.text(_shell), findsOneWidget);
+      expect(_title(tester), 'کوه‌نوردی');
+      expect(fakes.kv.data[SessionStore.lastGroupIdKey], 'g9');
+    });
+
+    testWidgets('joins with a code after a preview', (tester) async {
+      final fakes = GroupsFakes((r) {
+        if (r.path == '/v1/invites/preview') {
+          return jsonBody(200, {
+            'group_name': 'سفر کیش',
+            'member_count': 4,
+            'expires_at': '2026-12-01T00:00:00Z',
+            'already_member': false,
+          });
+        }
+        if (r.path == '/v1/invites/accept') {
+          return jsonBody(200, groupJson(id: 'g2', name: 'سفر کیش'));
+        }
+        return null;
+      }, groups: []);
+      await openApp(tester, fakes);
+      await tapVisible(tester, find.text('پیوستن با کد دعوت'));
+
+      // Persian letters: refused by format, nothing sent.
+      await tester.enterText(find.byType(TextFormField), 'سلام');
+      await tapVisible(tester, find.text('بررسی کد'));
+      expect(find.textContaining('مثل ABCDE-FGHJK'), findsOneWidget);
+      expect(fakes.writes, isEmpty);
+
+      await tester.enterText(find.byType(TextFormField), ' abcde fghjk ');
+      await tapVisible(tester, find.text('بررسی کد'));
+      expect(fakes.writes.single.body, {'code': 'ABCDEFGHJK'});
+      expect(find.text('سفر کیش'), findsOneWidget);
+      expect(find.text('۴ عضو'), findsOneWidget);
+
+      // Another code: the preview belongs to the old one.
+      await tester.enterText(find.byType(TextFormField), 'abcde fghjm');
+      await tester.pumpAndSettle();
+      expect(find.text('سفر کیش'), findsNothing);
+      await tester.enterText(find.byType(TextFormField), 'abcde-fghjk');
+      await tapVisible(tester, find.text('بررسی کد'));
+
+      await tapVisible(tester, find.text('پیوستن'));
+      expect(fakes.writes.last.path, '/v1/invites/accept');
+      expect(fakes.writes.last.body, {'code': 'ABCDEFGHJK'});
+      expect(find.text(_shell), findsOneWidget);
+      expect(_title(tester), 'سفر کیش');
+    });
+
+    for (final (status, code, message) in [
+      (404, 'invalid_invite', 'این دعوت معتبر نیست'),
+      (429, 'rate_limited', 'تلاش‌های زیاد'),
+    ]) {
+      testWidgets('join shows $code', (tester) async {
+        final fakes = GroupsFakes(
+          (r) => r.method == 'POST' ? errorBody(status, code) : null,
+          groups: [],
+        );
+        await openApp(tester, fakes);
+        await tapVisible(tester, find.text('پیوستن با کد دعوت'));
+        await tester.enterText(find.byType(TextFormField), 'ABCDEFGHJK');
+        await tapVisible(tester, find.text('بررسی کد'));
+        expect(find.textContaining(message), findsOneWidget);
+        expect(find.text('پیوستن'), findsNothing);
+      });
+    }
+
+    testWidgets('accepting a phone invite opens the group', (tester) async {
+      final fakes = GroupsFakes(
+        (r) => r.path == '/v1/me/invites/m1/accept'
+            ? jsonBody(200, groupJson(id: 'g3', name: 'سفر شمال'))
+            : null,
+        groups: [],
+        invites: [myInviteJson()],
+      );
+      await openApp(tester, fakes);
+      expect(find.text('سفر شمال'), findsOneWidget);
+      expect(find.text('دعوت از طرف رضا'), findsOneWidget);
+
+      await tapVisible(tester, find.text('پذیرفتن'));
+
+      expect(fakes.writes.single.path, '/v1/me/invites/m1/accept');
+      expect(find.text(_shell), findsOneWidget);
+      expect(_title(tester), 'سفر شمال');
+      expect(containerOf(tester).read(groupsControllerProvider).invites, isEmpty);
+    });
+
+    testWidgets('declining removes the invite and stays', (tester) async {
+      final fakes = GroupsFakes(
+        (r) => r.path == '/v1/me/invites/m1/decline'
+            ? jsonBody(204, null)
+            : null,
+        groups: [],
+        invites: [myInviteJson()],
+      );
+      await openApp(tester, fakes);
+      await tapVisible(tester, find.text('رد کردن'));
+      expect(find.text('سفر شمال'), findsNothing);
+      expect(find.text(_start), findsOneWidget);
+    });
+
+    testWidgets('the account stays reachable, events do not', (tester) async {
+      final fakes = GroupsFakes((r) => null, groups: []);
+      await openApp(tester, fakes);
+      await tapVisible(tester, find.byTooltip('پروفایل'));
+      expect(find.text('خروج از حساب'), findsOneWidget);
+      await tester.tap(find.text('دورهمی‌ها'));
+      await tester.pumpAndSettle();
+      expect(find.text(_start), findsOneWidget);
+    });
+  });
+
+  group('switcher', () {
+    final two = [groupJson(), groupJson(id: 'g2', name: 'همکاران')];
+
+    testWidgets('opens the remembered group and switches', (tester) async {
+      final fakes = GroupsFakes((r) => null, groups: two, lastGroupId: 'g2');
+      await openApp(tester, fakes);
+      expect(_title(tester), 'همکاران');
+
+      await openSwitcher(tester);
+      for (final entry in [
+        'صفحه گروه',
+        'ساخت گروه',
+        'پیوستن با کد دعوت',
+        'دعوت‌نامه‌ها',
+      ]) {
+        expect(find.text(entry), findsOneWidget, reason: entry);
+      }
+      await tester.tap(
+        find.widgetWithText(CheckedPopupMenuItem<VoidCallback>, 'رفقای کوه'),
+      );
+      await tester.pumpAndSettle();
+
+      expect(_title(tester), 'رفقای کوه');
+      expect(fakes.kv.data[SessionStore.lastGroupIdKey], 'g1');
+    });
+
+    testWidgets('falls back to the first group', (tester) async {
+      final fakes = GroupsFakes((r) => null, groups: two, lastGroupId: 'gone');
+      await openApp(tester, fakes);
+      expect(_title(tester), 'رفقای کوه');
+    });
+
+    testWidgets('a dot marks pending invites', (tester) async {
+      final fakes = GroupsFakes((r) => null, invites: [myInviteJson()]);
+      await openApp(tester, fakes);
+      expect(tester.widget<Badge>(find.byType(Badge)).isLabelVisible, isTrue);
+
+      await openSwitcher(tester);
+      await tester.tap(find.text('دعوت‌نامه‌ها (۱)'));
+      await tester.pumpAndSettle();
+      expect(find.text('سفر شمال'), findsOneWidget);
+    });
+
+    testWidgets('no invites, no dot', (tester) async {
+      await openApp(tester, GroupsFakes((r) => null));
+      expect(tester.widget<Badge>(find.byType(Badge)).isLabelVisible, isFalse);
+    });
+
+    testWidgets('creates another group', (tester) async {
+      final fakes = GroupsFakes(
+        (r) => r.method == 'POST'
+            ? jsonBody(201, groupJson(id: 'g2', name: 'همکاران'))
+            : null,
+      );
+      await openApp(tester, fakes);
+      await openSwitcher(tester);
+      await tester.tap(find.text('ساخت گروه'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField), 'همکاران');
+      await tapVisible(tester, find.byType(FilledButton));
+      expect(_title(tester), 'همکاران');
+    });
+
+    testWidgets('a failed load offers a retry', (tester) async {
+      var fail = true;
+      final fakes = GroupsFakes(
+        (r) => fail && r.path == '/v1/groups'
+            ? errorBody(503, 'unavailable')
+            : null,
+      );
+      await openApp(tester, fakes);
+      expect(find.text('گروه‌ها دریافت نشدند'), findsOneWidget);
+      fail = false;
+      await tapVisible(tester, find.text('تلاش دوباره'));
+      expect(_title(tester), 'رفقای کوه');
+    });
+
+    testWidgets('logging out forgets the groups in memory', (tester) async {
+      final fakes = GroupsFakes(
+        (r) => r.path == '/v1/auth/logout' ? jsonBody(204, null) : null,
+      );
+      await openApp(tester, fakes);
+      final container = containerOf(tester);
+      // Not awaited: the fake request only completes while frames are pumped.
+      unawaited(container.read(authControllerProvider.notifier).logout());
+      await tester.pumpAndSettle();
+      expect(container.read(groupsControllerProvider).groups, isNull);
+      expect(find.text('ورود به دونگینو'), findsOneWidget);
+    });
+  });
+
+  group('group screen', () {
+    testWidgets('shows people by household with weights and badges', (
+      tester,
+    ) async {
+      final fakes = GroupsFakes(
+        (r) => null,
+        groups: [groupJson(members: 3, people: 5, custodianId: 'p2')],
+        people: [
+          ...twoHouseholds(),
+          personJson('p5', name: null, bearer: 'p2'),
+        ],
+      );
+      await openApp(tester, fakes);
+      await openGroupScreen(tester);
+
+      expect(find.text('۳ عضو • ۵ نفر'), findsOneWidget);
+      final ali = find.byKey(const Key('household-p1'));
+      final reza = find.byKey(const Key('household-p2'));
+      for (final name in ['علی', 'سارا', 'نیکا']) {
+        expect(_inside(ali, name), findsOneWidget, reason: name);
+      }
+      expect(_inside(reza, 'رضا'), findsOneWidget);
+      expect(_inside(reza, 'عضو حذف‌شده'), findsOneWidget);
+      expect(_inside(_row('p4'), 'ضریب ۰٫۵ • کودک'), findsOneWidget);
+      expect(_inside(_row('p4'), 'بدون حساب'), findsOneWidget);
+      expect(_inside(_row('p1'), 'ضریب ۱ • بزرگسال'), findsOneWidget);
+      expect(_inside(_row('p1'), 'مدیر'), findsOneWidget);
+      expect(_inside(_row('p1'), 'تو'), findsOneWidget);
+      expect(_inside(_row('p2'), 'مدیر'), findsNothing);
+      // The bearer is at the top of the household.
+      expect(
+        tester.getTopLeft(_row('p1')).dy,
+        lessThan(tester.getTopLeft(_row('p4')).dy),
+      );
+    });
+
+    testWidgets('an admin edits another member: weight, bearer, role', (
+      tester,
+    ) async {
+      final fakes = GroupsFakes(
+        (r) => r.method == 'PATCH'
+            ? jsonBody(200, personJson('p2', role: 'admin'))
+            : null,
+      );
+      await openApp(tester, fakes);
+      await openGroupScreen(tester);
+      await _personMenu(tester, 'p2');
+      await tapVisible(tester, find.text('ویرایش'));
+
+      expect(find.text('ویرایش رضا'), findsOneWidget);
+      expect(find.text('نام'), findsNothing);
+      expect(find.byKey(const Key('bearer-picker')), findsOneWidget);
+      expect(find.byKey(const Key('guardian-picker')), findsNothing);
+      expect(find.byType(SwitchListTile), findsOneWidget);
+
+      await tapVisible(tester, find.textContaining('خردسال'));
+      await tapVisible(tester, find.byType(SwitchListTile));
+      await tapVisible(tester, find.byKey(const Key('bearer-picker')));
+      await tester.tap(find.text('علی').last);
+      await tester.pumpAndSettle();
+      await tapVisible(tester, find.text('ذخیره'));
+
+      expect(fakes.writes.single.path, '/v1/groups/g1/people/p2');
+      expect(fakes.writes.single.body, {
+        'weight_permille': 250,
+        'bearer_person_id': 'p1',
+        'role': 'admin',
+      });
+      expect(find.text('ویرایش رضا'), findsNothing);
+    });
+
+    testWidgets('a member edits only the dependents they guard', (
+      tester,
+    ) async {
+      final fakes = GroupsFakes(
+        (r) => r.method == 'PATCH'
+            ? jsonBody(200, personJson('p4', kind: 'dependent'))
+            : null,
+        groups: [groupJson(role: 'member', myPersonId: 'p2')],
+        people: [
+          ...twoHouseholds(me: 'p2'),
+          personJson(
+            'p6',
+            name: 'آرش',
+            kind: 'dependent',
+            bearer: 'p2',
+            guardian: 'p2',
+          ),
+        ],
+      );
+      await openApp(tester, fakes);
+      await openGroupScreen(tester);
+
+      // No admin controls, and no menu on anyone else.
+      expect(find.byTooltip('تغییر نام گروه'), findsNothing);
+      expect(find.text('دعوت'), findsNothing);
+      for (final id in ['p1', 'p2', 'p3', 'p4']) {
+        expect(
+          find.descendant(of: _row(id), matching: find.byType(IconButton)),
+          findsNothing,
+          reason: id,
+        );
+      }
+
+      await _personMenu(tester, 'p6');
+      await tapVisible(tester, find.text('ویرایش'));
+      expect(find.text('نام'), findsOneWidget);
+      expect(find.byKey(const Key('bearer-picker')), findsOneWidget);
+      expect(find.byKey(const Key('guardian-picker')), findsNothing);
+      expect(find.byType(SwitchListTile), findsNothing);
+
+      await tester.enterText(fieldLabelled('نام'), 'آرشا');
+      await tapVisible(tester, find.text('دلخواه'));
+      await tester.enterText(
+        fieldLabelled('ضریب دلخواه (در هزار، ۱ تا ۱۰۰۰)'),
+        '۲۰۰۰',
+      );
+      await tapVisible(tester, find.text('ذخیره'));
+      expect(find.text('عددی از ۱ تا ۱۰۰۰ بنویس'), findsOneWidget);
+      expect(fakes.writes, isEmpty);
+      await tester.enterText(
+        fieldLabelled('ضریب دلخواه (در هزار، ۱ تا ۱۰۰۰)'),
+        '۴۰۰',
+      );
+      await tapVisible(tester, find.text('ذخیره'));
+      expect(fakes.writes.single.body, {
+        'display_name': 'آرشا',
+        'weight_permille': 400,
+      });
+    });
+
+    for (final (code, message) in [
+      ('bearer_chain', 'پرداخت‌کننده باید عضوی باشد'),
+      ('last_admin', 'اول یک نفر دیگر را مدیر کن'),
+    ]) {
+      testWidgets('edit keeps the sheet open on $code', (tester) async {
+        final fakes = GroupsFakes(
+          (r) => r.method == 'PATCH' ? errorBody(409, code) : null,
+        );
+        await openApp(tester, fakes);
+        await openGroupScreen(tester);
+        await _personMenu(tester, 'p1');
+        await tapVisible(tester, find.text('ویرایش'));
+        await tapVisible(tester, find.byType(SwitchListTile));
+        await tapVisible(tester, find.text('ذخیره'));
+        expect(find.textContaining(message), findsOneWidget);
+        expect(find.text('ویرایش علی'), findsOneWidget);
+      });
+    }
+
+    testWidgets('adds a dependent', (tester) async {
+      late final GroupsFakes fakes;
+      fakes = GroupsFakes((r) {
+        if (r.method != 'POST') return null;
+        final child = personJson(
+          'p7',
+          name: 'مانی',
+          kind: 'dependent',
+          weight: 500,
+          bearer: 'p1',
+          guardian: 'p1',
+        );
+        fakes.people = [...fakes.people, child];
+        return jsonBody(201, child);
+      });
+      await openApp(tester, fakes);
+      await openGroupScreen(tester);
+      await tapVisible(tester, find.text('افزودن فرد بدون حساب'));
+      await tester.enterText(fieldLabelled('نام'), 'مانی');
+      await tapVisible(tester, find.textContaining('کودک ۰٫۵'));
+      await tapVisible(tester, find.text('افزودن'));
+
+      expect(fakes.writes.single.path, '/v1/groups/g1/dependents');
+      expect(fakes.writes.single.body, {
+        'display_name': 'مانی',
+        'weight_permille': 500,
+      });
+      expect(
+        _inside(find.byKey(const Key('household-p1')), 'مانی'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('removes a person after a confirmation', (tester) async {
+      late final GroupsFakes fakes;
+      fakes = GroupsFakes((r) {
+        if (r.method != 'DELETE') return null;
+        fakes.people = [
+          for (final p in fakes.people)
+            if (p['id'] != 'p2') p,
+        ];
+        return jsonBody(204, null);
+      });
+      await openApp(tester, fakes);
+      await openGroupScreen(tester);
+
+      await _personMenu(tester, 'p2');
+      await tapVisible(tester, find.text('حذف از گروه'));
+      expect(find.text('«رضا» از گروه حذف شود؟'), findsOneWidget);
+      await tapVisible(tester, find.text('انصراف'));
+      expect(fakes.writes, isEmpty);
+
+      await _personMenu(tester, 'p2');
+      await tapVisible(tester, find.text('حذف از گروه'));
+      await tapVisible(tester, find.byType(FilledButton).last);
+      expect(fakes.writes.single.path, '/v1/groups/g1/people/p2');
+      expect(_row('p2'), findsNothing);
+    });
+
+    testWidgets('leaving the only group leads to the start screen', (
+      tester,
+    ) async {
+      final fakes = GroupsFakes(
+        (r) => r.method == 'POST' ? jsonBody(204, null) : null,
+      );
+      await openApp(tester, fakes);
+      await openGroupScreen(tester);
+      await tapVisible(tester, find.text('ترک گروه'));
+      await tapVisible(tester, find.widgetWithText(FilledButton, 'ترک گروه'));
+      expect(fakes.writes.single.path, '/v1/groups/g1/leave');
+      expect(find.text(_start), findsOneWidget);
+    });
+
+    testWidgets('leaving one of two groups opens the other', (tester) async {
+      final fakes = GroupsFakes(
+        (r) => r.method == 'POST' ? jsonBody(204, null) : null,
+        groups: [groupJson(), groupJson(id: 'g2', name: 'همکاران')],
+      );
+      await openApp(tester, fakes);
+      await openGroupScreen(tester);
+      await tapVisible(tester, find.text('ترک گروه'));
+      await tapVisible(tester, find.widgetWithText(FilledButton, 'ترک گروه'));
+      expect(_title(tester), 'همکاران');
+      expect(fakes.kv.data[SessionStore.lastGroupIdKey], 'g2');
+    });
+
+    testWidgets('the last admin is told to promote someone first', (
+      tester,
+    ) async {
+      final fakes = GroupsFakes(
+        (r) => r.method == 'POST' ? errorBody(409, 'last_admin') : null,
+      );
+      await openApp(tester, fakes);
+      await openGroupScreen(tester);
+      await tapVisible(tester, find.text('ترک گروه'));
+      await tapVisible(tester, find.widgetWithText(FilledButton, 'ترک گروه'));
+      expect(find.textContaining('اول یک نفر دیگر را مدیر کن'), findsOneWidget);
+      expect(_row('p1'), findsOneWidget);
+    });
+
+    testWidgets('an admin renames the group and picks the custodian', (
+      tester,
+    ) async {
+      late final GroupsFakes fakes;
+      fakes = GroupsFakes((r) {
+        if (r.method != 'PATCH') return null;
+        final updated = {
+          ...fakes.groups.single,
+          ...r.body! as Map<String, Object?>,
+        };
+        fakes.groups = [updated];
+        return jsonBody(200, updated);
+      });
+      await openApp(tester, fakes);
+      await openGroupScreen(tester);
+
+      await tapVisible(tester, find.byTooltip('تغییر نام گروه'));
+      await tester.enterText(find.byType(TextFormField), 'کوه تازه');
+      await tapVisible(tester, find.text('ذخیره'));
+      expect(fakes.writes.single.body, {'name': 'کوه تازه'});
+      expect(find.text('کوه تازه'), findsOneWidget);
+
+      await tapVisible(tester, find.text('صندوق‌دار'));
+      // Members only: the child cannot hold the fund.
+      expect(
+        _inside(find.byType(SimpleDialog), 'نیکا'),
+        findsNothing,
+      );
+      await tester.tap(_inside(find.byType(SimpleDialog), 'رضا'));
+      await tester.pumpAndSettle();
+      expect(fakes.writes.last.body, {'custodian_person_id': 'p2'});
+
+      await tapVisible(tester, find.text('صندوق‌دار'));
+      await tester.tap(_inside(find.byType(SimpleDialog), 'هیچ‌کس'));
+      await tester.pumpAndSettle();
+      expect(fakes.writes.last.body, {'custodian_person_id': null});
+    });
+
+    testWidgets('being removed meanwhile leaves the screen', (tester) async {
+      var gone = false;
+      final fakes = GroupsFakes((r) {
+        if (gone && r.path.startsWith('/v1/groups/g1')) {
+          return errorBody(404, 'not_found');
+        }
+        return null;
+      });
+      await openApp(tester, fakes);
+      gone = true;
+      fakes.groups = [];
+      await openGroupScreen(tester);
+      expect(find.text(_start), findsOneWidget);
+    });
+  });
+
+  group('invites', () {
+    Future<void> openInvites(WidgetTester tester, GroupsFakes fakes) async {
+      await openApp(tester, fakes);
+      await openGroupScreen(tester);
+      await tapVisible(tester, find.text('دعوت'));
+    }
+
+    testWidgets('creates a code, shows it once, copies and shares it', (
+      tester,
+    ) async {
+      final fakes = GroupsFakes(
+        (r) => r.method == 'POST'
+            ? jsonBody(201, {...inviteJson(), 'code': 'ABCDE-FGHJK'})
+            : null,
+      );
+      await openInvites(tester, fakes);
+      expect(find.byKey(const Key('invite-code')), findsNothing);
+
+      await tester.enterText(
+        fieldLabelled('تعداد دفعات استفاده (۱ تا ۵۰)'),
+        '۵۱',
+      );
+      await tapVisible(tester, find.text('ساخت کد'));
+      expect(find.text('عددی از ۱ تا ۵۰ بنویس'), findsOneWidget);
+      expect(fakes.writes, isEmpty);
+
+      await tester.enterText(
+        fieldLabelled('تعداد دفعات استفاده (۱ تا ۵۰)'),
+        '۵',
+      );
+      await tapVisible(tester, find.text('ساخت کد'));
+      expect(fakes.writes.single.body, {'max_uses': 5});
+      expect(find.text('ABCDE-FGHJK'), findsOneWidget);
+
+      await tapVisible(tester, find.text('کپی کد'));
+      expect(fakes.copied, ['ABCDE-FGHJK']);
+      await tapVisible(tester, find.text('هم‌رسانی'));
+      final text = fakes.shared.single;
+      expect(text, contains('رفقای کوه'));
+      expect(text, contains('ABCDE-FGHJK'));
+      expect(text, isNot(contains('http')));
+
+      // Gone after leaving the screen.
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      await tapVisible(tester, find.text('دعوت'));
+      expect(find.text('ABCDE-FGHJK'), findsNothing);
+    });
+
+    testWidgets('a phone invite always shows the neutral message', (
+      tester,
+    ) async {
+      final fakes = GroupsFakes(
+        (r) => r.method == 'POST' ? jsonBody(202, null) : null,
+      );
+      await openInvites(tester, fakes);
+      expect(find.text(_neutral), findsNothing);
+      await tester.enterText(
+        fieldLabelled('شماره تلفن یا موبایل'),
+        '۰۹۱۲۱۱۱۲۲۳۳',
+      );
+      await tapVisible(tester, find.text('ارسال دعوت'));
+      expect(fakes.writes.single.body, {'phone': '09121112233'});
+      expect(find.text(_neutral), findsOneWidget);
+    });
+
+    testWidgets('lists and revokes active invites', (tester) async {
+      var revoked = false;
+      final fakes = GroupsFakes((r) {
+        if (r.method == 'DELETE') {
+          revoked = true;
+          return jsonBody(204, null);
+        }
+        if (r.method == 'GET' && r.path == '/v1/groups/g1/invites') {
+          return jsonBody(200, [if (!revoked) inviteJson(uses: 2)]);
+        }
+        return null;
+      });
+      await openInvites(tester, fakes);
+      expect(find.textContaining('۲ از ۱۰ بار استفاده شده'), findsOneWidget);
+      await tapVisible(tester, find.text('لغو دعوت'));
+      await tapVisible(tester, find.widgetWithText(FilledButton, 'لغو دعوت'));
+      expect(fakes.writes.single.path, '/v1/groups/g1/invites/i1');
+      expect(find.text('دعوت فعالی نیست'), findsOneWidget);
+    });
+  });
+}

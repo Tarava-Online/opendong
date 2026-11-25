@@ -10,6 +10,13 @@ import '../features/auth/recover_confirm_screen.dart';
 import '../features/auth/recover_request_screen.dart';
 import '../features/auth/signup_screen.dart';
 import '../features/events/events_screen.dart';
+import '../features/groups/create_group.dart';
+import '../features/groups/group_screen.dart';
+import '../features/groups/invites_screen.dart';
+import '../features/groups/join_screen.dart';
+import '../features/groups/pending_invites.dart';
+import '../features/groups/start_screen.dart';
+import '../groups/group_providers.dart';
 import '../features/profile/delete_account_screen.dart';
 import '../features/profile/profile_edit_screen.dart';
 import '../features/profile/profile_screen.dart';
@@ -35,10 +42,22 @@ abstract final class AppRoutes {
   static const emailSetup = '/email-setup';
   static const profileGate = '/profile-loading';
 
+  static const start = '/start';
+  static const group = '/group';
+  static const groupInvites = '/group/invites';
+  static const groupNew = '/groups/new';
+  static const groupJoin = '/groups/join';
+  static const pendingInvites = '/groups/invites';
+
   static const _signedOutRoutes = {login, signup, recover, recoverConfirm};
 
   /// Where an [AuthState] sends a request for [location]; null = stay.
-  static String? redirectFor(AuthState auth, String location) {
+  /// [hasNoGroup] is true once the user is known to belong to no group.
+  static String? redirectFor(
+    AuthState auth,
+    String location, {
+    bool hasNoGroup = false,
+  }) {
     switch (auth.status) {
       case AuthStatus.unknown:
         return location == splash ? null : splash;
@@ -58,7 +77,17 @@ abstract final class AppRoutes {
             location == splash ||
             location == profileGate ||
             location == emailSetup;
-        return isAuthRoute ? events : null;
+        if (hasNoGroup) {
+          // Without a group: the start screen, its two forms, or the account.
+          final allowed =
+              location == start ||
+              location == groupNew ||
+              location == groupJoin ||
+              location == profile ||
+              location.startsWith('$profile/');
+          return allowed ? null : start;
+        }
+        return isAuthRoute || location == start ? events : null;
     }
   }
 }
@@ -73,6 +102,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
     ),
     (_, _) => authChanged.value++,
   );
+  ref.listen(
+    groupsControllerProvider.select((groups) => groups.hasNoGroup),
+    (_, _) => authChanged.value++,
+  );
+  // The group screens work on the current group.
+  String? needsGroup(BuildContext context, GoRouterState state) =>
+      ref.read(currentGroupProvider) == null ? AppRoutes.events : null;
   // Profile sub-screens cover the shell: leaving one disposes it, which also
   // lifts its screenshot protection.
   final rootKey = GlobalKey<NavigatorState>();
@@ -88,8 +124,35 @@ final appRouterProvider = Provider<GoRouter>((ref) {
     redirect: (context, state) => AppRoutes.redirectFor(
       ref.read(authControllerProvider),
       state.uri.path,
+      hasNoGroup: ref.read(groupsControllerProvider).hasNoGroup,
     ),
     routes: [
+      GoRoute(
+        path: AppRoutes.start,
+        builder: (context, state) => const StartScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.groupNew,
+        builder: (context, state) => const CreateGroupScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.groupJoin,
+        builder: (context, state) => const JoinGroupScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.pendingInvites,
+        builder: (context, state) => const PendingInvitesScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.group,
+        redirect: needsGroup,
+        builder: (context, state) => const GroupScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.groupInvites,
+        redirect: needsGroup,
+        builder: (context, state) => const InvitesScreen(),
+      ),
       GoRoute(
         path: AppRoutes.splash,
         builder: (context, state) =>

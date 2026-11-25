@@ -1,7 +1,7 @@
 import '../../api/api_error.dart';
 import '../../l10n/gen/app_localizations.dart';
 
-/// Localised message for every error of the auth and profile endpoints.
+/// Localised message for every error code of the contract.
 String authErrorText(AppLocalizations l10n, ApiException e) {
   switch (e.code) {
     case ApiErrorCode.invalidPhone:
@@ -45,6 +45,22 @@ String authErrorText(AppLocalizations l10n, ApiException e) {
       return l10n.errorNotFound;
     case ApiErrorCode.balanceNotZero:
       return l10n.errorBalanceNotZero;
+    case ApiErrorCode.invalidGroupName:
+      return l10n.errorInvalidGroupName;
+    case ApiErrorCode.invalidField:
+      return l10n.errorInvalidField;
+    case ApiErrorCode.invalidPerson:
+      return l10n.errorInvalidPerson;
+    case ApiErrorCode.notAdmin:
+      return l10n.errorNotAdmin;
+    case ApiErrorCode.lastAdmin:
+      return l10n.errorLastAdmin;
+    case ApiErrorCode.bearerChain:
+      return l10n.errorBearerChain;
+    case ApiErrorCode.invalidInvite:
+      return l10n.errorInvalidInvite;
+    case ApiErrorCode.limitReached:
+      return l10n.errorLimitReached;
     case ApiErrorCode.validation:
       return l10n.errorValidation;
     case ApiErrorCode.unknown:

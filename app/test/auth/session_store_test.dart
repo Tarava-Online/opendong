@@ -42,15 +42,18 @@ void main() {
     expect(SessionStore(kv).accessToken, isNull);
   });
 
-  test('logout clears the refresh token but keeps the device id', () async {
+  test('logout clears the refresh token and last group, keeps the device id',
+      () async {
     final kv = MemoryKeyValueStore();
     final store = SessionStore(kv);
     final deviceId = await store.deviceId();
     await store.saveTokens(_tokens());
+    await store.saveLastGroupId('5b0e0c1e-0000-4000-8000-000000000001');
 
     await store.clearSession();
 
     expect(await store.readRefreshToken(), isNull);
+    expect(await store.readLastGroupId(), isNull);
     expect(store.accessToken, isNull);
     expect(kv.data, {SessionStore.deviceIdKey: deviceId});
     expect(await SessionStore(kv).deviceId(), deviceId);

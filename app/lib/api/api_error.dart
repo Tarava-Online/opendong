@@ -21,6 +21,14 @@ enum ApiErrorCode {
   rateLimited('rate_limited'),
   balanceNotZero('balance_not_zero'),
   unavailable('unavailable'),
+  invalidGroupName('invalid_group_name'),
+  invalidField('invalid_field'),
+  invalidPerson('invalid_person'),
+  notAdmin('not_admin'),
+  lastAdmin('last_admin'),
+  bearerChain('bearer_chain'),
+  invalidInvite('invalid_invite'),
+  limitReached('limit_reached'),
 
   /// 422: the body did not match the schema (FastAPI `detail` list).
   validation('validation'),

@@ -1,6 +1,7 @@
 # Dongino app (Flutter, Android)
 
-Empty, themed, RTL-first shell. Design tokens: `../docs/design/tokens.md`.
+Themed, RTL-first app: accounts, profile and groups. Design tokens:
+`../docs/design/tokens.md`.
 
 ## Requirements
 
@@ -29,6 +30,29 @@ flutter run --flavor foss --dart-define-from-file=env.dev.json
 An empty `API_BASE_URL` shows a "server not configured" banner in debug builds.
 Anything compiled into an APK can be read by whoever has the APK: never put a secret
 in the env file.
+
+## Run against a development server over adb
+
+For an emulator or a USB device and a server listening on the development machine,
+forward the API port and the object-store port (avatar URLs point at it):
+
+```sh
+adb reverse tcp:8000 tcp:8000
+adb reverse tcp:3900 tcp:3900
+```
+
+Create `env.dev.json` (untracked: `env.*.json` is git-ignored):
+
+```json
+{"API_BASE_URL": "http://127.0.0.1:8000"}
+```
+
+then `flutter run --debug --flavor foss --dart-define-from-file=env.dev.json`.
+
+Plain `http://` works only in **debug** builds and only for `127.0.0.1` and
+`localhost` (`android/app/src/debug/res/xml/network_security_config.xml` and
+`AppConfig.usableBaseUrl`). Every other address, and every release build, needs
+`https://`; the app treats a refused address as "server not configured".
 
 ## Flavors
 
