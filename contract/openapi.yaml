@@ -17,6 +17,7 @@ info:
     Request-body validation failures return 422 with FastAPI's standard `detail` list.
     Auth design: docs/adr/0002-auth-without-sms.md, password reset by email:
     docs/adr/0003-email-recovery.md. Groups: docs/adr/0004-groups-households-invites.md.
+    Events, attendance and lifecycle: docs/adr/0005-events-attendance-lifecycle.md.
 servers:
   - url: https://api.example.org
 tags:
@@ -27,6 +28,8 @@ tags:
     description: The signed-in user's own profile, sessions, export and deletion.
   - name: groups
     description: Groups, members, dependents, households (bearers), weights and invites (ADR-0004).
+  - name: events
+    description: Events, attendees, guests and the lifecycle draft, scheduled, finalized, cancelled (ADR-0005).
 paths:
   /healthz:
     get:
@@ -996,6 +999,488 @@ paths:
         "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/Unavailable" }
 
+  # ---------------------------------------------------------------- events (bearer token)
+  # Every operation below is planned (E3.1 server, E3.2 app). Design: docs/adr/0005-events-attendance-lifecycle.md.
+  # Visibility (ADR-0005): an event the caller may not see answers 404 `not_found` on every route,
+  # exactly like an id that does not exist. 422 body-schema failures do not depend on the event.
+  /v1/groups/{group_id}/events:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+    get:
+      operationId: eventsList
+      x-opendong-status: planned
+      tags: [events]
+      summary: Events of the group that the caller may see
+      description: |
+        Only events the caller can see (ADR-0005 visibility rule): other events are absent, not
+        marked. Drafts are listed only for their organizer. Newest start first (`start_date`
+        descending, then `id`). Unlike the other lists this one grows without bound, so it is
+        paged: at most `limit` items; when more exist the `Next-Cursor` header holds an opaque
+        value to pass as `cursor` for the next page (the body stays a plain array, as in the other
+        lists). The `phase` filter is computed from status and dates in `Asia/Tehran`.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: phase
+          in: query
+          required: false
+          description: Repeat to select several phases; absent means all.
+          style: form
+          explode: true
+          schema:
+            type: array
+            maxItems: 7
+            uniqueItems: true
+            items: { $ref: "#/components/schemas/EventPhase" }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - name: cursor
+          in: query
+          required: false
+          description: The `Next-Cursor` value of the previous page. An unusable value answers 400 `invalid_cursor`.
+          schema: { type: string, minLength: 1, maxLength: 256 }
+      responses:
+        "200":
+          description: One page of event summaries.
+          headers:
+            Next-Cursor:
+              description: Present only when more events follow.
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/EventSummary" }
+        "400": { $ref: "#/components/responses/BadInput" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    post:
+      operationId: eventCreate
+      x-opendong-status: planned
+      tags: [events]
+      summary: Create an event as a draft; the caller becomes its organizer
+      description: |
+        Any active member may create an event. It starts as `draft` and is visible only to its
+        organizer until published. When `attendees` is omitted, every active person of the group
+        (all households, members and dependents) is added with no overrides, and the organizer
+        then removes people; an explicit list, also an empty one, is used as given. At most 500
+        draft or scheduled events per group (409 `limit_reached`) and 30 creations per user per
+        hour (429).
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, start_date]
+              properties:
+                name: { $ref: "#/components/schemas/EventName" }
+                start_date: { $ref: "#/components/schemas/EventDate" }
+                end_date: { $ref: "#/components/schemas/EventEndDate" }
+                start_time: { $ref: "#/components/schemas/EventStartTime" }
+                location_label: { $ref: "#/components/schemas/LocationLabel" }
+                latitude: { $ref: "#/components/schemas/Latitude" }
+                longitude: { $ref: "#/components/schemas/Longitude" }
+                attendees:
+                  type: array
+                  maxItems: 100
+                  items: { $ref: "#/components/schemas/AttendeeInput" }
+      responses:
+        "201":
+          description: Created (status `draft`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EventDetail" }
+        "400": { $ref: "#/components/responses/BadInput" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
+        "409": { $ref: "#/components/responses/LimitReached" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/groups/{group_id}/events/{event_id}:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/EventId"
+    get:
+      operationId: eventGet
+      x-opendong-status: planned
+      tags: [events]
+      summary: One event with attendees, guests and what the caller may do
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: The event.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EventDetail" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/EventNotFound" }
+    patch:
+      operationId: eventUpdate
+      x-opendong-status: planned
+      tags: [events]
+      summary: Change name, dates or location (organizer or admin, draft or scheduled only)
+      description: |
+        Only the fields present change; `null` clears `end_date`, `start_time`, `location_label`
+        and the coordinates. The result must satisfy: `end_date >= start_date`, dates between
+        2000-01-01 and 2100-12-31, at most 90 days from start to end (400 `invalid_dates`);
+        `latitude` and `longitude` both set or both null (400 `invalid_location`). Not for the
+        status (use publish, cancel, finalize) and not for the organizer (use PUT organizer).
+        A finalized, cancelled or settled event is read-only (409 `not_editable`). The caller
+        must be the organizer or an admin who can see the event; an admin who cannot see it
+        gets 404.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                name: { $ref: "#/components/schemas/EventName" }
+                start_date: { $ref: "#/components/schemas/EventDate" }
+                end_date: { $ref: "#/components/schemas/EventEndDate" }
+                start_time: { $ref: "#/components/schemas/EventStartTime" }
+                location_label: { $ref: "#/components/schemas/LocationLabel" }
+                latitude: { $ref: "#/components/schemas/Latitude" }
+                longitude: { $ref: "#/components/schemas/Longitude" }
+      responses:
+        "200":
+          description: Updated event.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EventDetail" }
+        "400": { $ref: "#/components/responses/BadInput" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/NotAdmin" }
+        "404": { $ref: "#/components/responses/EventNotFound" }
+        "409": { $ref: "#/components/responses/NotEditable" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    delete:
+      operationId: eventDelete
+      x-opendong-status: planned
+      tags: [events]
+      summary: Delete a draft (organizer or admin who can see it)
+      description: |
+        Only a draft is ever deleted, with its attendees and guests. Any other status answers
+        409 `invalid_transition`; nothing that was scheduled is removed, it is cancelled.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "204": { description: Deleted. }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/NotAdmin" }
+        "404": { $ref: "#/components/responses/EventNotFound" }
+        "409": { $ref: "#/components/responses/InvalidTransition" }
+  /v1/groups/{group_id}/events/{event_id}/publish:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/EventId"
+    post:
+      operationId: eventPublish
+      x-opendong-status: planned
+      tags: [events]
+      summary: Publish a draft (draft to scheduled); attendees can see it from now on
+      description: Organizer or admin who can see the event. Any status but `draft` answers 409 `invalid_transition`.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: The scheduled event.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EventDetail" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/NotAdmin" }
+        "404": { $ref: "#/components/responses/EventNotFound" }
+        "409": { $ref: "#/components/responses/InvalidTransition" }
+  /v1/groups/{group_id}/events/{event_id}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/EventId"
+    post:
+      operationId: eventCancel
+      x-opendong-status: planned
+      tags: [events]
+      summary: Cancel a draft or scheduled event
+      description: |
+        Organizer or admin who can see the event. Final: a cancelled event stays readable, is
+        never reopened and never edited. `finalized`, `settled` and `cancelled` answer 409
+        `invalid_transition`.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: The cancelled event.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EventDetail" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/NotAdmin" }
+        "404": { $ref: "#/components/responses/EventNotFound" }
+        "409": { $ref: "#/components/responses/InvalidTransition" }
+  /v1/groups/{group_id}/events/{event_id}/finalize:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/EventId"
+    post:
+      operationId: eventFinalize
+      x-opendong-status: planned
+      tags: [events]
+      summary: Finalize a scheduled event and freeze weights and bearers
+      description: |
+        Organizer or admin who can see the event. In one transaction, with the event row locked:
+        every attendance copies its effective weight and bearer into the snapshot, and the status
+        becomes `finalized`. Afterwards every read returns the snapshot, whatever the group
+        changes later. 409 `invalid_transition` unless the status is `scheduled`; 409
+        `event_not_started` while `start_date` is after today in `Asia/Tehran`; 409
+        `no_attendees` without at least one attendee; 409 `invalid_bearer` or `invalid_sponsor`
+        when an effective bearer or a sponsor is no longer an eligible active member (fix it,
+        then retry). From E5 on the same transaction posts to the ledger. Irreversible in v1.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: The finalized event.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EventDetail" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/NotAdmin" }
+        "404": { $ref: "#/components/responses/EventNotFound" }
+        "409":
+          description: "`invalid_transition`, `event_not_started`, `no_attendees`, `invalid_bearer` or `invalid_sponsor`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/groups/{group_id}/events/{event_id}/organizer:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/EventId"
+    put:
+      operationId: eventOrganizerTransfer
+      x-opendong-status: planned
+      tags: [events]
+      summary: Hand the event to another organizer (organizer or admin who can see it)
+      description: |
+        The new organizer must be an active member with an account who is among the event's
+        attendees (400 `invalid_organizer`). Draft or scheduled only (409 `not_editable`). The
+        answer has no body because the caller may stop seeing the event: an old organizer who
+        is neither attending nor a qualifying bearer, or an admin who only saw it as organizer,
+        no longer qualifies (404 on the next read). Naming the current organizer is a no-op 204.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [organizer_person_id]
+              properties:
+                organizer_person_id: { type: string, format: uuid }
+      responses:
+        "204": { description: Transferred. }
+        "400": { $ref: "#/components/responses/BadInput" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/NotAdmin" }
+        "404": { $ref: "#/components/responses/EventNotFound" }
+        "409": { $ref: "#/components/responses/NotEditable" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /v1/groups/{group_id}/events/{event_id}/attendees:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/EventId"
+    put:
+      operationId: eventAttendeesReplace
+      x-opendong-status: planned
+      tags: [events]
+      summary: Replace the set of attendees (organizer or admin who can see the event)
+      description: |
+        The body is the complete new set; a person left out is removed, a listed person is
+        added or updated, and an omitted override is cleared (null = the live group value).
+        Every `person_id` must be an active person of this group, once (400 `invalid_person`).
+        A `weight_permille` override is 1..1000. A `bearer_person_id` override must be an
+        eligible bearer: an active member of the group who bears their own share, attending or
+        not (400 `invalid_bearer`). Removing a person that a guest names as sponsor answers 409
+        `invalid_sponsor`; change the guest first. A change after which the caller could no
+        longer see the event (an attending admin removing themself) answers 409
+        `would_lose_access`. Draft or scheduled only (409 `not_editable`).
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [attendees]
+              properties:
+                attendees:
+                  type: array
+                  maxItems: 100
+                  items: { $ref: "#/components/schemas/AttendeeInput" }
+      responses:
+        "200":
+          description: The event with the new attendees.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EventDetail" }
+        "400": { $ref: "#/components/responses/BadInput" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/NotAdmin" }
+        "404": { $ref: "#/components/responses/EventNotFound" }
+        "409":
+          description: "`not_editable`, `invalid_sponsor` or `would_lose_access`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /v1/groups/{group_id}/events/{event_id}/attendees/{person_id}:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/EventId"
+      - $ref: "#/components/parameters/PersonId"
+    patch:
+      operationId: eventAttendeeUpdate
+      x-opendong-status: planned
+      tags: [events]
+      summary: Set or clear one attendee's weight or bearer override
+      description: |
+        Only the fields present change; `null` clears an override (back to the live group
+        value). Rules as in PUT attendees. A person who does not attend this event answers 404
+        `not_found`. Draft or scheduled only (409 `not_editable`).
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                weight_permille:
+                  oneOf:
+                    - { $ref: "#/components/schemas/WeightPermille" }
+                    - { type: "null" }
+                bearer_person_id: { type: [string, "null"], format: uuid }
+      responses:
+        "200":
+          description: The updated attendance.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EventAttendee" }
+        "400": { $ref: "#/components/responses/BadInput" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/NotAdmin" }
+        "404": { $ref: "#/components/responses/EventNotFound" }
+        "409": { $ref: "#/components/responses/NotEditable" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /v1/groups/{group_id}/events/{event_id}/guests:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/EventId"
+    post:
+      operationId: eventGuestCreate
+      x-opendong-status: planned
+      tags: [events]
+      summary: Add a guest (an event-only participant without account or group membership)
+      description: |
+        Organizer or admin who can see the event; draft or scheduled only (409 `not_editable`).
+        `mode` `self`: the guest bears their own share. `sponsor`: `sponsor_person_id` is
+        required and must be an eligible bearer who attends this event (400 `invalid_sponsor`).
+        `shared`: the guest's share is spread over the non-guest attendees by weight (E5).
+        `sponsor_person_id` is forbidden for the other two modes (400 `invalid_sponsor`). At
+        most 50 guests per event (409 `limit_reached`).
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [display_name, weight_permille, mode]
+              properties:
+                display_name: { $ref: "#/components/schemas/DisplayName" }
+                weight_permille: { $ref: "#/components/schemas/WeightPermille" }
+                mode: { $ref: "#/components/schemas/GuestMode" }
+                sponsor_person_id: { type: string, format: uuid }
+      responses:
+        "201":
+          description: Added.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EventGuest" }
+        "400": { $ref: "#/components/responses/BadInput" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/NotAdmin" }
+        "404": { $ref: "#/components/responses/EventNotFound" }
+        "409":
+          description: "`not_editable` or `limit_reached`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /v1/groups/{group_id}/events/{event_id}/guests/{guest_id}:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/EventId"
+      - $ref: "#/components/parameters/GuestId"
+    patch:
+      operationId: eventGuestUpdate
+      x-opendong-status: planned
+      tags: [events]
+      summary: Change a guest's name, weight, mode or sponsor
+      description: |
+        Only the fields present change; the result must satisfy the rules of guest creation.
+        Changing `mode` away from `sponsor` clears the sponsor; changing it to `sponsor`
+        needs `sponsor_person_id` in the same request (400 `invalid_sponsor`). An unknown guest
+        id answers 404 `not_found`. Draft or scheduled only (409 `not_editable`).
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                display_name: { $ref: "#/components/schemas/DisplayName" }
+                weight_permille: { $ref: "#/components/schemas/WeightPermille" }
+                mode: { $ref: "#/components/schemas/GuestMode" }
+                sponsor_person_id: { type: [string, "null"], format: uuid }
+      responses:
+        "200":
+          description: Updated guest.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EventGuest" }
+        "400": { $ref: "#/components/responses/BadInput" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/NotAdmin" }
+        "404": { $ref: "#/components/responses/EventNotFound" }
+        "409": { $ref: "#/components/responses/NotEditable" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    delete:
+      operationId: eventGuestDelete
+      x-opendong-status: planned
+      tags: [events]
+      summary: Remove a guest
+      description: Draft or scheduled only (409 `not_editable`). An unknown guest id answers 404 `not_found`.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "204": { description: Removed. }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/NotAdmin" }
+        "404": { $ref: "#/components/responses/EventNotFound" }
+        "409": { $ref: "#/components/responses/NotEditable" }
+
 components:
   parameters:
     GroupId:
@@ -1010,6 +1495,16 @@ components:
       schema: { type: string, format: uuid }
     InviteId:
       name: invite_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    EventId:
+      name: event_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    GuestId:
+      name: guest_id
       in: path
       required: true
       schema: { type: string, format: uuid }
@@ -1036,6 +1531,10 @@ components:
             unauthenticated, not_found, rate_limited, balance_not_zero, unavailable.
             Group codes: invalid_group_name, invalid_field, invalid_person, not_admin,
             last_admin, bearer_chain, invalid_invite, limit_reached.
+            Event codes: invalid_event_name, invalid_dates, invalid_location, invalid_cursor,
+            invalid_bearer, invalid_sponsor, invalid_organizer, invalid_transition,
+            not_editable, event_not_started, no_attendees, would_lose_access (plus
+            invalid_person, invalid_display_name, not_admin, not_found, limit_reached).
           examples: [invalid_credentials]
     PhoneInput:
       description: |
@@ -1241,6 +1740,157 @@ components:
         group_name: { type: string }
         invited_by: { type: [string, "null"], description: Display name of the inviting admin. }
         expires_at: { type: string, format: date-time }
+    EventName:
+      description: 1 to 64 characters after trimming, no control or bidi-override characters (400 `invalid_event_name`). ZWNJ and ZWJ are allowed.
+      type: string
+      minLength: 1
+      maxLength: 256
+    EventDate:
+      description: ISO 8601 calendar date; the app shows it as Jalali. Between 2000-01-01 and 2100-12-31 (400 `invalid_dates`).
+      type: string
+      format: date
+    EventEndDate:
+      description: Last day, on or after `start_date`; null or absent for a one-day event.
+      type: [string, "null"]
+      format: date
+    EventStartTime:
+      description: |
+        Optional local clock time "HH:MM" (24 h, Asia/Tehran). Informational only: it does not
+        affect the phase or finalizing.
+      type: [string, "null"]
+      pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+    LocationLabel:
+      description: Place name, 1 to 120 characters after trimming, no control or bidi-override characters (400 `invalid_location`); null clears it.
+      type: [string, "null"]
+      minLength: 1
+      maxLength: 480
+    Latitude:
+      description: WGS84 degrees, -90 to 90; 6 decimals are kept. Only together with `longitude` (400 `invalid_location`).
+      type: [number, "null"]
+      minimum: -90
+      maximum: 90
+    Longitude:
+      description: WGS84 degrees, -180 to 180; 6 decimals are kept. Only together with `latitude` (400 `invalid_location`).
+      type: [number, "null"]
+      minimum: -180
+      maximum: 180
+    EventStatus:
+      description: |
+        Stored status. `settled` is reserved for E5 and never set by this API. `upcoming` and
+        `active` are not stored (see `EventPhase`).
+      type: string
+      enum: [draft, scheduled, cancelled, finalized, settled]
+    EventPhase:
+      description: |
+        Derived on every read from the status and today's date in `Asia/Tehran`, never stored.
+        `draft`, `cancelled`, `finalized` and `settled` repeat the status. A `scheduled` event
+        is `upcoming` before `start_date`, `active` from `start_date` to `end_date` (or to
+        `start_date` when there is no end), `past` afterwards.
+      type: string
+      enum: [draft, upcoming, active, past, cancelled, finalized, settled]
+    GuestMode:
+      type: string
+      enum: [self, sponsor, shared]
+    AttendeeInput:
+      type: object
+      additionalProperties: false
+      required: [person_id]
+      properties:
+        person_id: { type: string, format: uuid }
+        weight_permille:
+          description: Override for this event; null or absent uses the live group value until finalize.
+          oneOf:
+            - { $ref: "#/components/schemas/WeightPermille" }
+            - { type: "null" }
+        bearer_person_id:
+          description: Override for this event; null or absent uses the live group value until finalize.
+          type: [string, "null"]
+          format: uuid
+    EventAttendee:
+      type: object
+      description: |
+        A group person attending. `weight_permille` and `bearer_person_id` are the effective
+        values: the override, else the live group value, until finalize; the frozen snapshot
+        after. The overrides are returned as set (they stay for history).
+      required: [id, person_id, kind, display_name, weight_permille, bearer_person_id, weight_override_permille, bearer_override_person_id, frozen]
+      properties:
+        id: { type: string, format: uuid }
+        person_id: { type: string, format: uuid }
+        kind: { type: string, enum: [member, dependent] }
+        display_name:
+          type: [string, "null"]
+          description: Null only for a member whose account was deleted.
+        weight_permille: { $ref: "#/components/schemas/WeightPermille" }
+        bearer_person_id: { type: string, format: uuid }
+        weight_override_permille:
+          oneOf:
+            - { $ref: "#/components/schemas/WeightPermille" }
+            - { type: "null" }
+        bearer_override_person_id: { type: [string, "null"], format: uuid }
+        frozen:
+          type: boolean
+          description: True after finalize; the effective values are then the snapshot.
+    EventGuest:
+      type: object
+      description: |
+        Event-only participant: no account, no access, not a group person. `sponsor_person_id`
+        is set exactly when `mode` is `sponsor`.
+      required: [id, display_name, weight_permille, mode, sponsor_person_id]
+      properties:
+        id: { type: string, format: uuid }
+        display_name: { type: string }
+        weight_permille: { $ref: "#/components/schemas/WeightPermille" }
+        mode: { $ref: "#/components/schemas/GuestMode" }
+        sponsor_person_id: { type: [string, "null"], format: uuid }
+    EventCapabilities:
+      type: object
+      description: What the caller may do now, so the app need not repeat the rules. Never a security check; the server enforces every rule again.
+      required: [can_manage, can_edit, can_publish, can_cancel, can_finalize, can_delete]
+      properties:
+        can_manage:
+          type: boolean
+          description: The caller is the organizer or an admin (who can see the event); status not considered.
+        can_edit: { type: boolean, description: "`can_manage` and status draft or scheduled (edit, attendees, guests, organizer)." }
+        can_publish: { type: boolean, description: "`can_manage` and status draft." }
+        can_cancel: { type: boolean, description: "`can_manage` and status draft or scheduled." }
+        can_finalize: { type: boolean, description: "`can_manage`, status scheduled and `start_date` is today or earlier." }
+        can_delete: { type: boolean, description: "`can_manage` and status draft." }
+    EventSummary:
+      type: object
+      required: [id, name, status, phase, start_date, end_date, start_time, location_label, organizer_person_id, attendee_count, guest_count, i_am_attending]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        status: { $ref: "#/components/schemas/EventStatus" }
+        phase: { $ref: "#/components/schemas/EventPhase" }
+        start_date: { type: string, format: date }
+        end_date: { type: [string, "null"], format: date }
+        start_time: { type: [string, "null"] }
+        location_label: { type: [string, "null"] }
+        organizer_person_id: { type: string, format: uuid }
+        attendee_count: { type: integer, description: Attending group persons, not guests. }
+        guest_count: { type: integer }
+        i_am_attending: { type: boolean }
+    EventDetail:
+      allOf:
+        - { $ref: "#/components/schemas/EventSummary" }
+        - type: object
+          required: [latitude, longitude, attendees, guests, capabilities, created_at, updated_at, published_at, cancelled_at, finalized_at]
+          properties:
+            latitude: { type: [number, "null"] }
+            longitude: { type: [number, "null"] }
+            attendees:
+              type: array
+              items: { $ref: "#/components/schemas/EventAttendee" }
+            guests:
+              type: array
+              items: { $ref: "#/components/schemas/EventGuest" }
+            capabilities: { $ref: "#/components/schemas/EventCapabilities" }
+            created_at: { type: string, format: date-time }
+            updated_at: { type: string, format: date-time }
+            published_at: { type: [string, "null"], format: date-time }
+            cancelled_at: { type: [string, "null"], format: date-time }
+            finalized_at: { type: [string, "null"], format: date-time }
     ExportDocument:
       type: object
       required: [format_version, exported_at, user, sessions, groups]
@@ -1300,8 +1950,25 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
+    EventNotFound:
+      description: |
+        `not_found`: no such group or event, the caller is not an active member, or the caller
+        may not see the event (ADR-0005). All of these answer identically; never 403.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    InvalidTransition:
+      description: "`invalid_transition`: the event's status does not allow this step."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotEditable:
+      description: "`not_editable`: the event is finalized, cancelled or settled and read-only."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
     NotAdmin:
-      description: "`not_admin`: the caller's role or relation does not allow this change."
+      description: "`not_admin`: the caller's role or relation does not allow this change (for events: not the organizer and not an admin)."
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
