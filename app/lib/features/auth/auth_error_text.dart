@@ -61,6 +61,30 @@ String authErrorText(AppLocalizations l10n, ApiException e) {
       return l10n.errorInvalidInvite;
     case ApiErrorCode.limitReached:
       return l10n.errorLimitReached;
+    case ApiErrorCode.invalidEventName:
+      return l10n.errorInvalidEventName;
+    case ApiErrorCode.invalidDates:
+      return l10n.errorInvalidDates;
+    case ApiErrorCode.invalidLocation:
+      return l10n.errorInvalidLocation;
+    case ApiErrorCode.invalidCursor:
+      return l10n.errorInvalidCursor;
+    case ApiErrorCode.invalidBearer:
+      return l10n.errorInvalidBearer;
+    case ApiErrorCode.invalidSponsor:
+      return l10n.errorInvalidSponsor;
+    case ApiErrorCode.invalidOrganizer:
+      return l10n.errorInvalidOrganizer;
+    case ApiErrorCode.invalidTransition:
+      return l10n.errorInvalidTransition;
+    case ApiErrorCode.notEditable:
+      return l10n.errorNotEditable;
+    case ApiErrorCode.eventNotStarted:
+      return l10n.errorEventNotStarted;
+    case ApiErrorCode.noAttendees:
+      return l10n.errorNoAttendees;
+    case ApiErrorCode.wouldLoseAccess:
+      return l10n.errorWouldLoseAccess;
     case ApiErrorCode.validation:
       return l10n.errorValidation;
     case ApiErrorCode.unknown:

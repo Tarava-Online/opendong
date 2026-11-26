@@ -1,5 +1,6 @@
 import 'package:dongino/app.dart';
 import 'package:dongino/auth/auth_providers.dart';
+import 'package:dongino/events/event_providers.dart';
 import 'package:dongino/groups/group_providers.dart';
 import 'package:dongino/l10n/gen/app_localizations.dart';
 import 'package:dongino/theme/app_theme.dart';
@@ -62,6 +63,7 @@ Future<void> pumpApp(
           [
             authControllerProvider.overrideWith(SignedInAuthController.new),
             groupsControllerProvider.overrideWith(FixedGroupsController.new),
+            eventListProvider.overrideWith(EmptyEventListController.new),
           ],
       child: const DonginoApp(),
     ),

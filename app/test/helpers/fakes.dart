@@ -7,6 +7,7 @@ import 'package:dongino/api/api_models.dart';
 import 'package:dongino/auth/auth_providers.dart';
 import 'package:dongino/auth/session_store.dart';
 import 'package:dongino/api/group_models.dart';
+import 'package:dongino/events/event_providers.dart';
 import 'package:dongino/groups/group_providers.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 
@@ -29,8 +30,11 @@ class MemoryKeyValueStore implements SecureKeyValueStore {
 
 /// One request as seen by the fake HTTP adapter.
 class RecordedRequest {
-  RecordedRequest(this.method, this.path, this.headers, this.body);
+  RecordedRequest(this.method, this.path, this.headers, this.body, {Uri? uri})
+    : uri = uri ?? Uri.parse(path);
 
+  /// The full address, with the query.
+  final Uri uri;
   final String method;
   final String path;
   final Map<String, dynamic> headers;
@@ -61,6 +65,7 @@ class FakeAdapter implements HttpClientAdapter {
       options.path,
       Map<String, dynamic>.from(options.headers),
       options.data,
+      uri: options.uri,
     );
     requests.add(request);
     return handler(request);
@@ -152,9 +157,23 @@ List<Override> fakeBackendOverrides(
   secureKeyValueStoreProvider.overrideWithValue(kv ?? MemoryKeyValueStore()),
   dioProvider.overrideWithValue(fakeDio(adapter)),
   deviceNameProvider.overrideWithValue(() async => 'Pixel Test'),
-  if (!liveGroups)
+  if (!liveGroups) ...[
     groupsControllerProvider.overrideWith(FixedGroupsController.new),
+    eventListProvider.overrideWith(EmptyEventListController.new),
+  ],
 ];
+
+/// A group without events, without any request.
+class EmptyEventListController extends EventListController {
+  @override
+  EventListState build() => const EventListState(events: []);
+
+  @override
+  Future<void> refresh() async {}
+
+  @override
+  Future<void> loadMore() async {}
+}
 
 Map<String, Object?> groupJson({
   String id = 'g1',

@@ -83,6 +83,55 @@ abstract final class AppIcons {
   /// `share`
   static const IconData share = IconData(0xe80d, fontFamily: _family);
 
+  /// `event`
+  static const IconData calendar = IconData(0xe878, fontFamily: _family);
+
+  /// `schedule`
+  static const IconData time = IconData(0xe8b5, fontFamily: _family);
+
+  /// `location_on`
+  static const IconData place = IconData(0xe0c8, fontFamily: _family);
+
+  /// `map`
+  static const IconData map = IconData(0xe55b, fontFamily: _family);
+
+  /// `receipt_long`
+  static const IconData expenses = IconData(0xef6e, fontFamily: _family);
+
+  /// `chat`
+  static const IconData chat = IconData(0xe0b7, fontFamily: _family);
+
+  /// `close`
+  static const IconData close = IconData(0xe5cd, fontFamily: _family);
+
+  /// `arrow_back`, pointing to the earlier month in either direction.
+  static const IconData previous = IconData(
+    0xe5c4,
+    fontFamily: _family,
+    matchTextDirection: true,
+  );
+
+  /// `arrow_forward`, pointing to the later month in either direction.
+  static const IconData next = IconData(
+    0xe5c8,
+    fontFamily: _family,
+    matchTextDirection: true,
+  );
+
+  /// `keyboard_double_arrow_left`, mirrored in right-to-left layouts.
+  static const IconData previousYear = IconData(
+    0xeac3,
+    fontFamily: _family,
+    matchTextDirection: true,
+  );
+
+  /// `keyboard_double_arrow_right`, mirrored in right-to-left layouts.
+  static const IconData nextYear = IconData(
+    0xeac9,
+    fontFamily: _family,
+    matchTextDirection: true,
+  );
+
   /// `chevron_right`, mirrored in right-to-left layouts.
   static const IconData chevron = IconData(
     0xe5cc,

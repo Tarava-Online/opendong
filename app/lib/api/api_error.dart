@@ -29,6 +29,18 @@ enum ApiErrorCode {
   bearerChain('bearer_chain'),
   invalidInvite('invalid_invite'),
   limitReached('limit_reached'),
+  invalidEventName('invalid_event_name'),
+  invalidDates('invalid_dates'),
+  invalidLocation('invalid_location'),
+  invalidCursor('invalid_cursor'),
+  invalidBearer('invalid_bearer'),
+  invalidSponsor('invalid_sponsor'),
+  invalidOrganizer('invalid_organizer'),
+  invalidTransition('invalid_transition'),
+  notEditable('not_editable'),
+  eventNotStarted('event_not_started'),
+  noAttendees('no_attendees'),
+  wouldLoseAccess('would_lose_access'),
 
   /// 422: the body did not match the schema (FastAPI `detail` list).
   validation('validation'),

@@ -9,6 +9,8 @@ import '../features/auth/profile_gate_screen.dart';
 import '../features/auth/recover_confirm_screen.dart';
 import '../features/auth/recover_request_screen.dart';
 import '../features/auth/signup_screen.dart';
+import '../features/events/event_form_screen.dart';
+import '../features/events/event_hub_screen.dart';
 import '../features/events/events_screen.dart';
 import '../features/groups/create_group.dart';
 import '../features/groups/group_screen.dart';
@@ -48,6 +50,8 @@ abstract final class AppRoutes {
   static const groupNew = '/groups/new';
   static const groupJoin = '/groups/join';
   static const pendingInvites = '/groups/invites';
+  static const eventNew = '/events/new';
+  static String event(String id) => '/events/${Uri.encodeComponent(id)}';
 
   static const _signedOutRoutes = {login, signup, recover, recoverConfirm};
 
@@ -152,6 +156,18 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: AppRoutes.groupInvites,
         redirect: needsGroup,
         builder: (context, state) => const InvitesScreen(),
+      ),
+      // `new` before the id pattern, which would match it too.
+      GoRoute(
+        path: AppRoutes.eventNew,
+        redirect: needsGroup,
+        builder: (context, state) => const EventFormScreen(),
+      ),
+      GoRoute(
+        path: '${AppRoutes.events}/:eventId',
+        redirect: needsGroup,
+        builder: (context, state) =>
+            EventHubScreen(eventId: state.pathParameters['eventId']!),
       ),
       GoRoute(
         path: AppRoutes.splash,

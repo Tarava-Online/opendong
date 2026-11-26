@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../config/app_config.dart';
 import '../l10n/gen/app_localizations.dart';
+import '../router/app_router.dart';
 import '../theme/app_icons.dart';
 
 /// Bottom-navigation shell around the three top-level destinations.
@@ -26,7 +27,7 @@ class AppShell extends StatelessWidget {
       floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
       floatingActionButton: navigationShell.currentIndex == 0
           ? FloatingActionButton.extended(
-              onPressed: () {}, // Wired up in a later epic.
+              onPressed: () => context.push(AppRoutes.eventNew),
               icon: const Icon(AppIcons.add),
               label: Text(l10n.newEvent),
             )

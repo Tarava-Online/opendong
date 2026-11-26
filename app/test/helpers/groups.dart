@@ -122,6 +122,7 @@ class GroupsFakes {
         if (r.path == base) return jsonBody(200, group);
         if (r.path == '$base/people') return jsonBody(200, people);
         if (r.path == '$base/invites') return jsonBody(200, <Object>[]);
+        if (r.path == '$base/events') return jsonBody(200, <Object>[]);
       }
     }
     return errorBody(500, 'unexpected ${r.method} ${r.path}');

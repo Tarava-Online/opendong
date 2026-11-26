@@ -14,6 +14,35 @@ abstract final class AppConfig {
 
   static bool get isServerConfigured => apiBaseUrl.isNotEmpty;
 
+  static const String _rawMapTileUrl = String.fromEnvironment('MAP_TILE_URL');
+
+  /// The public OpenStreetMap tile server (see its usage policy before
+  /// shipping to many users).
+  static const String defaultMapTileUrl =
+      'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+
+  /// The `{z}/{x}/{y}` template of the map picker; HTTPS only. Empty when
+  /// MAP_TILE_URL is set but unusable: the map picker is then hidden rather
+  /// than sending locations to a server the build did not ask for.
+  static String get mapTileUrl => usableTileUrl(_rawMapTileUrl);
+
+  static bool get isMapConfigured => mapTileUrl.isNotEmpty;
+
+  /// [url] if it is an HTTPS `{z}/{x}/{y}` template, the public default when
+  /// nothing was configured, else empty.
+  static String usableTileUrl(String url) {
+    if (url.isEmpty) return defaultMapTileUrl;
+    final uri = Uri.tryParse(url);
+    final ok =
+        uri != null &&
+        uri.isScheme('https') &&
+        uri.host.isNotEmpty &&
+        url.contains('{z}') &&
+        url.contains('{x}') &&
+        url.contains('{y}');
+    return ok ? url : '';
+  }
+
   /// [url] when the app may talk to it, else empty. Dart's HTTP client ignores
   /// Android's network security config, so cleartext is refused here too:
   /// `http://` only reaches this device (`adb reverse`) and only in debug

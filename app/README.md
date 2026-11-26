@@ -1,6 +1,6 @@
 # Dongino app (Flutter, Android)
 
-Themed, RTL-first app: accounts, profile and groups. Design tokens:
+Themed, RTL-first app: accounts, profile, groups and events. Design tokens:
 `../docs/design/tokens.md`.
 
 ## Requirements
@@ -26,6 +26,11 @@ Copy `env.example.json` to e.g. `env.dev.json` (git-ignored via `env.*.json`) an
 ```sh
 flutter run --flavor foss --dart-define-from-file=env.dev.json
 ```
+
+`MAP_TILE_URL` is the `https://` `{z}/{x}/{y}` template of the map picker; empty or
+unset means the public OpenStreetMap server (read its tile usage policy before shipping
+to many users). The tile server learns which area a user looks at; tiles are not cached
+on disk.
 
 An empty `API_BASE_URL` shows a "server not configured" banner in debug builds.
 Anything compiled into an APK can be read by whoever has the APK: never put a secret
