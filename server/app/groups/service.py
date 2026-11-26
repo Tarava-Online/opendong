@@ -93,9 +93,55 @@ def invalid_person() -> ApiError:
     return ApiError(400, "invalid_person")
 
 
+def bearer_not_allowed() -> ApiError:
+    return ApiError(403, "bearer_not_allowed")
+
+
+def guardian_not_allowed() -> ApiError:
+    return ApiError(403, "guardian_not_allowed")
+
+
 def _require_admin(roster: Roster) -> None:
     if not roster.is_admin:
         raise not_admin()
+
+
+def _new_bearer(roster: Roster, target: Person, body: PersonUpdateIn) -> uuid.UUID | None:
+    """The bearer an allowed update writes, ``None`` to keep it. A bearer sees the events of
+    the people they pay for, so nobody names themself (ADR-0004, amended 2026-11-26): only a
+    member hands their own share to someone else, and a dependent is paid by the guardian or by
+    whoever pays the guardian."""
+    bearer_id = body.bearer_person_id
+    if target.is_member:
+        if bearer_id == target.bearer_person_id:
+            return None  # no change, so anyone allowed to update the person may repeat it
+        if bearer_id not in (None, target.id) and target.id != roster.me.id:
+            raise bearer_not_allowed()
+        return bearer_id
+    guardian_id = body.guardian_person_id or target.guardian_person_id
+    guardian = roster.active_member(guardian_id)
+    if bearer_id is None:
+        if guardian is None or guardian_id == target.guardian_person_id:
+            return None
+        return guardian.bearer_person_id  # the default under a new guardian: never a chain
+    if guardian is None or bearer_id not in (guardian.id, guardian.bearer_person_id):
+        raise bearer_not_allowed()
+    return bearer_id
+
+
+def _household_moves(roster: Roster, target: Person, bearer_id: uuid.UUID | None) -> set[uuid.UUID]:
+    """The dependents that follow a member whose bearer changes to ``bearer_id`` (by the member,
+    or by an admin's reset): those the member guards who are paid by the member or by the
+    member's previous bearer (ADR-0004, amended 2026-11-26)."""
+    if bearer_id is None or not target.is_member:
+        return set()
+    return {
+        p.id
+        for p in roster.people.values()
+        if p.guardian_person_id == target.id
+        and p.bearer_person_id != bearer_id
+        and p.bearer_person_id in (target.id, target.bearer_person_id)
+    }
 
 
 class GroupService:
@@ -281,21 +327,33 @@ class GroupService:
             if target.is_member:
                 if sent & {"display_name", "guardian_person_id"}:
                     raise ApiError(400, "invalid_field")
-                _require_admin(roster)
+                # The one change a member who is not an admin makes: the own bearer.
+                if not (target.id == roster.me.id and sent == {"bearer_person_id"}):
+                    _require_admin(roster)
             else:
                 if "role" in sent:
                     raise ApiError(400, "invalid_field")
                 if not roster.is_admin and target.guardian_person_id != roster.me.id:
                     raise not_admin()
-                if "guardian_person_id" in sent:
-                    _require_admin(roster)
             name = clean_display_name(body.display_name) if body.display_name is not None else None
             guardian_id = body.guardian_person_id
             if guardian_id is not None and roster.active_member(guardian_id) is None:
                 raise invalid_person()
-            bearer_id = body.bearer_person_id
+            # Only an admin who is not the guardian gets here as someone else: the guardian
+            # decides the bearer, so nobody takes that role for themself.
+            if guardian_id == roster.me.id and target.guardian_person_id != roster.me.id:
+                raise guardian_not_allowed()
+            bearer_id = _new_bearer(roster, target, body)
+            # Nor through a hand-over to a member who has the admin as payer.
+            if (
+                guardian_id not in (None, target.guardian_person_id)
+                and target.guardian_person_id != roster.me.id
+                and bearer_id == roster.me.id
+            ):
+                raise guardian_not_allowed()
+            moved = _household_moves(roster, target, bearer_id)
             if bearer_id is not None:
-                self._check_bearer(roster, target, bearer_id)
+                self._check_bearer(roster, target, bearer_id, moved)
             if body.role == "member" and roster.is_last_admin(target):
                 raise ApiError(409, "last_admin")
             await s.execute(
@@ -319,19 +377,32 @@ class GroupService:
                     "guardian": guardian_id,
                 },
             )
+            if moved:
+                await s.execute(
+                    text(
+                        "UPDATE group_people SET bearer_person_id = :bearer "
+                        "WHERE group_id = :g AND left_at IS NULL "
+                        "AND id = ANY(CAST(:people AS uuid[]))"
+                    ),
+                    {"g": member.group_id, "bearer": bearer_id, "people": list(moved)},
+                )
             if body.role == "member" and target.role == "admin":
                 await revoke_invites_of(s, roster.group_id, target.id)  # only admins invite
             return await self._one_person(s, member, target.id)
 
     @staticmethod
-    def _check_bearer(roster: Roster, target: Person, bearer_id: uuid.UUID) -> None:
+    def _check_bearer(
+        roster: Roster, target: Person, bearer_id: uuid.UUID, moved: set[uuid.UUID]
+    ) -> None:
+        """No chains once ``target`` and the ``moved`` dependents are paid by ``bearer_id``."""
         bearer = roster.active_member(bearer_id)
         if bearer is None:
             raise invalid_person()
         if bearer.id == target.id:
             return  # bearing the own share never makes a chain
         if bearer.bearer_person_id != bearer.id or any(
-            p.bearer_person_id == target.id and p.id != target.id for p in roster.people.values()
+            p.bearer_person_id == target.id and p.id != target.id and p.id not in moved
+            for p in roster.people.values()
         ):
             raise ApiError(409, "bearer_chain")
 

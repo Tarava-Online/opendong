@@ -180,15 +180,13 @@ def _eligible_bearer(roster: Roster, person_id: uuid.UUID) -> bool:
 
 
 def _grants_view(roster: Roster, person_id: uuid.UUID, bearer_override: uuid.UUID | None) -> bool:
-    """Whether this attendance lets the caller see a published event (rules 2 and 3)."""
+    """Whether this attendance lets the caller see a published event (rules 2 and 3): it is the
+    caller's own, or the caller is its effective bearer (the override, else the live value; an
+    attendance that can still change has no snapshot)."""
     if person_id == roster.me.id:
         return True
     person = roster.people.get(person_id)
-    return (
-        person is not None
-        and not person.is_member
-        and (bearer_override or person.bearer_person_id) == roster.me.id
-    )
+    return person is not None and (bearer_override or person.bearer_person_id) == roster.me.id
 
 
 def _keep_access(event: OpenEvent, after: Iterable[tuple[uuid.UUID, uuid.UUID | None]]) -> None:

@@ -101,6 +101,38 @@ def test_events_migration_downgrade_then_upgrade(db_env: DbEnv) -> None:
     assert asyncio.run(_event_objects(db_env.admin_url)) == (3, 5, 1)
 
 
+async def _visibility_function(admin_url: str) -> tuple[str, str]:
+    """(definition, privileges) of ``app_can_see_event``."""
+    ((definition, privileges),) = await admin_query(
+        admin_url,
+        "SELECT pg_get_functiondef(p.oid), p.proacl::text FROM pg_proc p "
+        "WHERE p.oid = to_regprocedure('public.app_can_see_event(uuid)')",
+    )
+    return definition, privileges
+
+
+def test_bearer_visibility_migration_downgrade_then_upgrade(db_env: DbEnv) -> None:
+    cfg = alembic_config(db_env.owner_url)
+
+    def function() -> tuple[str, str]:
+        return asyncio.run(_visibility_function(db_env.admin_url))
+
+    # The function exactly as 0005 creates it.
+    command.downgrade(cfg, "0004_groups")
+    command.upgrade(cfg, "0005_events")
+    old = function()
+    assert "p.kind = 'dependent'" in old[0]
+    command.upgrade(cfg, "0006_event_bearer_visibility")
+    new = function()
+    assert "p.kind = 'dependent'" not in new[0]
+    assert new[1] == old[1]
+    command.downgrade(cfg, "0005_events")
+    assert function() == old
+    assert asyncio.run(_event_objects(db_env.admin_url)) == (3, 5, 1)
+    command.upgrade(cfg, "head")
+    assert function() == new
+
+
 def test_auth_migration_downgrade_then_upgrade(db_env: DbEnv) -> None:
     cfg = alembic_config(db_env.owner_url)
     assert asyncio.run(_auth_objects(db_env.admin_url)) == (True, 4)

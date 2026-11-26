@@ -169,7 +169,8 @@ Auth (E1)
 
 Authorization and privacy (E3, E13)
 - Every event resource (expenses, receipts, chat, gallery, music, location) is readable only
-  by that event's attendees (+ bearers of attending dependents for the money view);
+  by that event's attendees (+ the effective bearer of any attending person, ADR-0005 as
+  amended 2026-11-26);
   enforced by Postgres RLS **and** service checks; IDOR tests with a second user and group.
 - Media: MIME sniffing, size limits, EXIF/GPS stripped from photos server-side, presigned
   URLs ≤ 5 min, object keys are random UUIDs.

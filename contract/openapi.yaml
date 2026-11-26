@@ -699,8 +699,10 @@ paths:
       tags: [groups]
       summary: Leave the group
       description: |
-        The caller's dependents leave with them; people whose bearer was the caller bear
-        their own share again. The last admin of a group that still has other members gets
+        The caller's dependents leave with them; members whose bearer was the caller bear
+        their own share again, and other dependents the caller paid for get their guardian's
+        bearer (the guardian when they bear their own share). Removal and account deletion do
+        the same. The last admin of a group that still has other members gets
         409 `last_admin` and must promote someone first. From E5 on, a non-zero balance
         answers 409 `balance_not_zero`.
       security: [{ bearerAuth: [] }]
@@ -782,13 +784,38 @@ paths:
         | --- | --- | --- |
         | display_name | not here (PATCH /v1/me) | guardian or admin |
         | weight_permille | admin | guardian or admin |
-        | bearer_person_id | admin | guardian or admin |
+        | bearer_person_id | that member; an admin only resets it | guardian or admin |
         | role | admin | — (400 `invalid_field`) |
-        | guardian_person_id | — (400 `invalid_field`) | admin |
+        | guardian_person_id | — (400 `invalid_field`) | guardian or admin |
+
+        The guardian may hand a dependent to any active member. An admin who is not the
+        guardian may hand it to another member, but never to themself and never so that they
+        become its bearer, which includes a new guardian who has that admin as bearer (403
+        `guardian_not_allowed`).
+
+        Who may be named as bearer (403 `bearer_not_allowed` otherwise), because the bearer
+        sees the events of the people they pay for. Sending a member's current bearer changes
+        nothing and is not refused by these rules:
+
+        - a member names their own bearer. A member who is not an admin may send
+          `bearer_person_id` for themself and no other field;
+        - an admin who is not that member may only change it to the member's own id (the
+          member bears their own share again);
+        - a dependent's bearer is the guardian or whoever pays the guardian, judged against
+          the new guardian when the request changes `guardian_person_id`. Without
+          `bearer_person_id` a new guardian's bearer becomes the dependent's bearer (the
+          guardian when they bear their own share).
+
+        When a member's bearer changes, by the member or by an admin's reset, the same request
+        moves to the new bearer the active dependents that member guards who are paid by the
+        member or by the previous bearer (on a reset they come back to the member).
+        Dependents of another guardian do not move. A bearer who leaves the group is replaced
+        as `POST /leave` describes.
 
         `bearer_person_id` must be an active member of the group who bears their own
-        share; a person who bears others cannot get another bearer (409 `bearer_chain`).
-        Demoting the last admin answers 409 `last_admin`.
+        share; a person who bears other members cannot get another bearer (409
+        `bearer_chain`; the dependents that move along do not count). Demoting the last admin
+        answers 409 `last_admin`.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -812,7 +839,11 @@ paths:
               schema: { $ref: "#/components/schemas/Person" }
         "400": { $ref: "#/components/responses/BadInput" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403": { $ref: "#/components/responses/NotAdmin" }
+        "403":
+          description: "`not_admin`, `bearer_not_allowed` or `guardian_not_allowed`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "404": { $ref: "#/components/responses/GroupNotFound" }
         "409":
           description: "`bearer_chain` or `last_admin`."
@@ -1003,6 +1034,8 @@ paths:
   # Served since 0.2.0 (E3.1). Design: docs/adr/0005-events-attendance-lifecycle.md.
   # Visibility (ADR-0005): an event the caller may not see answers 404 `not_found` on every route,
   # exactly like an id that does not exist. 422 body-schema failures do not depend on the event.
+  # An active member sees an event they organize and, once it was published, one they attend or
+  # in which they are the effective bearer of any attending person (member or dependent).
   /v1/groups/{group_id}/events:
     parameters:
       - $ref: "#/components/parameters/GroupId"
@@ -1180,7 +1213,7 @@ paths:
     post:
       operationId: eventPublish
       tags: [events]
-      summary: Publish a draft (draft to scheduled); attendees can see it from now on
+      summary: Publish a draft (draft to scheduled); attendees and their bearers can see it from now on
       description: Organizer or admin who can see the event. Any status but `draft` answers 409 `invalid_transition`.
       security: [{ bearerAuth: [] }]
       responses:
@@ -1259,9 +1292,9 @@ paths:
       description: |
         The new organizer must be an active member with an account who is among the event's
         attendees (400 `invalid_organizer`). Draft or scheduled only (409 `not_editable`). The
-        answer has no body because the caller may stop seeing the event: an old organizer who
-        is neither attending nor a qualifying bearer, or an admin who only saw it as organizer,
-        no longer qualifies (404 on the next read). Naming the current organizer is a no-op 204.
+        answer has no body because the caller may stop seeing the event: an old organizer (admin
+        or not) who is neither attending nor the effective bearer of an attending person no
+        longer qualifies (404 on the next read). Naming the current organizer is a no-op 204.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -1297,8 +1330,9 @@ paths:
         eligible bearer: an active member of the group who bears their own share, attending or
         not (400 `invalid_bearer`). Removing a person that a guest names as sponsor answers 409
         `invalid_sponsor`; change the guest first. A change after which the caller could no
-        longer see the event (an attending admin removing themself) answers 409
-        `would_lose_access`. Draft or scheduled only (409 `not_editable`).
+        longer see the event (an attending admin who bears no other attendee removing
+        themself) answers 409 `would_lose_access`. Draft or scheduled only (409
+        `not_editable`).
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -1516,7 +1550,8 @@ components:
             wrong_password, invalid_token,
             unauthenticated, not_found, rate_limited, balance_not_zero, unavailable.
             Group codes: invalid_group_name, invalid_field, invalid_person, not_admin,
-            last_admin, bearer_chain, invalid_invite, limit_reached.
+            last_admin, bearer_chain, bearer_not_allowed, guardian_not_allowed, invalid_invite,
+            limit_reached.
             Event codes: invalid_event_name, invalid_dates, invalid_location, invalid_cursor,
             invalid_bearer, invalid_sponsor, invalid_organizer, invalid_transition,
             not_editable, event_not_started, no_attendees, would_lose_access (plus

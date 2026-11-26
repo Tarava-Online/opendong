@@ -2,6 +2,9 @@
 
 - Status: Accepted (approved 2026-11-25)
 - Date: 2026-11-25
+- Amended 2026-11-26 (DONG-53): visibility rule 3 covers the effective bearer of **any**
+  attending person, not only of an attending dependent, because whoever pays must be able to
+  see the event (migration `0006_event_bearer_visibility`).
 
 ## Context
 
@@ -107,7 +110,7 @@ route and never reaches the permission check. For a caller who can see it:
 | transfer organizer | yes | yes | no, 403 `not_admin` |
 
 An admin manages only events they can see. An admin who does not attend, is not the organizer
-and bears no attending dependent gets 404, the same as for an unknown id. This is deliberate:
+and bears no attending person gets 404, the same as for an unknown id. This is deliberate:
 admin rights are about the group, not about reading every event's guest list and, later,
 spending. A stuck event (organizer gone) is handled by the rules below, not by a super-user
 route. A draft is visible to its organizer only (see below), so even an attending member or
@@ -172,9 +175,13 @@ caller is an active member of the group (ADR-0004) **and** at least one of these
 1. the caller's person is the event's organizer;
 2. the event is not a draft and the caller's person is an attendee (an attendee who is a
    member with an account);
-3. the event is not a draft and the event has an attendee who is a dependent whose effective
-   bearer is the caller's person (the bearer of an attending dependent, effective bearer as
-   defined above, so the snapshot after finalize).
+3. the event is not a draft and the event has an attendee, member or dependent, whose
+   effective bearer is the caller's person (effective bearer as defined above, so the snapshot
+   after finalize).
+
+   Amended 2026-11-26 (DONG-53): rule 3 was limited to attending dependents. A member who
+   attends with another member as bearer (override or live) now makes the event visible to
+   that bearer, who need not attend. Rules 1 and 2 and the draft rule below are unchanged.
 
 A draft is visible to its organizer only. Without that, preselecting everyone on create would
 publish a half-written event to the whole group; attendees see it from `scheduled` on.
@@ -215,11 +222,13 @@ and `GRANT EXECUTE … TO opendong_app`:
 
 - `app_can_see_event(p_event_id uuid) RETURNS boolean`, `STABLE`. It exists because RLS alone
   cannot answer: a policy on `events` that reads `event_attendees` while the policy of
-  `event_attendees` reads `events` recurses, and a dependent's effective bearer needs
+  `event_attendees` reads `events` recurses, and an attendance's effective bearer needs
   `group_people` columns without extra policy gymnastics. It resolves the caller's person (the
   active `kind = member` row of `app_current_user_id()` in the event's group) and evaluates
   rules 1 to 3. It returns false when `app_is_group_member()` is false or the event is outside
-  `app_current_group_id()`.
+  `app_current_group_id()`. Amended 2026-11-26 (DONG-53):
+  `0006_event_bearer_visibility` replaces its body for the new rule 3; signature, attributes
+  and grants are those of 0005.
 - `events_release_left_people() RETURNS void`. Called by the group leave and remove routes in
   the same transaction, after they set `left_at`. It acts only on persons of
   `app_current_group_id()` that already have `left_at` set, so any caller's arguments (there
@@ -237,11 +246,14 @@ IDOR tests the server task must include, as the app role (`SET ROLE opendong_app
 connection; the superuser bypasses RLS and proves nothing): (a) a second user in the same group
 who is not attending, once as a plain member and once as an admin, gets 404 on every route
 (list excludes the event); (b) a user of a second group gets 404 with the first group's id and
-with their own group's id; (c) a bearer of an attending dependent sees the event and a bearer
-of nobody does not; (d) a non-organizer attendee sees a draft as 404, and sees it after publish;
-(e) after an organizer transfer the old organizer, if neither attending nor a qualifying
-bearer, gets 404; (f) a finalized event does not change when the group's weights or bearers
-change.
+with their own group's id; (c) the effective bearer of an attending person (a dependent, or a
+member by override or by the live group value) sees the event and a bearer of nobody attending
+does not; (d) a non-organizer attendee or bearer sees a draft as 404, and sees it after
+publish; (e) after an organizer transfer the old organizer, if neither attending nor the
+effective bearer of an attending person, gets 404; (f) a finalized event does not change when
+the group's weights or bearers change, and its snapshot bearers keep seeing it.
+
+Amended 2026-11-26 (DONG-53): (c) to (f) restated for the new rule 3.
 
 ## Consequences
 
@@ -259,10 +271,15 @@ change.
   repair.
 - A finalized event cannot be corrected or reopened in v1. A mistake is fixed by a
   correction in the ledger (E5), not by editing the event.
-- The rule "bearer of an attending dependent" does not cover a member who attends with
-  another member as bearer (a spouse with an account): that bearer sees the event only when
-  attending or organizing. This follows the approved rule as written; whether to extend it to
-  "bearer of any attending person" is an open question for the money view of E5.
+- Whoever pays sees the event: a member who bears another attending member (a spouse with an
+  account) sees it without attending, including its attendees, guests and place. Before
+  finalize the live values decide, so a change of override or group bearer moves that access;
+  after finalize the snapshot keeps it. Amended 2026-11-26 (DONG-53): this closes the open
+  question about "bearer of any attending person". Who may name a live bearer is in
+  ADR-0004.
+- Accepted (2026-11-26, DONG-53): a person named as payer gets no consent prompt, they can
+  simply see the event (consent for money is decided with E5), and a cancelled event, which
+  has no snapshot, follows the live bearer.
 - `app_can_see_event` and the group leave and remove routes become coupled: the group server
   code must call `events_release_left_people()` in the same transaction.
 - Events accumulate, so the list is paged by an opaque cursor in a `Next-Cursor` response
@@ -276,9 +293,9 @@ change.
 - No money field exists in E3: no expense, amount, balance or paid flag, on events, attendees
   or guests.
 - E4 attaches expenses to `events (group_id, id)` and uses the same `app_can_see_event`
-  predicate (money views for the bearer of an attending dependent, spec section 6). Expenses
-  may be added to a `scheduled` event and, per E4's own design, to a finalized one until E5
-  closes it; E3 does not decide that.
+  predicate (money views for the effective bearer of any attending person, spec section 6 as
+  amended 2026-11-26, DONG-53). Expenses may be added to a `scheduled` event and, per E4's own
+  design, to a finalized one until E5 closes it; E3 does not decide that.
 - E5 finalize posts to the ledger in the same transaction as the snapshot, reading
   `weight_permille_snapshot` and `bearer_person_id_snapshot` and the guests' modes. E5 sets
   `status = 'settled'` and `settled_at`; the E3 API never does. E3 exposes `settled` only so

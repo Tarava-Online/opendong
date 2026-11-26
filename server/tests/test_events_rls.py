@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db import tenant_session, user_session
 from tests.conftest import DbEnv, admin_query
-from tests.events_helpers import FixedClock, World, make_world
+from tests.events_helpers import FixedClock, World, day, make_world
 from tests.groups_helpers import Users
 
 Sm = async_sessionmaker[AsyncSession]
@@ -96,6 +96,222 @@ async def test_who_sees_the_rows(world: World, app_sessionmaker: Sm) -> None:
             assert await _counts(s) == NOTHING, name
             seen = await s.execute(text("SELECT app_can_see_event(:e)"), {"e": event["id"]})
             assert seen.scalar_one() is False
+
+
+async def _sees(world: World, sm: Sm, name: str, event: dict) -> bool:
+    """Through the API and through RLS, which must agree."""
+    user = getattr(world, name)
+    r = await user.get(world.url(event))
+    assert r.status_code in (200, 404), r.text
+    seen = r.status_code == 200
+    listed = await user.get(world.base)
+    assert listed.status_code == 200, listed.text
+    assert (event["id"] in [e["id"] for e in listed.json()]) is seen, name
+    async with await _tenant(world, sm, name) as s:
+        counts = await _counts(s)
+        function = await s.execute(text("SELECT app_can_see_event(:e)"), {"e": event["id"]})
+        assert function.scalar_one() is seen, name
+    assert all(counts.values()) if seen else counts == NOTHING, name
+    return seen
+
+
+async def _pays_carol(world: World, name: str) -> None:
+    """Carol names her live bearer; nobody else may."""
+    r = await world.carol.person(world.group, world.pid["carol"], bearer_person_id=world.pid[name])
+    assert r.status_code == 200, r.text
+
+
+async def _borne_event(world: World, how: str, status: str) -> dict:
+    """Alice's event with Carol attending and borne by Bob, who does not attend."""
+    if how == "live":
+        await _pays_carol(world, "bob")
+    attendee = {"person_id": world.pid["carol"]}
+    if how == "override":
+        attendee["bearer_person_id"] = world.pid["bob"]
+    r = await world.alice.post(
+        world.base, {"name": "n", "start_date": day(), "attendees": [attendee]}
+    )
+    assert r.status_code == 201, r.text
+    event = r.json()
+    await world.guest(world.alice, event)
+    steps = {"draft": (), "scheduled": ("publish",), "finalized": ("publish", "finalize")}
+    for step in steps[status]:
+        r = await world.alice.post(world.url(event, f"/{step}"))
+        assert r.status_code == 200, r.text
+    return event
+
+
+@pytest.mark.parametrize("status", ["scheduled", "finalized"])
+@pytest.mark.parametrize("how", ["override", "live"])
+async def test_the_bearer_of_an_attending_member_sees_the_event(
+    world: World, app_sessionmaker: Sm, how: str, status: str
+) -> None:
+    event = await _borne_event(world, how, status)
+    assert await _sees(world, app_sessionmaker, "bob", event)
+    # A member and an admin who neither attend nor bear anyone attending.
+    assert not await _sees(world, app_sessionmaker, "dan", event)
+    for group in (world.group, world.other):
+        async with await _tenant(world, app_sessionmaker, "eve", group) as s:
+            assert await _counts(s) == NOTHING
+    r = await world.eve.get(world.url(event))
+    assert r.status_code == 404, r.text
+
+
+@pytest.mark.parametrize("how", ["override", "live"])
+async def test_a_draft_is_invisible_to_the_bearer(
+    world: World, app_sessionmaker: Sm, how: str
+) -> None:
+    event = await _borne_event(world, how, "draft")
+    assert not await _sees(world, app_sessionmaker, "bob", event)
+
+
+async def test_an_override_replaces_the_live_bearer(world: World, app_sessionmaker: Sm) -> None:
+    await _pays_carol(world, "bob")
+    event = await world.event(world.alice, ("carol",))
+    await world.guest(world.alice, event)
+    assert await _sees(world, app_sessionmaker, "bob", event)
+    url = world.url(event, f"/attendees/{world.pid['carol']}")
+    r = await world.alice.patch(url, {"bearer_person_id": world.pid["dan"]})
+    assert r.status_code == 200, r.text
+    assert await _sees(world, app_sessionmaker, "dan", event)
+    assert not await _sees(world, app_sessionmaker, "bob", event)
+
+
+@pytest.mark.parametrize("how", ["override", "live"])
+async def test_the_snapshot_bearer_keeps_a_finalized_event(
+    world: World, app_sessionmaker: Sm, how: str
+) -> None:
+    event = await _borne_event(world, how, "finalized")
+    url = world.url(event, f"/attendees/{world.pid['carol']}")
+    r = await world.alice.patch(url, {"bearer_person_id": world.pid["dan"]})
+    assert r.status_code == 409, r.text
+    await _pays_carol(world, "dan")
+    assert await _sees(world, app_sessionmaker, "bob", event)
+    assert not await _sees(world, app_sessionmaker, "dan", event)
+
+
+async def test_an_admin_cannot_become_the_payer_to_read_an_event(
+    world: World, app_sessionmaker: Sm
+) -> None:
+    event = await world.event(world.alice, ("carol",))
+    await world.guest(world.alice, event)
+    r = await world.dan.person(world.group, world.pid["carol"], bearer_person_id=world.pid["dan"])
+    assert (r.status_code, r.json()["error"]) == (403, "bearer_not_allowed")
+    assert not await _sees(world, app_sessionmaker, "dan", event)
+
+
+async def test_a_member_who_names_a_payer_shows_them_the_published_events(
+    world: World, app_sessionmaker: Sm
+) -> None:
+    event = await world.event(world.alice, ("carol",))
+    draft = await world.event(world.alice, ("carol",), status="draft")
+    await world.guest(world.alice, event)
+    assert (await world.bob.get(world.url(event))).status_code == 404
+    await _pays_carol(world, "bob")
+    assert (await world.bob.get(world.url(event))).status_code == 200
+    assert (await world.bob.get(world.url(draft))).status_code == 404
+    assert [e["id"] for e in (await world.bob.get(world.base)).json()] == [event["id"]]
+    # The admin resets it to the own share, and the access ends.
+    await world.alice.person(world.group, world.pid["carol"], bearer_person_id=world.pid["carol"])
+    assert not await _sees(world, app_sessionmaker, "bob", event)
+
+
+@pytest.mark.parametrize("by_removal", [False, True])
+@pytest.mark.parametrize("status", ["scheduled", "finalized", "cancelled"])
+@pytest.mark.parametrize("how", ["override", "live"])
+async def test_a_bearer_who_leaves_loses_the_event(
+    world: World, app_sessionmaker: Sm, how: str, status: str, by_removal: bool
+) -> None:
+    event = await _borne_event(world, how, "scheduled" if status == "cancelled" else status)
+    if status == "cancelled":
+        assert (await world.alice.post(world.url(event, "/cancel"))).status_code == 200
+    assert await _sees(world, app_sessionmaker, "bob", event)
+    if by_removal:
+        r = await world.alice.remove(world.group, world.pid["bob"])
+    else:
+        r = await world.bob.leave(world.group)
+    assert r.status_code == 204, r.text
+    assert (await world.bob.get(world.url(event))).status_code == 404
+    async with await _tenant(world, app_sessionmaker, "bob") as s:
+        assert await _counts(s) == NOTHING
+    # A new membership is a new person: joining again gives nothing back.
+    await world.bob.join(world.alice, world.group)
+    assert not await _sees(world, app_sessionmaker, "bob", event)
+    assert await _sees(world, app_sessionmaker, "carol", event)
+
+
+async def test_the_events_of_a_dependent_follow_the_household_payer(
+    world: World, app_sessionmaker: Sm
+) -> None:
+    event = await world.event(world.alice, ("child",))
+    await world.guest(world.alice, event)
+    assert await _sees(world, app_sessionmaker, "bob", event)
+    for payer, seeing, blind in (("carol", "carol", "bob"), ("bob", "bob", "carol")):
+        r = await world.bob.person(world.group, world.pid["bob"], bearer_person_id=world.pid[payer])
+        assert r.status_code == 200, r.text
+        assert await _sees(world, app_sessionmaker, seeing, event)
+        assert not await _sees(world, app_sessionmaker, blind, event)
+
+
+async def test_an_admin_cannot_become_the_guardian_to_read_an_event(
+    world: World, app_sessionmaker: Sm
+) -> None:
+    event = await world.event(world.alice, ("child",))
+    await world.guest(world.alice, event)
+    r = await world.dan.person(world.group, world.pid["child"], guardian_person_id=world.pid["dan"])
+    assert (r.status_code, r.json()["error"]) == (403, "guardian_not_allowed")
+    assert not await _sees(world, app_sessionmaker, "dan", event)
+    assert await _sees(world, app_sessionmaker, "bob", event)
+
+
+async def test_an_admin_cannot_hand_a_dependent_to_their_own_household(
+    world: World, app_sessionmaker: Sm
+) -> None:
+    event = await world.event(world.alice, ("child",))
+    await world.guest(world.alice, event)
+    await _pays_carol(world, "dan")
+    r = await world.dan.person(
+        world.group, world.pid["child"], guardian_person_id=world.pid["carol"]
+    )
+    assert (r.status_code, r.json()["error"]) == (403, "guardian_not_allowed")
+    assert not await _sees(world, app_sessionmaker, "dan", event)
+    assert await _sees(world, app_sessionmaker, "bob", event)
+
+
+@pytest.mark.parametrize("how", ["reset", "leave", "removal"])
+async def test_the_payer_of_a_household_loses_and_the_guardian_regains_the_event(
+    world: World, app_sessionmaker: Sm, how: str
+) -> None:
+    event = await world.event(world.alice, ("child",))
+    await world.guest(world.alice, event)
+    bob = world.pid["bob"]
+    r = await world.bob.person(world.group, bob, bearer_person_id=world.pid["carol"])
+    assert r.status_code == 200, r.text
+    assert await _sees(world, app_sessionmaker, "carol", event)
+    assert not await _sees(world, app_sessionmaker, "bob", event)
+    if how == "reset":
+        r = await world.alice.person(world.group, bob, bearer_person_id=bob)
+        assert r.status_code == 200, r.text
+        assert not await _sees(world, app_sessionmaker, "carol", event)
+    else:
+        if how == "leave":
+            r = await world.carol.leave(world.group)
+        else:
+            r = await world.alice.remove(world.group, world.pid["carol"])
+        assert r.status_code == 204, r.text
+        assert (await world.carol.get(world.url(event))).status_code == 404
+    assert await _sees(world, app_sessionmaker, "bob", event)
+
+
+async def test_a_cancelled_event_follows_the_live_bearer_accepted(
+    world: World, app_sessionmaker: Sm
+) -> None:
+    event = await _borne_event(world, "live", "scheduled")
+    assert (await world.alice.post(world.url(event, "/cancel"))).status_code == 200
+    assert await _sees(world, app_sessionmaker, "bob", event)
+    await _pays_carol(world, "dan")
+    assert not await _sees(world, app_sessionmaker, "bob", event)
+    assert await _sees(world, app_sessionmaker, "dan", event)
 
 
 async def test_empty_and_missing_group_setting_match_nothing(

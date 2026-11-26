@@ -34,7 +34,7 @@ We will add three tables, all with `FORCE ROW LEVEL SECURITY`:
   - `bearer_person_id` is the person who pays this person's share; it equals `id` for
     someone who bears their own share. A household is a bearer plus everyone pointing at
     them. A bearer must be an active member who bears their own share, so there are no
-    chains (409 `bearer_chain`). A dependent's bearer starts as its guardian.
+    chains (409 `bearer_chain`). A dependent's bearer starts as its guardian's bearer.
   - Leaving or removal sets `left_at`; rows are never deleted because the E5 ledger will
     reference them. A user has at most one active row per group (partial unique index).
 - `group_invites(id, group_id, kind, code_hash, phone, max_uses, uses, created_by_person_id,
@@ -54,7 +54,46 @@ dependents they guard (name, weight, bearer, removal). A member's own name and p
 changed through `/v1/me`. The last admin cannot leave or be demoted while other members
 remain (409 `last_admin`); when the last admin deletes their account, the longest-standing
 member becomes admin. When a member leaves or is removed, their dependents leave too and
-everyone they bore bears their own share again.
+other members they bore bear their own share again (for dependents see R11 below).
+
+Amended 2026-11-26 (DONG-53): who may name a bearer is narrower than the paragraph above.
+The effective bearer of an attending person sees the event (ADR-0005), so an admin could
+otherwise make themself the payer of a member only to read that member's events. A request
+outside these rules answers 403 `bearer_not_allowed` and writes nothing:
+
+- **R1.** Only a member sets their own live bearer to someone else (any eligible bearer), or
+  back to themself. A member who is not an admin may change this one field of their own row
+  and nothing else; weight and role stay admin-only.
+- **R2.** An admin who is not that member may only reset the member's bearer to the member.
+  Sending the current value again changes nothing and is accepted.
+- **R3.** A dependent's bearer, set by the guardian or an admin, is the guardian or the
+  guardian's current bearer. A request that changes the guardian is judged against the new
+  guardian.
+- **R6.** The household follows its payer. When a member changes their own bearer, the same
+  transaction moves to the new bearer the active dependents that member guards who are paid by
+  the member or by the previous bearer; on a reset those come back to the member. Dependents
+  of another guardian never move. Why: a parent who pays for an own child could otherwise
+  never name a payer (the chain rule), and a former payer would keep seeing the child's
+  events.
+- **R7.** A dependent's default bearer is its guardian's bearer (the guardian when they bear
+  their own share). A change of guardian without a bearer in the request sets that default,
+  so it never makes a chain.
+- **R8.** The current guardian or an admin may change a dependent's guardian to an active
+  member, but an admin who is not already the guardian never names themself (403
+  `guardian_not_allowed`). Why: the guardian decides the bearer, so taking that role would
+  reopen the way to a dependent's events that R1 to R3 close.
+- **R9.** An admin who is not the current guardian cannot change the guardian when the
+  dependent's resulting bearer would be that admin, for example by handing it to a member who
+  has the admin as payer (403 `guardian_not_allowed`). Why: the same way to the events as in
+  R8, one step removed. The current guardian's own hand-over is not restricted.
+- **R10.** An admin's reset of a member's bearer (R2) moves the dependents back as the
+  member's own reset does (R6), so the former payer stops seeing their events.
+- **R11.** When a payer leaves, is removed or deletes their account, every other active
+  dependent they paid for gets its guardian's bearer (R7), not its own share. Members they
+  paid for bear their own share.
+
+The chain rule applies after these, judged on the result including the dependents that move
+(409 `bearer_chain`). Stored values are not migrated.
 
 ### Isolation
 

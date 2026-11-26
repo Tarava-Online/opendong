@@ -195,7 +195,7 @@ async def test_attendee_rules(world: World) -> None:
     twice = {"attendees": world.attendees("alice", "alice")}
     assert error(await world.alice.call("PUT", url, twice)) == (400, "invalid_person")
     # A dependent bears nothing; neither does a member who is borne by someone else.
-    r = await world.alice.person(
+    r = await world.carol.person(
         world.group, world.pid["carol"], bearer_person_id=world.pid["alice"]
     )
     assert r.status_code == 200, r.text
@@ -236,6 +236,24 @@ async def test_access_through_a_dependent_can_move_but_not_vanish(world: World) 
     r = await world.dan.call("PUT", world.url(event, "/attendees"), body)
     assert r.status_code == 200, r.text
     assert set(by_person(r.json())) == {kid, second}
+
+
+async def test_access_as_the_bearer_of_a_member_counts(world: World) -> None:
+    event = await world.event(world.alice, ("alice", "carol", "dan"))
+    url = world.url(event, "/attendees")
+    borne = {"person_id": world.pid["carol"], "bearer_person_id": world.pid["dan"]}
+    # Dan stops attending but still pays for Carol.
+    r = await world.dan.call("PUT", url, {"attendees": [*world.attendees("alice"), borne]})
+    assert r.status_code == 200, r.text
+    assert (await world.dan.get(world.url(event))).status_code == 200
+    # Neither clearing that override nor removing Carol may take the last access away.
+    r = await world.dan.patch(f"{url}/{world.pid['carol']}", {"bearer_person_id": None})
+    assert error(r) == (409, "would_lose_access")
+    r = await world.dan.call("PUT", url, {"attendees": world.attendees("alice")})
+    assert error(r) == (409, "would_lose_access")
+    # Access moves from that attendance to Dan's own in one request.
+    r = await world.dan.call("PUT", url, {"attendees": world.attendees("alice", "carol", "dan")})
+    assert r.status_code == 200, r.text
 
 
 # ---------------------------------------------------------------- guests
@@ -382,7 +400,7 @@ async def test_finalize_rechecks_bearers_and_sponsors(world: World, code: str) -
         assert r.status_code == 200, r.text
     else:
         await world.guest(world.alice, event, mode="sponsor", sponsor_person_id=world.pid["carol"])
-    r = await world.alice.person(world.group, world.pid["carol"], bearer_person_id=world.pid["bob"])
+    r = await world.carol.person(world.group, world.pid["carol"], bearer_person_id=world.pid["bob"])
     assert r.status_code == 200, r.text
     assert error(await world.alice.post(world.url(event, "/finalize"))) == (409, code)
     after = (await world.alice.get(world.url(event))).json()

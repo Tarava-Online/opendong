@@ -112,18 +112,29 @@ async def remove_member(s: AsyncSession, roster: Roster, leaver: Person) -> None
     """The cascade of leaving and removal. The caller has locked the group and checked the
     last-admin rule.
 
-    The member's dependents leave too, everyone else they bore bears their own share, the
-    invites they created are revoked, and a group without members loses all its invites. The
-    rows are marked as left after all other changes: when the leaver is the caller, RLS shows
-    nothing of the group from then on, and only the definer function that releases their
-    events still works.
+    The member's dependents leave too, other members they bore bear their own share, other
+    dependents they bore go to their guardian's bearer, the invites they created are revoked,
+    and a group without members loses all its invites. The rows are marked as left after all
+    other changes: when the leaver is the caller, RLS shows nothing of the group from then on,
+    and only the definer function that releases their events still works.
     """
     params: dict[str, Any] = {"g": roster.group_id, "p": leaver.id}
     await s.execute(
         text(
             "UPDATE group_people SET bearer_person_id = id "
-            "WHERE group_id = :g AND left_at IS NULL AND bearer_person_id = :p AND id <> :p "
-            "AND guardian_person_id IS DISTINCT FROM :p"
+            "WHERE group_id = :g AND left_at IS NULL AND kind = 'member' "
+            "AND bearer_person_id = :p AND id <> :p"
+        ),
+        params,
+    )
+    # After the members: a guardian the leaver paid for bears the own share by now.
+    await s.execute(
+        text(
+            "UPDATE group_people d SET bearer_person_id = m.bearer_person_id "
+            "FROM group_people m "
+            "WHERE d.group_id = :g AND d.left_at IS NULL AND d.kind = 'dependent' "
+            "AND d.bearer_person_id = :p AND d.guardian_person_id <> :p "
+            "AND m.group_id = d.group_id AND m.id = d.guardian_person_id"
         ),
         params,
     )

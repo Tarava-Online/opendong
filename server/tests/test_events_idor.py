@@ -135,6 +135,34 @@ async def test_c_the_bearer_of_an_attending_dependent_sees_the_event(
 
 
 @pytest.mark.parametrize("operation", ROUTES)
+async def test_c_the_bearer_of_an_attending_member_reads_but_does_not_manage(
+    world: World, operation: str
+) -> None:
+    event = await world.event(world.alice, ("alice",))
+    r = await world.alice.call(
+        "PUT",
+        world.url(event, "/attendees"),
+        {"attendees": [{"person_id": world.pid["carol"], "bearer_person_id": world.pid["bob"]}]},
+    )
+    assert r.status_code == 200, r.text
+    guest = await world.guest(world.alice, event)
+    before = await snapshot(world)
+    ids = (world.group["id"], event["id"], world.pid["carol"], guest["id"])
+    r = await call(world.bob, operation, *ids)
+    if operation == "eventGet":
+        assert r.status_code == 200, r.text
+        assert r.json()["capabilities"]["can_manage"] is False
+        assert r.json()["i_am_attending"] is False
+        assert await listed(world.bob, world) == [event["id"]]
+    else:
+        assert error(r) == (403, "not_admin")
+    # An admin who neither attends nor bears anyone, and another group's member.
+    for intruder in (world.dan, world.eve):
+        assert error(await call(intruder, operation, *ids)) == NOT_FOUND
+    assert await snapshot(world) == before
+
+
+@pytest.mark.parametrize("operation", ROUTES)
 async def test_d_a_draft_is_the_organizers_only(world: World, operation: str) -> None:
     event = await world.event(world.alice, ("alice", "carol", "dan", "child"), status="draft")
     guest = await world.guest(world.alice, event)
@@ -172,11 +200,15 @@ async def test_e_the_old_organizer_loses_the_event(world: World, operation: str)
 
 async def test_f_a_finalized_event_ignores_later_group_changes(world: World) -> None:
     event = await world.event(world.alice, ("alice", "carol", "child"), status="finalized")
-    for name, changes in (
-        ("child", {"weight_permille": 100, "bearer_person_id": world.pid["alice"]}),
-        ("carol", {"weight_permille": 200, "bearer_person_id": world.pid["alice"]}),
+    # The child gets a new guardian and with it a new bearer; Carol then hands the household to
+    # Alice.
+    for user, name, changes in (
+        (world.alice, "child", {"guardian_person_id": world.pid["carol"]}),
+        (world.alice, "child", {"weight_permille": 100}),
+        (world.alice, "carol", {"weight_permille": 200}),
+        (world.carol, "carol", {"bearer_person_id": world.pid["alice"]}),
     ):
-        r = await world.alice.person(world.group, world.pid[name], **changes)
+        r = await user.person(world.group, world.pid[name], **changes)
         assert r.status_code == 200, r.text
     after = (await world.alice.get(world.url(event))).json()
     assert after["attendees"] == event["attendees"]
