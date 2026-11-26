@@ -32,12 +32,14 @@ PersonPermissions permissionsFor(
   required bool isAdmin,
 }) {
   if (target.isMember) {
-    // A member's own name is changed in the profile, never here.
+    final isMe = target.id == myPersonId;
+    // A member's own name is changed in the profile, never here. Only they
+    // choose who pays their share; an admin may only hand it back to them.
     return PersonPermissions(
       weight: isAdmin,
-      bearer: isAdmin,
+      bearer: isMe || (isAdmin && !target.bearsOwnShare),
       role: isAdmin,
-      remove: isAdmin && target.id != myPersonId,
+      remove: isAdmin && !isMe,
     );
   }
   final manages = isAdmin || target.guardianPersonId == myPersonId;
@@ -45,27 +47,73 @@ PersonPermissions permissionsFor(
     name: manages,
     weight: manages,
     bearer: manages,
-    guardian: isAdmin,
+    guardian: manages,
     remove: manages,
   );
 }
 
-/// Who may be chosen as [target]'s bearer: active members who bear their own
-/// share, plus [target] itself when it is a member. Someone who bears others
-/// cannot get another bearer.
-List<Person> eligibleBearers(Person target, List<Person> people) {
-  final bearsOthers = people.any(
-    (p) => p.id != target.id && p.bearerPersonId == target.id,
-  );
-  bool eligible(Person person) {
-    if (person.id == target.id) return target.isMember;
-    return !bearsOthers &&
-        person.isMember &&
-        person.bearsOwnShare &&
-        !person.isDeleted;
+/// Whether [target] pays for another member, which keeps them from getting
+/// another bearer. Dependents they pay for move along to the new one.
+bool bearsMembers(Person target, List<Person> people) => people.any(
+  (p) => p.isMember && p.id != target.id && p.bearerPersonId == target.id,
+);
+
+/// Who the caller may choose as [target]'s guardian: active members, but an
+/// admin cannot make themself one unless they already are.
+List<Person> eligibleGuardians(
+  Person target,
+  List<Person> people, {
+  required String myPersonId,
+  required bool isAdmin,
+}) => [
+  for (final person in activeMembers(people))
+    if (!isAdmin ||
+        person.id != myPersonId ||
+        target.guardianPersonId == myPersonId)
+      person,
+];
+
+/// Who the caller may choose as [target]'s bearer. A bearer is an active
+/// member who bears their own share, and someone who bears other members
+/// cannot get another bearer. On top of that:
+///
+/// * a member picks any bearer for themself, or themself;
+/// * an admin may only hand another member's share back to that member;
+/// * a dependent is borne by its guardian or by the guardian's bearer, for an
+///   admin or that guardian. [guardianPersonId] is a guardian about to be set.
+List<Person> eligibleBearers(
+  Person target,
+  List<Person> people, {
+  required String myPersonId,
+  required bool isAdmin,
+  String? guardianPersonId,
+}) {
+  final locked = bearsMembers(target, people);
+  bool canBear(Person person) =>
+      !locked &&
+      person.isMember &&
+      person.bearsOwnShare &&
+      !person.isDeleted;
+
+  if (target.isMember) {
+    final isMe = target.id == myPersonId;
+    if (!isMe && !isAdmin) return const [];
+    return [
+      for (final person in people)
+        if (person.id == target.id || (isMe && canBear(person))) person,
+    ];
   }
 
-  return people.where(eligible).toList();
+  if (!isAdmin && target.guardianPersonId != myPersonId) return const [];
+  final guardianId = guardianPersonId ?? target.guardianPersonId;
+  final allowed = {
+    for (final person in people)
+      if (person.id == guardianId) ...[person.id, person.bearerPersonId],
+  };
+  return [
+    for (final person in people)
+      if (allowed.contains(person.id) && canBear(person)) person,
+  ];
 }
 
 /// Members who can guard a dependent or hold the fund.

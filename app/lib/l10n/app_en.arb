@@ -217,6 +217,8 @@
   "errorNotAdmin": "You are not allowed to do this",
   "errorLastAdmin": "The group needs an admin; make someone else an admin first",
   "errorBearerChain": "The payer must be a member who pays their own share, and someone who pays for others cannot have another payer",
+  "errorBearerNotAllowed": "Only members can change who pays their own share.",
+  "errorGuardianNotAllowed": "Group admins cannot make themselves a guardian.",
   "errorInvalidInvite": "This invitation is not valid: wrong, expired, revoked or used up",
   "errorLimitReached": "A size limit has been reached",
 

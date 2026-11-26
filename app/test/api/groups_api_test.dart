@@ -214,6 +214,8 @@ void main() {
       (400, 'invalid_phone', ApiErrorCode.invalidPhone),
       (401, 'unauthenticated', ApiErrorCode.unauthenticated),
       (403, 'not_admin', ApiErrorCode.notAdmin),
+      (403, 'bearer_not_allowed', ApiErrorCode.bearerNotAllowed),
+      (403, 'guardian_not_allowed', ApiErrorCode.guardianNotAllowed),
       (404, 'not_found', ApiErrorCode.notFound),
       (404, 'invalid_invite', ApiErrorCode.invalidInvite),
       (409, 'last_admin', ApiErrorCode.lastAdmin),

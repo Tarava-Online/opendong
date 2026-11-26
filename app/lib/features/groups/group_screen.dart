@@ -140,6 +140,8 @@ class _GroupScreenState extends ConsumerState<GroupScreen> {
         person: person,
         people: _people ?? const [],
         permissions: permissions,
+        myPersonId: _group.myPersonId,
+        isAdmin: _group.isAdmin,
       ),
     );
     if (mounted) await _load();

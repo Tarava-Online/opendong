@@ -131,6 +131,8 @@ class EditPersonSheet extends ConsumerStatefulWidget {
     required this.person,
     required this.people,
     required this.permissions,
+    required this.myPersonId,
+    required this.isAdmin,
     super.key,
   });
 
@@ -138,6 +140,10 @@ class EditPersonSheet extends ConsumerStatefulWidget {
   final Person person;
   final List<Person> people;
   final PersonPermissions permissions;
+
+  /// The caller, for the bearers they may choose.
+  final String myPersonId;
+  final bool isAdmin;
 
   @override
   ConsumerState<EditPersonSheet> createState() => _EditPersonSheetState();
@@ -159,6 +165,32 @@ class _EditPersonSheetState extends ConsumerState<EditPersonSheet>
     super.dispose();
   }
 
+  bool get _guardianChanged =>
+      widget.permissions.guardian &&
+      _guardian != widget.person.guardianPersonId;
+
+  List<Person> get _bearers => eligibleBearers(
+    widget.person,
+    widget.people,
+    myPersonId: widget.myPersonId,
+    isAdmin: widget.isAdmin,
+    guardianPersonId: _guardian,
+  );
+
+  /// A new guardian takes the share over, as the server does; when they do not
+  /// pay their own, their bearer does.
+  void _setGuardian(String id) => setState(() {
+    _guardian = id;
+    if (!_guardianChanged) {
+      _bearer = widget.person.bearerPersonId;
+      return;
+    }
+    final options = _bearers;
+    _bearer = options.any((p) => p.id == id) || options.isEmpty
+        ? id
+        : options.first.id;
+  });
+
   Map<String, Object> _changes() {
     final person = widget.person;
     final may = widget.permissions;
@@ -168,11 +200,12 @@ class _EditPersonSheetState extends ConsumerState<EditPersonSheet>
       if (may.name && name != person.displayName) 'display_name': name,
       if (may.weight && _weight != person.weightPermille)
         'weight_permille': _weight!,
+      // Only a real change: an admin may not repeat another member's bearer.
+      // Without one, a new guardian's payer takes over on the server.
       if (may.bearer && _bearer != person.bearerPersonId)
         'bearer_person_id': _bearer,
       if (may.role && role != person.role) 'role': role.name,
-      if (may.guardian && _guardian != person.guardianPersonId)
-        'guardian_person_id': _guardian!,
+      if (_guardianChanged) 'guardian_person_id': _guardian!,
     };
   }
 
@@ -217,9 +250,6 @@ class _EditPersonSheetState extends ConsumerState<EditPersonSheet>
     final l10n = AppLocalizations.of(context);
     final person = widget.person;
     final may = widget.permissions;
-    final bearsOthers = widget.people.any(
-      (p) => p.id != person.id && p.bearerPersonId == person.id,
-    );
     return _SheetForm(
       formKey: formKey,
       title: l10n.editPersonTitle(personName(l10n, person)),
@@ -237,25 +267,34 @@ class _EditPersonSheetState extends ConsumerState<EditPersonSheet>
             onChanged: (value) => _weight = value,
           ),
         if (may.bearer) ...[
-          _picker(
-            key: const Key('bearer-picker'),
-            label: l10n.bearerLabel,
-            value: _bearer,
-            options: eligibleBearers(person, widget.people),
-            text: (p) =>
-                p.id == person.id ? l10n.bearerSelf : personName(l10n, p),
-            onChanged: (id) => _bearer = id,
+          // A new guardian brings other options: start the field afresh.
+          KeyedSubtree(
+            key: ValueKey(_guardian),
+            child: _picker(
+              key: const Key('bearer-picker'),
+              label: l10n.bearerLabel,
+              value: _bearer,
+              options: _bearers,
+              text: (p) =>
+                  p.id == person.id ? l10n.bearerSelf : personName(l10n, p),
+              onChanged: (id) => _bearer = id,
+            ),
           ),
-          if (bearsOthers) Text(l10n.bearerLocked),
+          if (bearsMembers(person, widget.people)) Text(l10n.bearerLocked),
         ],
         if (may.guardian)
           _picker(
             key: const Key('guardian-picker'),
             label: l10n.guardianLabel,
             value: _guardian,
-            options: activeMembers(widget.people),
+            options: eligibleGuardians(
+              person,
+              widget.people,
+              myPersonId: widget.myPersonId,
+              isAdmin: widget.isAdmin,
+            ),
             text: (p) => personName(l10n, p),
-            onChanged: (id) => _guardian = id,
+            onChanged: _setGuardian,
           ),
         if (may.role)
           SwitchListTile(

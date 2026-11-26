@@ -26,6 +26,29 @@ Future<void> _personMenu(WidgetTester tester, String id) => tapVisible(
   find.descendant(of: _row(id), matching: find.byType(IconButton)),
 );
 
+/// The people a picker offers.
+List<String?> _offered(
+  WidgetTester tester, [
+  String picker = 'bearer-picker',
+]) => [
+  for (final item
+      in tester
+          .widget<DropdownButton<String>>(
+            find.descendant(
+              of: find.byKey(Key(picker)),
+              matching: find.byType(DropdownButton<String>),
+            ),
+          )
+          .items!)
+    item.value,
+];
+
+Future<void> _pick(WidgetTester tester, String picker, String name) async {
+  await tapVisible(tester, find.byKey(Key(picker)));
+  await tester.tap(find.text(name).last);
+  await tester.pumpAndSettle();
+}
+
 String _title(WidgetTester tester) => tester
     .widget<Text>(
       find.descendant(
@@ -306,7 +329,7 @@ void main() {
       );
     });
 
-    testWidgets('an admin edits another member: weight, bearer, role', (
+    testWidgets('an admin edits another member: weight and role', (
       tester,
     ) async {
       final fakes = GroupsFakes(
@@ -321,25 +344,187 @@ void main() {
 
       expect(find.text('ویرایش رضا'), findsOneWidget);
       expect(find.text('نام'), findsNothing);
-      expect(find.byKey(const Key('bearer-picker')), findsOneWidget);
+      // Reza pays their own share: nothing an admin could pick.
+      expect(find.byKey(const Key('bearer-picker')), findsNothing);
       expect(find.byKey(const Key('guardian-picker')), findsNothing);
       expect(find.byType(SwitchListTile), findsOneWidget);
 
       await tapVisible(tester, find.textContaining('خردسال'));
       await tapVisible(tester, find.byType(SwitchListTile));
-      await tapVisible(tester, find.byKey(const Key('bearer-picker')));
-      await tester.tap(find.text('علی').last);
-      await tester.pumpAndSettle();
       await tapVisible(tester, find.text('ذخیره'));
 
       expect(fakes.writes.single.path, '/v1/groups/g1/people/p2');
       expect(fakes.writes.single.body, {
         'weight_permille': 250,
-        'bearer_person_id': 'p1',
         'role': 'admin',
       });
       expect(find.text('ویرایش رضا'), findsNothing);
     });
+
+    testWidgets('an admin may only reset the bearer of another member', (
+      tester,
+    ) async {
+      final fakes = GroupsFakes(
+        (r) => r.method == 'PATCH' ? jsonBody(200, personJson('p3')) : null,
+      );
+      await openApp(tester, fakes);
+      await openGroupScreen(tester);
+      await _personMenu(tester, 'p3');
+      await tapVisible(tester, find.text('ویرایش'));
+
+      expect(_offered(tester), ['p3']);
+      await _pick(tester, 'bearer-picker', 'خودش');
+      await tapVisible(tester, find.text('ذخیره'));
+      expect(fakes.writes.single.body, {'bearer_person_id': 'p3'});
+    });
+
+    testWidgets('a member changes only who pays their own share', (
+      tester,
+    ) async {
+      final fakes = GroupsFakes(
+        (r) => r.method == 'PATCH' ? jsonBody(200, personJson('p2')) : null,
+        groups: [groupJson(role: 'member', myPersonId: 'p2')],
+        people: twoHouseholds(me: 'p2'),
+      );
+      await openApp(tester, fakes);
+      await openGroupScreen(tester);
+      await _personMenu(tester, 'p2');
+      expect(find.text('حذف از گروه'), findsNothing);
+      await tapVisible(tester, find.text('ویرایش'));
+
+      expect(find.text('نام'), findsNothing);
+      expect(find.text('دلخواه'), findsNothing);
+      expect(find.byKey(const Key('guardian-picker')), findsNothing);
+      expect(find.byType(SwitchListTile), findsNothing);
+      expect(_offered(tester), ['p1', 'p2']);
+
+      await _pick(tester, 'bearer-picker', 'علی');
+      await tapVisible(tester, find.text('ذخیره'));
+      expect(fakes.writes.single.path, '/v1/groups/g1/people/p2');
+      expect(fakes.writes.single.body, {'bearer_person_id': 'p1'});
+    });
+
+    testWidgets('a new payer takes the dependents along on screen', (
+      tester,
+    ) async {
+      Map<String, Object?> child(String bearer) => personJson(
+        'p6',
+        name: 'آرش',
+        kind: 'dependent',
+        bearer: bearer,
+        guardian: 'p2',
+      );
+      late final GroupsFakes fakes;
+      fakes = GroupsFakes(
+        (r) {
+          if (r.method != 'PATCH') return null;
+          final me = personJson('p2', name: 'رضا', bearer: 'p1', isMe: true);
+          fakes.people = [
+            for (final p in twoHouseholds(me: 'p2'))
+              if (p['id'] == 'p2') me else p,
+            child('p1'),
+          ];
+          return jsonBody(200, me);
+        },
+        groups: [groupJson(role: 'member', myPersonId: 'p2')],
+        people: [...twoHouseholds(me: 'p2'), child('p2')],
+      );
+      await openApp(tester, fakes);
+      await openGroupScreen(tester);
+      await _personMenu(tester, 'p2');
+      await tapVisible(tester, find.text('ویرایش'));
+      await _pick(tester, 'bearer-picker', 'علی');
+      await tapVisible(tester, find.text('ذخیره'));
+
+      expect(fakes.writes.single.body, {'bearer_person_id': 'p1'});
+      expect(find.byKey(const Key('household-p2')), findsNothing);
+      for (final name in ['رضا', 'آرش']) {
+        expect(
+          _inside(find.byKey(const Key('household-p1')), name),
+          findsOneWidget,
+          reason: name,
+        );
+      }
+    });
+
+    for (final (admin, offered) in [
+      // An admin who is not the guardian cannot pick themself.
+      (true, ['p2', 'p3']),
+      // The guardian may hand over to any active member.
+      (false, ['p1', 'p2', 'p3']),
+    ]) {
+      testWidgets('guardian options, admin: $admin', (tester) async {
+        // The admin is Ali (p1); the child is guarded by Reza or by Ali.
+        final guardian = admin ? 'p2' : 'p1';
+        final fakes = GroupsFakes(
+          (r) => r.method == 'PATCH'
+              ? jsonBody(200, personJson('p4', kind: 'dependent'))
+              : null,
+          groups: [groupJson(role: admin ? 'admin' : 'member')],
+          people: [
+            for (final p in twoHouseholds())
+              if (p['id'] == 'p4')
+                {
+                  ...p,
+                  'guardian_person_id': guardian,
+                  'bearer_person_id': guardian,
+                }
+              else
+                p,
+          ],
+        );
+        await openApp(tester, fakes);
+        await openGroupScreen(tester);
+        await _personMenu(tester, 'p4');
+        await tapVisible(tester, find.text('ویرایش'));
+        expect(_offered(tester, 'guardian-picker'), offered);
+
+        await _pick(tester, 'guardian-picker', 'سارا');
+        await tapVisible(tester, find.text('ذخیره'));
+        // Sara is borne by Ali.
+        expect(fakes.writes.single.body, {
+          if (admin) 'bearer_person_id': 'p1',
+          'guardian_person_id': 'p3',
+        });
+      });
+    }
+
+    for (final (title, guardians, offered, sent) in [
+      (
+        'sends the new guardian as bearer',
+        ['رضا'],
+        'p2',
+        {'bearer_person_id': 'p2', 'guardian_person_id': 'p2'},
+      ),
+      (
+        'keeps an unchanged bearer to itself',
+        ['سارا'],
+        'p1',
+        {'guardian_person_id': 'p3'},
+      ),
+      ('undone sends nothing', ['رضا', 'علی'], 'p1', null),
+    ]) {
+      testWidgets('a guardian change $title', (tester) async {
+        final fakes = GroupsFakes(
+          (r) => r.method == 'PATCH'
+              ? jsonBody(200, personJson('p4', kind: 'dependent'))
+              : null,
+        );
+        await openApp(tester, fakes);
+        await openGroupScreen(tester);
+        await _personMenu(tester, 'p4');
+        await tapVisible(tester, find.text('ویرایش'));
+        expect(_offered(tester), ['p1']);
+
+        for (final guardian in guardians) {
+          await _pick(tester, 'guardian-picker', guardian);
+        }
+        expect(_offered(tester), [offered]);
+        await tapVisible(tester, find.text('ذخیره'));
+
+        expect([for (final w in fakes.writes) w.body], [?sent]);
+      });
+    }
 
     testWidgets('a member edits only the dependents they guard', (
       tester,
@@ -363,10 +548,10 @@ void main() {
       await openApp(tester, fakes);
       await openGroupScreen(tester);
 
-      // No admin controls, and no menu on anyone else.
+      // No admin controls, and no menu on anyone else's row.
       expect(find.byTooltip('تغییر نام گروه'), findsNothing);
       expect(find.text('دعوت'), findsNothing);
-      for (final id in ['p1', 'p2', 'p3', 'p4']) {
+      for (final id in ['p1', 'p3', 'p4']) {
         expect(
           find.descendant(of: _row(id), matching: find.byType(IconButton)),
           findsNothing,
@@ -378,7 +563,8 @@ void main() {
       await tapVisible(tester, find.text('ویرایش'));
       expect(find.text('نام'), findsOneWidget);
       expect(find.byKey(const Key('bearer-picker')), findsOneWidget);
-      expect(find.byKey(const Key('guardian-picker')), findsNothing);
+      // The guardian may hand over, to anyone.
+      expect(_offered(tester, 'guardian-picker'), ['p1', 'p2', 'p3']);
       expect(find.byType(SwitchListTile), findsNothing);
 
       await tester.enterText(fieldLabelled('نام'), 'آرشا');
@@ -401,13 +587,19 @@ void main() {
       });
     });
 
-    for (final (code, message) in [
-      ('bearer_chain', 'پرداخت‌کننده باید عضوی باشد'),
-      ('last_admin', 'اول یک نفر دیگر را مدیر کن'),
+    for (final (status, code, message) in [
+      (409, 'bearer_chain', 'پرداخت‌کننده باید عضوی باشد'),
+      (409, 'last_admin', 'اول یک نفر دیگر را مدیر کن'),
+      (
+        403,
+        'bearer_not_allowed',
+        'فقط خود عضو می‌تواند پرداخت‌کننده سهمش را عوض کند.',
+      ),
+      (403, 'guardian_not_allowed', 'مدیر گروه نمی‌تواند خودش را سرپرست کند.'),
     ]) {
       testWidgets('edit keeps the sheet open on $code', (tester) async {
         final fakes = GroupsFakes(
-          (r) => r.method == 'PATCH' ? errorBody(409, code) : null,
+          (r) => r.method == 'PATCH' ? errorBody(status, code) : null,
         );
         await openApp(tester, fakes);
         await openGroupScreen(tester);

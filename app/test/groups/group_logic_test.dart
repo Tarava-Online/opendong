@@ -120,9 +120,16 @@ void main() {
     ];
 
     // name, weight, bearer, role, guardian, remove
-    test('an admin on another member', () {
+    test('an admin cannot choose for another who pays their own share', () {
       expect(
         flags(permissionsFor(byId('p2'), myPersonId: 'p1', isAdmin: true)),
+        [false, true, false, true, false, true],
+      );
+    });
+
+    test('an admin may hand a borne member their share back', () {
+      expect(
+        flags(permissionsFor(byId('p3'), myPersonId: 'p1', isAdmin: true)),
         [false, true, true, true, false, true],
       );
     });
@@ -144,38 +151,122 @@ void main() {
     test('a guardian on their dependent', () {
       expect(
         flags(permissionsFor(byId('p4'), myPersonId: 'p1', isAdmin: false)),
-        [true, true, true, false, false, true],
+        [true, true, true, false, true, true],
       );
     });
 
-    test('a member on others and on themself changes nothing', () {
-      for (final id in ['p1', 'p2', 'p4']) {
+    test('R8: guardians: an admin cannot newly name themself', () {
+      List<String> ids(String me, {required bool admin}) => [
+        for (final p in eligibleGuardians(
+          byId('p4'),
+          [...people, _person(personJson('p9', name: null))],
+          myPersonId: me,
+          isAdmin: admin,
+        ))
+          p.id,
+      ];
+      // An admin who is not the guardian is left out.
+      expect(ids('p2', admin: true), ['p1', 'p3']);
+      // The current guardian may keep or hand over, admin or not.
+      for (final admin in [true, false]) {
+        expect(ids('p1', admin: admin), ['p1', 'p2', 'p3']);
+      }
+    });
+
+    test('R6: dependents do not keep a member from changing payer', () {
+      final family = [
+        _person(personJson('a')),
+        _person(personJson('b')),
+        _person(
+          personJson('c', kind: 'dependent', bearer: 'a', guardian: 'a'),
+        ),
+      ];
+      expect(
+        [
+          for (final p in eligibleBearers(
+            family.first,
+            family,
+            myPersonId: 'a',
+            isAdmin: false,
+          ))
+            p.id,
+        ],
+        ['a', 'b'],
+      );
+    });
+
+    test('a member on others changes nothing', () {
+      for (final id in ['p1', 'p3', 'p4']) {
         final p = permissionsFor(byId(id), myPersonId: 'p2', isAdmin: false);
         expect(p.canEdit, isFalse, reason: id);
         expect(p.remove, isFalse, reason: id);
       }
     });
 
-    test('bearers: active members who bear their own share', () {
-      List<String> ids(String target, List<Person> from) => [
-        for (final p in eligibleBearers(
-          from.firstWhere((p) => p.id == target),
-          from,
-        ))
-          p.id,
-      ];
-      // A dependent: no dependents, nobody borne by someone else.
-      expect(ids('p4', people), ['p1', 'p2']);
-      // A borne member may go back to paying for themself.
-      expect(ids('p3', people), ['p1', 'p2', 'p3']);
-      // Someone who bears others cannot get another bearer.
-      expect(ids('p1', people), ['p1']);
+    test('a member on themself changes only the bearer', () {
+      for (final id in ['p2', 'p3']) {
+        expect(
+          flags(permissionsFor(byId(id), myPersonId: id, isAdmin: false)),
+          [false, false, true, false, false, false],
+          reason: id,
+        );
+      }
+    });
+
+    List<String> ids(
+      String target,
+      List<Person> from, {
+      required String me,
+      bool admin = false,
+      String? guardian,
+    }) => [
+      for (final p in eligibleBearers(
+        from.firstWhere((p) => p.id == target),
+        from,
+        myPersonId: me,
+        isAdmin: admin,
+        guardianPersonId: guardian,
+      ))
+        p.id,
+    ];
+
+    test('R1: a member picks any bearer who pays their own, or themself', () {
+      for (final admin in [true, false]) {
+        expect(ids('p3', people, me: 'p3', admin: admin), ['p1', 'p2', 'p3']);
+        expect(ids('p2', people, me: 'p2', admin: admin), ['p1', 'p2']);
+        // Someone who bears others cannot get another bearer.
+        expect(ids('p1', people, me: 'p1', admin: admin), ['p1']);
+      }
       // A deleted account is not offered.
       final withDeleted = [
         ...people,
         _person(personJson('p9', name: null)),
       ];
-      expect(ids('p4', withDeleted), ['p1', 'p2']);
+      expect(ids('p2', withDeleted, me: 'p2'), ['p1', 'p2']);
+    });
+
+    test('R2: an admin may only hand a share back to its member', () {
+      expect(ids('p3', people, me: 'p1', admin: true), ['p3']);
+      expect(ids('p3', people, me: 'p2', admin: true), ['p3']);
+      expect(ids('p3', people, me: 'p2'), isEmpty);
+    });
+
+    test('R3: a dependent: the guardian or the bearer of the guardian', () {
+      // Guarded by Ali, who pays their own share.
+      expect(ids('p4', people, me: 'p1'), ['p1']);
+      expect(ids('p4', people, me: 'p2', admin: true), ['p1']);
+      // Neither admin nor guardian.
+      expect(ids('p4', people, me: 'p2'), isEmpty);
+      // Sara is borne by Ali: only Ali, never Sara.
+      expect(ids('p4', people, me: 'p2', admin: true, guardian: 'p3'), ['p1']);
+      expect(ids('p4', people, me: 'p1', admin: true, guardian: 'p2'), ['p2']);
+      // A deleted bearer is not offered.
+      final orphaned = [
+        _person(personJson('a', name: null)),
+        _person(personJson('b', bearer: 'a')),
+        _person(personJson('c', kind: 'dependent', bearer: 'a', guardian: 'b')),
+      ];
+      expect(ids('c', orphaned, me: 'b'), isEmpty);
     });
   });
 
