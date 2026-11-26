@@ -96,6 +96,10 @@ APKSIGNER="$(find "$sdk"/build-tools -mindepth 2 -maxdepth 2 -name apksigner 2>/
 
 version="$(sed -n 's/^version:[[:space:]]*\([^+[:space:]]*\).*/\1/p' "$ROOT/app/pubspec.yaml" | head -n1)"
 [ -n "$version" ] || die "cannot read version from app/pubspec.yaml"
+# A release tag must match the app version, or the APKs carry the wrong name and versionCode.
+if [ "${GITHUB_REF_TYPE:-}" = tag ] && [ "${GITHUB_REF_NAME:-}" != "v$version" ]; then
+  die "tag ${GITHUB_REF_NAME} does not match app/pubspec.yaml version $version (expected v$version)"
+fi
 
 # --- build ---------------------------------------------------------------------------------
 cleanup() { rm -f "${TARGET_PROPS:?}"; }
