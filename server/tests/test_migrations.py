@@ -76,6 +76,31 @@ def test_groups_migration_downgrade_then_upgrade(db_env: DbEnv) -> None:
     assert asyncio.run(_group_objects(db_env.admin_url)) == (3, 10, 6)
 
 
+async def _event_objects(admin_url: str) -> tuple[int, int, int]:
+    """(tables, functions, columns added to groups) of 0005_events."""
+    ((tables, functions, columns),) = await admin_query(
+        admin_url,
+        "SELECT (SELECT count(*) FROM pg_class WHERE relkind = 'r' "
+        "AND relname IN ('events', 'event_attendees', 'event_guests')), "
+        "(SELECT count(*) FROM pg_proc WHERE proname IN ('app_can_see_event', "
+        "'events_release_left_people', 'events_guard', 'events_child_guard', "
+        "'events_count_open')), "
+        "(SELECT count(*) FROM information_schema.columns "
+        "WHERE table_name = 'groups' AND column_name = 'open_events')",
+    )
+    return tables, functions, columns
+
+
+def test_events_migration_downgrade_then_upgrade(db_env: DbEnv) -> None:
+    cfg = alembic_config(db_env.owner_url)
+    assert asyncio.run(_event_objects(db_env.admin_url)) == (3, 5, 1)
+    command.downgrade(cfg, "0004_groups")
+    assert asyncio.run(_event_objects(db_env.admin_url)) == (0, 0, 0)
+    assert asyncio.run(_group_objects(db_env.admin_url)) == (3, 10, 6)  # 0004 is untouched
+    command.upgrade(cfg, "head")
+    assert asyncio.run(_event_objects(db_env.admin_url)) == (3, 5, 1)
+
+
 def test_auth_migration_downgrade_then_upgrade(db_env: DbEnv) -> None:
     cfg = alembic_config(db_env.owner_url)
     assert asyncio.run(_auth_objects(db_env.admin_url)) == (True, 4)

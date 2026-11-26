@@ -32,6 +32,7 @@ from app.groups.membership import (
     locked_roster,
     not_found,
     read_roster,
+    release_events,
     remove_member,
     revoke_invites_of,
 )
@@ -356,6 +357,7 @@ class GroupService:
                 ),
                 {"g": member.group_id, "p": target.id},
             )
+            await release_events(s)
 
     # ------------------------------------------------------------------ invites (admins)
     async def list_invites(self, member: Membership) -> list[dict[str, Any]]:

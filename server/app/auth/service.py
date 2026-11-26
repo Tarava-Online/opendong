@@ -86,9 +86,9 @@ def invalid_token() -> ApiError:
     return ApiError(401, "invalid_token")
 
 
-def clean_display_name(raw: str) -> str:
+def clean_display_name(raw: str, *, max_length: int = MAX_DISPLAY_NAME) -> str:
     name = raw.strip()
-    if not 1 <= len(name) <= MAX_DISPLAY_NAME:
+    if not 1 <= len(name) <= max_length:
         raise ApiError(400, "invalid_display_name")
     if any(
         ch in _BAD_NAME_CHARS or unicodedata.category(ch) in _BAD_NAME_CATEGORIES for ch in name

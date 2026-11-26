@@ -22,6 +22,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db import make_engine, make_sessionmaker
+from app.events.lifecycle import system_clock
 from app.main import create_app
 from app.settings import Settings
 from app.storage.memory import MemoryObjectStore
@@ -77,6 +78,12 @@ async def _setup_roles(admin_url: str, owner_pw: str, app_pw: str) -> None:
 
 
 RESET_STATEMENTS = [
+    "DROP TABLE IF EXISTS event_guests, event_attendees, events CASCADE",
+    "DROP FUNCTION IF EXISTS app_can_see_event(uuid)",
+    "DROP FUNCTION IF EXISTS events_release_left_people()",
+    "DROP FUNCTION IF EXISTS events_guard()",
+    "DROP FUNCTION IF EXISTS events_child_guard()",
+    "DROP FUNCTION IF EXISTS events_count_open()",
     "DROP TABLE IF EXISTS group_invites, group_people, groups CASCADE",
     "DROP FUNCTION IF EXISTS app_is_group_member()",
     "DROP FUNCTION IF EXISTS group_create(text, integer)",
@@ -371,6 +378,7 @@ async def make_api(db_env: DbEnv, jwt_pem: str):
         pem=None,
         hasher=TEST_HASHER,
         balance_guard=None,
+        clock=system_clock,
         **extra,
     ):
         store = MemoryObjectStore()
@@ -391,6 +399,7 @@ async def make_api(db_env: DbEnv, jwt_pem: str):
             mailer=mailer,
             store=store,
             balance_guard=balance_guard,
+            clock=clock,
         )
         lifespan = app.router.lifespan_context(app)
         await lifespan.__aenter__()

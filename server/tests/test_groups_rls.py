@@ -321,4 +321,4 @@ async def test_security_definer_functions(db_env: DbEnv) -> None:
         "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
         "WHERE n.nspname = 'public' AND p.prosecdef",
     )
-    assert total == len(FUNCTIONS) + 4 + 3  # 0002 and 0003
+    assert total == len(FUNCTIONS) + 4 + 3 + 2  # 0002, 0003 and 0005

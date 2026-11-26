@@ -175,6 +175,25 @@ The migration `0003_profile` creates the queue and its functions. Run
 photo and deleting an account with a photo fail. Downgrading drops the queue, including keys
 that are still pending.
 
+## Events
+
+Design: [ADR-0005](../docs/adr/0005-events-attendance-lifecycle.md); the API is in the contract
+under the `events` tag.
+
+- Migration `0005_events` creates `events`, `event_attendees` and `event_guests` (RLS enabled and
+  forced), the definer functions `app_can_see_event()` and `events_release_left_people()`,
+  triggers for the lifecycle and read-only rules, and `groups.open_events` (kept by a trigger).
+  The downgrade deletes every event.
+- Leaving, removal and account deletion call `events_release_left_people()` in the same
+  transaction.
+- "Today" is the date in `Asia/Tehran`; the `tzdata` dependency supplies the zone where the
+  system has no time zone database.
+- An event that was never published (a draft, or a draft that was cancelled) is visible to its
+  organizer only.
+- The database refuses to finalize an event while an attendance has no snapshot.
+- Limits: 500 draft or scheduled events per group, 50 guests per event, 100 attendees, 90 days
+  per event; 30 event creations per user per hour (Redis down: 503).
+
 ## Groups and invites
 
 Design: [ADR-0004](../docs/adr/0004-groups-households-invites.md); the API is in the contract

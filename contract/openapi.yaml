@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Open Dong API
-  version: 0.1.0
+  version: 0.2.0
   license:
     name: GNU Affero General Public License v3.0 or later
     identifier: AGPL-3.0-or-later
@@ -1000,7 +1000,7 @@ paths:
         "503": { $ref: "#/components/responses/Unavailable" }
 
   # ---------------------------------------------------------------- events (bearer token)
-  # Every operation below is planned (E3.1 server, E3.2 app). Design: docs/adr/0005-events-attendance-lifecycle.md.
+  # Served since 0.2.0 (E3.1). Design: docs/adr/0005-events-attendance-lifecycle.md.
   # Visibility (ADR-0005): an event the caller may not see answers 404 `not_found` on every route,
   # exactly like an id that does not exist. 422 body-schema failures do not depend on the event.
   /v1/groups/{group_id}/events:
@@ -1008,7 +1008,6 @@ paths:
       - $ref: "#/components/parameters/GroupId"
     get:
       operationId: eventsList
-      x-opendong-status: planned
       tags: [events]
       summary: Events of the group that the caller may see
       description: |
@@ -1058,7 +1057,6 @@ paths:
         "422": { $ref: "#/components/responses/ValidationFailed" }
     post:
       operationId: eventCreate
-      x-opendong-status: planned
       tags: [events]
       summary: Create an event as a draft; the caller becomes its organizer
       description: |
@@ -1108,7 +1106,6 @@ paths:
       - $ref: "#/components/parameters/EventId"
     get:
       operationId: eventGet
-      x-opendong-status: planned
       tags: [events]
       summary: One event with attendees, guests and what the caller may do
       security: [{ bearerAuth: [] }]
@@ -1122,7 +1119,6 @@ paths:
         "404": { $ref: "#/components/responses/EventNotFound" }
     patch:
       operationId: eventUpdate
-      x-opendong-status: planned
       tags: [events]
       summary: Change name, dates or location (organizer or admin, draft or scheduled only)
       description: |
@@ -1165,7 +1161,6 @@ paths:
         "422": { $ref: "#/components/responses/ValidationFailed" }
     delete:
       operationId: eventDelete
-      x-opendong-status: planned
       tags: [events]
       summary: Delete a draft (organizer or admin who can see it)
       description: |
@@ -1184,7 +1179,6 @@ paths:
       - $ref: "#/components/parameters/EventId"
     post:
       operationId: eventPublish
-      x-opendong-status: planned
       tags: [events]
       summary: Publish a draft (draft to scheduled); attendees can see it from now on
       description: Organizer or admin who can see the event. Any status but `draft` answers 409 `invalid_transition`.
@@ -1205,7 +1199,6 @@ paths:
       - $ref: "#/components/parameters/EventId"
     post:
       operationId: eventCancel
-      x-opendong-status: planned
       tags: [events]
       summary: Cancel a draft or scheduled event
       description: |
@@ -1229,7 +1222,6 @@ paths:
       - $ref: "#/components/parameters/EventId"
     post:
       operationId: eventFinalize
-      x-opendong-status: planned
       tags: [events]
       summary: Finalize a scheduled event and freeze weights and bearers
       description: |
@@ -1262,7 +1254,6 @@ paths:
       - $ref: "#/components/parameters/EventId"
     put:
       operationId: eventOrganizerTransfer
-      x-opendong-status: planned
       tags: [events]
       summary: Hand the event to another organizer (organizer or admin who can see it)
       description: |
@@ -1296,7 +1287,6 @@ paths:
       - $ref: "#/components/parameters/EventId"
     put:
       operationId: eventAttendeesReplace
-      x-opendong-status: planned
       tags: [events]
       summary: Replace the set of attendees (organizer or admin who can see the event)
       description: |
@@ -1346,7 +1336,6 @@ paths:
       - $ref: "#/components/parameters/PersonId"
     patch:
       operationId: eventAttendeeUpdate
-      x-opendong-status: planned
       tags: [events]
       summary: Set or clear one attendee's weight or bearer override
       description: |
@@ -1386,7 +1375,6 @@ paths:
       - $ref: "#/components/parameters/EventId"
     post:
       operationId: eventGuestCreate
-      x-opendong-status: planned
       tags: [events]
       summary: Add a guest (an event-only participant without account or group membership)
       description: |
@@ -1433,7 +1421,6 @@ paths:
       - $ref: "#/components/parameters/GuestId"
     patch:
       operationId: eventGuestUpdate
-      x-opendong-status: planned
       tags: [events]
       summary: Change a guest's name, weight, mode or sponsor
       description: |
@@ -1469,7 +1456,6 @@ paths:
         "422": { $ref: "#/components/responses/ValidationFailed" }
     delete:
       operationId: eventGuestDelete
-      x-opendong-status: planned
       tags: [events]
       summary: Remove a guest
       description: Draft or scheduled only (409 `not_editable`). An unknown guest id answers 404 `not_found`.

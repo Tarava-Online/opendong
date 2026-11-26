@@ -15,6 +15,9 @@ from app.auth import routes as auth_routes
 from app.auth.setup import build_auth
 from app.db import make_engine, make_sessionmaker
 from app.errors import install_error_handlers
+from app.events import routes as event_routes
+from app.events.lifecycle import Clock, system_clock
+from app.events.service import EventService
 from app.groups import routes as group_routes
 from app.groups.codes import build_invite_codes
 from app.groups.service import GroupService
@@ -39,9 +42,10 @@ def create_app(
     mailer: Mailer | None = None,
     store: ObjectStore | None = None,
     balance_guard: BalanceGuard | None = None,
+    clock: Clock = system_clock,
 ) -> FastAPI:
     """The keyword arguments are injection points for tests (``balance_guard`` is also where
-    the ledger of E5 plugs in)."""
+    the ledger of E5 plugs in). ``clock`` decides what "today" is for events."""
     settings = settings or Settings()  # values come from the environment
     engine = make_engine(settings.database_url.get_secret_value())
     sessionmaker = make_sessionmaker(engine)
@@ -61,6 +65,7 @@ def create_app(
                 store=store,
             )
             app.state.groups = GroupService(app.state.auth, build_invite_codes(settings))
+            app.state.events = EventService(app.state.auth, clock)
             deletes = ObjectDeleteQueue(sessionmaker, app.state.auth.store)
             app.state.profile = ProfileService(
                 app.state.auth,
@@ -84,7 +89,7 @@ def create_app(
 
     app = FastAPI(
         title="Open Dong API",
-        version="0.1.0",
+        version="0.2.0",
         lifespan=lifespan,
         docs_url="/docs" if settings.debug else None,
         redoc_url="/redoc" if settings.debug else None,
@@ -97,6 +102,7 @@ def create_app(
     app.include_router(auth_routes.router)
     app.include_router(me_routes.router)
     app.include_router(group_routes.router)
+    app.include_router(event_routes.router)
 
     # Wrap the complete stack so the headers also reach responses that Starlette's
     # ServerErrorMiddleware builds for unhandled exceptions (add_middleware would sit inside it).

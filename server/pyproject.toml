@@ -20,6 +20,7 @@ dependencies = [
     "boto3>=1.36",
     "pillow>=11",
     "python-multipart>=0.0.18",
+    "tzdata>=2025.2",
 ]
 
 [dependency-groups]

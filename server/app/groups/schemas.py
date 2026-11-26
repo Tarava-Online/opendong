@@ -13,7 +13,7 @@ Weight = Annotated[StrictInt, Field(ge=1, le=1000)]
 Name = Annotated[str, Field(min_length=1, max_length=256)]
 
 
-class _Patch(Strict):
+class Patch(Strict):
     """Only the fields present change; at least one, and ``null`` only where it is allowed."""
 
     @model_validator(mode="before")
@@ -26,7 +26,7 @@ class _Patch(Strict):
         return data
 
     @model_validator(mode="after")
-    def _at_least_one_field(self) -> "_Patch":
+    def _at_least_one_field(self) -> "Patch":
         if not self.model_fields_set:
             raise ValueError("at least one field is required")
         return self
@@ -41,7 +41,7 @@ class GroupCreateIn(Strict):
     my_weight_permille: Weight = 1000
 
 
-class GroupUpdateIn(_Patch):
+class GroupUpdateIn(Patch):
     name: Name | None = None
     custodian_person_id: uuid.UUID | None = None
 
@@ -63,7 +63,7 @@ class DependentCreateIn(Strict):
         return data
 
 
-class PersonUpdateIn(_Patch):
+class PersonUpdateIn(Patch):
     display_name: Name | None = None
     weight_permille: Weight | None = None
     bearer_person_id: uuid.UUID | None = None

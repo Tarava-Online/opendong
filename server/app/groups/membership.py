@@ -102,14 +102,21 @@ async def revoke_invites_of(s: AsyncSession, group_id: uuid.UUID, person_id: uui
     )
 
 
+async def release_events(s: AsyncSession) -> None:
+    """Take the people who have just left out of the open events of the current group
+    (ADR-0005). Runs in the same transaction, after ``left_at`` is set."""
+    await s.execute(text("SELECT events_release_left_people()"))
+
+
 async def remove_member(s: AsyncSession, roster: Roster, leaver: Person) -> None:
     """The cascade of leaving and removal. The caller has locked the group and checked the
     last-admin rule.
 
     The member's dependents leave too, everyone else they bore bears their own share, the
     invites they created are revoked, and a group without members loses all its invites. The
-    rows are marked as left in the last statement: when the leaver is the caller, RLS shows
-    nothing of the group after it.
+    rows are marked as left after all other changes: when the leaver is the caller, RLS shows
+    nothing of the group from then on, and only the definer function that releases their
+    events still works.
     """
     params: dict[str, Any] = {"g": roster.group_id, "p": leaver.id}
     await s.execute(
@@ -144,6 +151,7 @@ async def remove_member(s: AsyncSession, roster: Roster, leaver: Person) -> None
         ),
         params,
     )
+    await release_events(s)
 
 
 async def leave_all_groups(s: AsyncSession, user_id: uuid.UUID) -> None:
