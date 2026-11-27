@@ -5,6 +5,18 @@
 - Amended 2026-11-26 (DONG-53): visibility rule 3 covers the effective bearer of **any**
   attending person, not only of an attending dependent, because whoever pays must be able to
   see the event (migration `0006_event_bearer_visibility`).
+- Amended 2026-11-27 (E4, [ADR-0006](0006-expenses-receipts.md), takes effect with migrations
+  `0007` to `0009`, version 0.3.0). The text below describes 0.2.x where it differs:
+  - cancel answers 409 `event_has_expenses` while a live expense exists;
+  - replacing attendees without a payer of a live expense answers 409 `attendee_is_payer`;
+  - leaving, removal and account deletion of such a payer in a draft or scheduled event answer
+    409 `member_is_payer`, so a leaver never cancels an event that has live expenses;
+  - the database requires the creator as organizer on insert, an attendee as new organizer,
+    and checks the finalize preconditions itself;
+  - `finalized -> settled` is blocked in the database until E5 adds its own path;
+  - expenses are written only while the event is `scheduled`, never after finalize;
+  - visibility is unchanged; the policies evaluate it less often, and the `open_events`
+    counter is no longer writable by the application.
 
 ## Context
 

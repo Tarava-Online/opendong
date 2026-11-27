@@ -32,7 +32,7 @@ the fewest transfers to settle up.
 | Event (برنامه/دورهمی) | Name, date range, optional location, attendees, expenses, chat, gallery. |
 | Guest | Event-only participant, not a group member. Paid by self, by a sponsor, or shared. |
 | Organizer | Creator of the event; usually the مادرخرج. Can cancel / finalize. |
-| Expense | A purchase in an event: one or more payers, lump sum or line items, receipts. |
+| Expense | A purchase in an event: one or more payers (attending members), lump sum or line items, receipts (ADR-0006). |
 | Fund (صندوق) | Group money held by a custodian; members deposit into it. |
 | Ledger | Append-only double-entry journal of the group. Balances are derived, never stored. |
 | Personal debt | A debt between two members outside any event, netted in settlement. |
@@ -96,7 +96,8 @@ the fewest transfers to settle up.
 ## 5. Money and the dong engine (E5 core)
 
 All amounts are **integers** in the group's minor unit (default currency IRT/toman, integer).
-No floats anywhere, in the app or the server.
+No floats anywhere, in the app or the server. Expense amounts, their limits and the payer
+sums are fixed in ADR-0006; expenses are written only while the event is scheduled.
 
 ### 5.1 Per-event share
 
@@ -105,7 +106,8 @@ No floats anywhere, in the app or the server.
    `shared` (guest's share is spread over the non-guest attendees by weight).
 3. Event cost `C = Σ expenses`. Share `s_p = C · w_p / W` using the **largest remainder
    method** so `Σ s_p = C` exactly; ties broken by stable participant id.
-4. Bearer charge `d_b = Σ s_p for b(p)=b`. Paid `c_b = Σ expense amounts paid by b`.
+4. Bearer charge `d_b = Σ s_p for b(p)=b`. Paid `c_b = Σ b's payer amounts` over the
+   event's expenses (an expense can have several payers; a payer who bears nobody has `d_b = 0`).
 5. Event net `n_b = c_b − d_b` (positive = is owed). This is the "dong per event" view.
    Optional later: per-expense participant subset (e.g. items not everyone consumed).
 
@@ -115,7 +117,7 @@ Accounts per group: `Member:u`, `Deposit:u` (u's money in the fund), `Fund` (cas
 the custodian), `Event:e` (clearing). Every posting is a balanced journal entry; corrections
 are reversal entries, never updates or deletes.
 
-- Expense paid by u (on finalize): Dr `Event:e` / Cr `Member:u`.
+- Amount paid by u in an expense (on finalize, one per payer): Dr `Event:e` / Cr `Member:u`.
 - Share charged to bearer b: Dr `Member:b` / Cr `Event:e` (event clears to zero).
 - **Fund first**: on finalize, b's charge is covered from `Deposit:b` up to its
   balance; the fund then owes that amount to the event's creditors, so the settlement plan
@@ -179,7 +181,8 @@ Authorization and privacy (E3, E13)
 - Bank SMS (E7): parsed **on the device only**; raw SMS never leaves the phone; off by
   default, one switch to disable; only a user-confirmed expense is sent.
 - Android: `allowBackup=false`, cleartext traffic disabled, `FLAG_SECURE` on money screens
-  (setting), minimal permissions requested at the moment of use.
+  (setting; always on for expense and receipt screens, ADR-0006), minimal permissions requested
+  at the moment of use. Expenses are online only (no local cache).
 - Account deletion and data export (JSON) from the profile; privacy policy in the repo.
 
 ## 7. Epics
