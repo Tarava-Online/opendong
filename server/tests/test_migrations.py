@@ -187,7 +187,7 @@ def test_hardening_migration_downgrade_then_upgrade(db_env: DbEnv) -> None:
     command.downgrade(cfg, "0003_profile")
     command.upgrade(cfg, "0006_event_bearer_visibility")
     before = _schema(db_env.admin_url)
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "0007_events_hardening")
     after = _schema(db_env.admin_url)
     for part in ("functions", "policies", "table_grants", "column_grants", "indexes"):
         assert after[part] != before[part], part
@@ -200,9 +200,72 @@ def test_hardening_migration_downgrade_then_upgrade(db_env: DbEnv) -> None:
         command.downgrade(cfg, "0006_event_bearer_visibility")
         assert _schema(db_env.admin_url) == before
         assert _trigger_settings(db_env.admin_url) == dict.fromkeys(_TRIGGER_FUNCTIONS, old)
-        command.upgrade(cfg, "head")
+        command.upgrade(cfg, "0007_events_hardening")
         assert _schema(db_env.admin_url) == after
         assert _trigger_settings(db_env.admin_url) == dict.fromkeys(_TRIGGER_FUNCTIONS, new)
+    command.upgrade(cfg, "head")
+
+
+_EXPENSE_FUNCTIONS = {
+    # name: (SECURITY DEFINER, executable by the app)
+    "app_expense_list_extras": (True, True),
+    "event_attendees_keep_payers": (True, False),
+    "events_keep_expenses": (True, False),
+    "expense_children_guard": (False, False),
+    "expense_commit": (True, False),
+    "expenses_guard": (False, False),
+    "group_people_keep_payers": (True, False),
+    "my_expense_entry_export": (True, True),
+    "my_expense_paid_export": (True, True),
+    "users_keep_payers": (True, False),
+}
+
+
+def _expense_functions(admin_url: str) -> dict[str, tuple]:
+    """name: (owner, definer, proconfig, app may execute, PUBLIC may execute)."""
+    rows = asyncio.run(
+        admin_query(
+            admin_url,
+            "SELECT p.proname, pg_get_userbyid(p.proowner), p.prosecdef, p.proconfig, "
+            "has_function_privilege('opendong_app', p.oid, 'EXECUTE'), "
+            "EXISTS (SELECT 1 FROM aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) a "
+            "WHERE a.grantee = 0) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
+            "WHERE n.nspname = 'public' AND p.proname = ANY(:names)",
+            names=list(_EXPENSE_FUNCTIONS),
+        )
+    )
+    return {name: tuple(rest) for name, *rest in rows}
+
+
+def test_expenses_migration_downgrade_then_upgrade(db_env: DbEnv) -> None:
+    cfg = alembic_config(db_env.owner_url)
+    # Everything up to 0007 built again: what the downgrade of 0008 has to restore.
+    command.downgrade(cfg, "0003_profile")
+    command.upgrade(cfg, "0007_events_hardening")
+    before = _schema(db_env.admin_url)
+    command.upgrade(cfg, "0008_expenses")
+    after = _schema(db_env.admin_url)
+    for part in before:
+        assert after[part] != before[part], part
+    expected = {
+        name: (
+            "opendong_owner",
+            definer,
+            ["search_path=pg_catalog, public, pg_temp"],
+            app,
+            False,
+        )
+        for name, (definer, app) in _EXPENSE_FUNCTIONS.items()
+    }
+    assert _expense_functions(db_env.admin_url) == expected
+    for _ in range(2):
+        command.downgrade(cfg, "0007_events_hardening")
+        assert _schema(db_env.admin_url) == before
+        assert _expense_functions(db_env.admin_url) == {}
+        command.upgrade(cfg, "0008_expenses")
+        assert _schema(db_env.admin_url) == after
+        assert _expense_functions(db_env.admin_url) == expected
+    command.upgrade(cfg, "head")
 
 
 def test_auth_migration_downgrade_then_upgrade(db_env: DbEnv) -> None:

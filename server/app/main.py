@@ -18,6 +18,8 @@ from app.errors import install_error_handlers
 from app.events import routes as event_routes
 from app.events.lifecycle import Clock, system_clock
 from app.events.service import EventService
+from app.expenses import routes as expense_routes
+from app.expenses.service import ExpenseService
 from app.groups import routes as group_routes
 from app.groups.codes import build_invite_codes
 from app.groups.service import GroupService
@@ -66,6 +68,7 @@ def create_app(
             )
             app.state.groups = GroupService(app.state.auth, build_invite_codes(settings))
             app.state.events = EventService(app.state.auth, clock)
+            app.state.expenses = ExpenseService(app.state.auth)
             deletes = ObjectDeleteQueue(sessionmaker, app.state.auth.store)
             app.state.profile = ProfileService(
                 app.state.auth,
@@ -103,6 +106,7 @@ def create_app(
     app.include_router(me_routes.router)
     app.include_router(group_routes.router)
     app.include_router(event_routes.router)
+    app.include_router(expense_routes.router)
 
     # Wrap the complete stack so the headers also reach responses that Starlette's
     # ServerErrorMiddleware builds for unhandled exceptions (add_middleware would sit inside it).

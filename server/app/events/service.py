@@ -109,6 +109,18 @@ _UPSERT_ATTENDEES = text(
     "bearer_override_person_id = EXCLUDED.bearer_override_person_id"
 )
 
+# A live expense keeps its event from being cancelled and its payers from being dropped
+# (ADR-0006). The database guards are the rule; these answer first for a caller who sees them.
+_HAS_EXPENSES = text(
+    "SELECT EXISTS (SELECT 1 FROM expenses "
+    "WHERE group_id = :g AND event_id = :e AND deleted_at IS NULL)"
+)
+_DROPS_PAYER = text(
+    "SELECT EXISTS (SELECT 1 FROM expense_payers p JOIN expenses x "
+    "ON x.group_id = p.group_id AND x.event_id = p.event_id AND x.id = p.expense_id "
+    "WHERE p.group_id = :g AND p.event_id = :e AND x.deleted_at IS NULL "
+    "AND p.person_id <> ALL(CAST(:keep AS uuid[])))"
+)
 _TOUCH = text("UPDATE events SET updated_at = now() WHERE group_id = :g AND id = :e")
 _PUBLISH = text(
     "UPDATE events SET status = 'scheduled', published_at = now(), updated_at = now() "
@@ -166,6 +178,9 @@ class OpenEvent:
     @property
     def manages(self) -> bool:
         return self.roster.is_admin or self.row["organizer_person_id"] == self.roster.me.id
+
+    async def has_expenses(self) -> bool:
+        return (await self.s.execute(_HAS_EXPENSES, self.keys)).scalar_one()
 
     def require_manager(self) -> None:
         if not self.manages:
@@ -308,7 +323,16 @@ class EventService:
             "i_am_attending": any(a["person_id"] == roster.me.id for a in attendees),
             "attendees": attendees,
             "guests": guests,
-            "capabilities": capabilities(event.manages, row["status"], row["start_date"], on),
+            "capabilities": capabilities(
+                event.manages,
+                row["status"],
+                row["start_date"],
+                on,
+                # Only can_cancel needs it.
+                has_expenses=event.manages
+                and row["status"] in EDITABLE
+                and await event.has_expenses(),
+            ),
         }
 
     # ------------------------------------------------------------------ events
@@ -461,6 +485,8 @@ class EventService:
     async def cancel(self, member: Membership, event_id: uuid.UUID) -> dict[str, Any]:
         async with self._event(member, event_id) as event:
             event.require_status(*EDITABLE)
+            if await event.has_expenses():
+                raise ApiError(409, "event_has_expenses")
             await event.s.execute(_CANCEL, event.keys)
             return await self._detail(event.s, event.roster, event.id)
 
@@ -518,6 +544,9 @@ class EventService:
                 for g in await self._guests(event.s, event.id)
             ):
                 raise invalid_sponsor(409)
+            dropped = await event.s.execute(_DROPS_PAYER, {**event.keys, "keep": list(keep)})
+            if dropped.scalar_one():
+                raise ApiError(409, "attendee_is_payer")
             _keep_access(event, ((a.person_id, a.bearer_person_id) for a in attendees))
             await _write_attendees(event.s, event.roster, event.id, attendees)
             await event.s.execute(

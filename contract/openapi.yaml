@@ -1533,11 +1533,12 @@ paths:
         "409": { $ref: "#/components/responses/NotEditable" }
 
   # ---------------------------------------------------------------- expenses (bearer token)
-  # Planned for 0.3.0. Design: docs/adr/0006-expenses-receipts.md.
+  # For 0.3.0; the receipt operations are still planned. Design: docs/adr/0006-expenses-receipts.md.
   # Visibility is that of the event (ADR-0005): a caller who may not see the event gets 404
   # `not_found` on every route, exactly like an id that does not exist. Any viewer of the event
-  # reads and adds expenses; changing one needs its creator, the organizer or an admin who can
-  # see the event. Writes need the event status `scheduled` (409 `not_editable` otherwise).
+  # reads and adds expenses; changing one needs its creator, a person named as its payer, the
+  # organizer or an admin who can see the event. Writes need the event status `scheduled`
+  # (409 `not_editable` otherwise).
   # Amounts are integer toman; a float, string or boolean is 422.
   /v1/groups/{group_id}/events/{event_id}/expenses:
     parameters:
@@ -1546,7 +1547,6 @@ paths:
     get:
       operationId: expensesList
       tags: [expenses]
-      x-opendong-status: planned
       x-opendong-since: "0.3.0"
       summary: The event's expenses and its total
       description: |
@@ -1573,7 +1573,6 @@ paths:
     post:
       operationId: expenseCreate
       tags: [expenses]
-      x-opendong-status: planned
       x-opendong-since: "0.3.0"
       summary: Add an expense (any viewer of the event; idempotent by the client's id)
       description: |
@@ -1630,7 +1629,6 @@ paths:
     get:
       operationId: expenseGet
       tags: [expenses]
-      x-opendong-status: planned
       x-opendong-since: "0.3.0"
       summary: One expense with lines and receipts (fresh receipt URLs)
       description: A deleted expense answers 404 `not_found`; its history stays readable.
@@ -1646,10 +1644,13 @@ paths:
     put:
       operationId: expenseUpdate
       tags: [expenses]
-      x-opendong-status: planned
       x-opendong-since: "0.3.0"
-      summary: Replace an expense (creator, organizer or admin who can see the event)
+      summary: Replace an expense (creator, payer, organizer or admin who can see the event)
       description: |
+        Editors are the creator, a person who is a payer of this expense before the change,
+        the organizer, and an admin who can see the event. A payer may remove themself with
+        this change and is then no longer an editor, unless they are one in another way.
+
         The body is the whole expense and the `version` it was read at; another current version
         answers 409 `stale_version`. Rules as for create. A line sent with the `id` of a
         current line keeps its identity and receipts; a line without `id` is new; a current
@@ -1684,9 +1685,8 @@ paths:
     delete:
       operationId: expenseDelete
       tags: [expenses]
-      x-opendong-status: planned
       x-opendong-since: "0.3.0"
-      summary: Delete an expense (creator, organizer or admin who can see the event)
+      summary: Delete an expense (creator, payer, organizer or admin who can see the event)
       description: |
         A soft delete: the expense leaves the total, its receipt images are deleted, its
         history stays. Deleting an already deleted expense answers 204 (safe to retry,
@@ -1717,7 +1717,6 @@ paths:
     get:
       operationId: expenseHistory
       tags: [expenses]
-      x-opendong-status: planned
       x-opendong-since: "0.3.0"
       summary: Who changed the expense, when, and what it looked like
       description: |
@@ -1761,7 +1760,7 @@ paths:
       tags: [expenses]
       x-opendong-status: planned
       x-opendong-since: "0.3.0"
-      summary: Add a receipt photo (creator, organizer or admin who can see the event)
+      summary: Add a receipt photo (creator, payer, organizer or admin who can see the event)
       description: |
         JPEG, PNG or WebP, at most 5 MiB, detected from the content. The app downscales to a
         longer side of 2048 px first. The server re-encodes to JPEG (longer side at most
@@ -1819,7 +1818,7 @@ paths:
       tags: [expenses]
       x-opendong-status: planned
       x-opendong-since: "0.3.0"
-      summary: Remove a receipt (creator, organizer or admin who can see the event)
+      summary: Remove a receipt (creator, payer, organizer or admin who can see the event)
       description: |
         Deletes the image and increments the expense `version`. A receipt that is not (or no
         longer) on this expense answers 404 `not_found`. Scheduled events only (409
@@ -2476,8 +2475,8 @@ components:
         can_edit:
           type: boolean
           description: |
-            The caller may change, delete and add or remove receipts now (creator, organizer or
-            admin; event scheduled; not deleted). Never a security check.
+            The caller may change, delete and add or remove receipts now (creator, payer,
+            organizer or admin; event scheduled; not deleted). Never a security check.
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         deleted_at: { type: [string, "null"], format: date-time }
@@ -2682,7 +2681,7 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     NotExpenseEditor:
-      description: "`not_expense_editor`: the caller sees the event but is not the expense's creator, the organizer or an admin."
+      description: "`not_expense_editor`: the caller sees the event but is not the expense's creator, a payer of it, the organizer or an admin."
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }

@@ -78,6 +78,7 @@ async def _setup_roles(admin_url: str, owner_pw: str, app_pw: str) -> None:
 
 
 RESET_STATEMENTS = [
+    "DROP TABLE IF EXISTS expense_revisions, expense_lines, expense_payers, expenses CASCADE",
     "DROP TABLE IF EXISTS event_guests, event_attendees, events CASCADE",
     "DROP FUNCTION IF EXISTS app_can_see_event(uuid)",
     "DROP FUNCTION IF EXISTS events_release_left_people()",
@@ -107,6 +108,17 @@ RESET_STATEMENTS = [
     "DROP FUNCTION IF EXISTS auth_login_lookup(text)",
     "DROP FUNCTION IF EXISTS auth_recovery_lookup(text)",
     "DROP FUNCTION IF EXISTS auth_refresh_lookup(bytea)",
+    # 0008_expenses; after the tables whose triggers use them.
+    "DROP FUNCTION IF EXISTS expenses_guard()",
+    "DROP FUNCTION IF EXISTS expense_children_guard()",
+    "DROP FUNCTION IF EXISTS expense_commit()",
+    "DROP FUNCTION IF EXISTS event_attendees_keep_payers()",
+    "DROP FUNCTION IF EXISTS group_people_keep_payers()",
+    "DROP FUNCTION IF EXISTS users_keep_payers()",
+    "DROP FUNCTION IF EXISTS events_keep_expenses()",
+    "DROP FUNCTION IF EXISTS app_expense_list_extras(uuid)",
+    "DROP FUNCTION IF EXISTS my_expense_paid_export()",
+    "DROP FUNCTION IF EXISTS my_expense_entry_export()",
     "DROP TABLE IF EXISTS rls_probe",
     "DROP FUNCTION IF EXISTS app_current_group_id()",
     "DROP FUNCTION IF EXISTS app_current_user_id()",

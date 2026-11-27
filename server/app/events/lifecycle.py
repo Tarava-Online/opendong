@@ -29,13 +29,16 @@ def phase_of(status: str, start: date, end: date | None, on: date) -> str:
     return "active" if on <= (end or start) else "past"
 
 
-def capabilities(manages: bool, status: str, start: date, on: date) -> dict[str, bool]:
+def capabilities(
+    manages: bool, status: str, start: date, on: date, *, has_expenses: bool = False
+) -> dict[str, bool]:
+    """``has_expenses``: a live expense exists, which keeps the event from being cancelled."""
     editable = manages and status in EDITABLE
     return {
         "can_manage": manages,
         "can_edit": editable,
         "can_publish": manages and status == "draft",
-        "can_cancel": editable,
+        "can_cancel": editable and not has_expenses,
         "can_finalize": manages and status == "scheduled" and start <= on,
         "can_delete": manages and status == "draft",
     }

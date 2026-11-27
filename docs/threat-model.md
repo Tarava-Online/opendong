@@ -1,7 +1,7 @@
 # Threat model
 
 Status: Draft v1 (2026-11-24), owner epic E0. Derived from `docs/epic-plan.md` sections 4 and 6.
-Updated 2026-11-27 for expenses and receipts (E4, ADR-0006).
+Updated 2026-11-27 for expenses and receipts (E4, ADR-0006), 2026-11-28 for payers as editors.
 All mitigations are `planned` until the named epic ships; the status column is updated then.
 
 Method: assets and trust boundaries first, then one STRIDE-style table per actor
@@ -46,11 +46,11 @@ change the ledger, or act as someone else.
 | Threat | Impact | Mitigation | Enforced in | Status |
 | --- | --- | --- | --- | --- |
 | IDOR: request another event's expenses, chat or gallery by id (I) | Disclosure of private data | RLS on every group/event table plus service checks; IDOR tests with a second user and group | Postgres, API (E3, E13) | planned E3, E13 |
-| Edit or delete someone else's expense or payment (T) | Wrong debts | Ownership and role checks (creator, organizer, seeing admin) in the API and in RLS; soft delete; append-only ledger entries with audit trail | API, DB constraints (E4, E5) | planned E4, E5 |
+| Edit or delete someone else's expense or payment (T) | Wrong debts | Ownership and role checks in the API and in RLS: the editors of an expense are its creator, a person named as its payer (who can therefore also change what the creator wrote, including the other payers), the organizer and a seeing admin; soft delete; append-only ledger entries with audit trail | API, DB constraints (E4, E5) | planned E4, E5 |
 | Change an expense without a trace, or deny a change (T, R) | Dispute | Revision written by the database in the same transaction, with actor and snapshot; the app role cannot insert, change or delete it | Postgres triggers (E4) | planned E4 |
 | Wrong sums or a payer who is not there, through a race, a bug or injected SQL (T) | Wrong debts | Deferred sum and payer checks, event row lock, guards on attendance, leaving, account deletion and cancel, all below the service; locked after finalize | Postgres (E4) | planned E4 |
 | Forge the organizer or the open-event count, or finalize an unfit event, below the service (T, E) | Gain edit rights, freeze wrong bearers | Column grant, organizer rules and finalize preconditions in the database | Postgres (E4, `0007`) | planned E4 |
-| Name another member as payer to block their leaving, account deletion or the cancel (T, D) | Member held in a group or event | History shows who did it; creator, organizer or a seeing admin edits or deletes it; finalize ends the block. Residual risk, see section 4 | API (E4) | planned E4 |
+| Name another member as payer to block their leaving, account deletion or the cancel (T, D) | Member held in a group or event | History shows who did it; the named payer is an editor of that expense and, like the creator, the organizer or a seeing admin, edits or deletes it; finalize ends the block. Residual risk, see section 4 | API (E4) | planned E4 |
 | Probe whether an expense id exists in another event (I) | Disclosure of hidden events | Ids are unique per event only; every hidden resource answers the same 404 | API, DB key (E4) | planned E4 |
 | Deny a payment, or forge a confirmation (R, S) | Dispute, loss | Recipient confirms payments; debtor accepts creditor-entered debts | API (E5) | planned E5 |
 | Guess object keys or reuse presigned URLs (I) | Media leak | Random UUID keys, URLs of 5 minutes or less, access check before signing; receipt keys constrained to their own prefix in the database | API, object store (E4, E9, E13) | planned E4, E9, E13 |
@@ -145,7 +145,7 @@ The provider (a UnifiedPush distributor or FCM) sees device tokens, timing and p
 | Push provider sees metadata (timing, device token) | Accepted; content-free payloads limit it to metadata. |
 | Rooted device or malware on the phone defeats local protections | Accepted; out of scope. |
 | Group members can screenshot or forward what they legitimately see | Accepted; cannot be prevented. |
-| Any viewer of an event can name an attending member as payer, which blocks that member's leaving, removal and account deletion, and the event's cancel, until the expense is changed or the event finalized (ADR-0006) | Accepted for v1; the history names the author. Revisit before a public release (account deletion must not depend on others). |
+| Any viewer of an event can name an attending member as payer, which blocks that member's leaving, removal and account deletion, and the event's cancel, until the expense is changed or the event finalized (ADR-0006) | Accepted for v1; the named member is an editor of the expense and can lift the block; the history names the author. Revisit before a public release (account deletion must not depend on others). |
 | A removing admin who cannot see an event learns from `member_is_payer` that the member paid something in an open event | Accepted; no event, amount or name is revealed. |
 | Receipt images, titles and line names stay after their author deletes the account; a receipt can show personal data | Accepted: they are the group's record. Editors can remove a receipt while the event is scheduled; disclose in the privacy policy (E13). |
 | A receipt URL keeps working for up to 5 minutes after access is lost | Accepted; short lifetime. |

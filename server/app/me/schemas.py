@@ -72,9 +72,49 @@ class ExportGroupOut(BaseModel):
     dependents: list[ExportDependentOut]
 
 
+class ExportExpensePaidOut(BaseModel):
+    group_id: uuid.UUID
+    event_id: uuid.UUID
+    expense_id: uuid.UUID
+    title: str
+    category: str
+    my_amount: int
+    created_at: datetime
+    deleted_at: datetime | None
+
+
+class ExportExpenseLineOut(BaseModel):
+    name: str
+    amount: int
+    quantity: int | None
+    unit_price: int | None
+
+
+class ExportExpenseContentOut(BaseModel):
+    title: str
+    category: str
+    kind: Literal["lump", "itemised"]
+    amount: int
+    adjustment: int
+    lines: list[ExportExpenseLineOut]
+    my_paid_amount: int | None
+
+
+class ExportExpenseEntryOut(BaseModel):
+    group_id: uuid.UUID
+    event_id: uuid.UUID
+    expense_id: uuid.UUID
+    version: int
+    action: Literal["created", "updated", "deleted", "receipt_added", "receipt_removed"]
+    at: datetime
+    content: ExportExpenseContentOut | None
+
+
 class ExportOut(BaseModel):
     format_version: Literal[1] = 1
     exported_at: datetime
     user: ExportUserOut
     sessions: list[ExportSessionOut]
     groups: list[ExportGroupOut]
+    expenses_paid: list[ExportExpensePaidOut]
+    expense_entries: list[ExportExpenseEntryOut]

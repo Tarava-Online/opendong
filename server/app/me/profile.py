@@ -17,6 +17,7 @@ from sqlalchemy import text
 from app.auth.emailcode import PURPOSE_RESET_PASSWORD, PURPOSE_VERIFY_EMAIL
 from app.auth.service import AuthContext, AuthService, clean_display_name
 from app.errors import ApiError, unauthenticated, unavailable
+from app.expenses.export import export_expenses
 from app.groups.membership import export_groups, leave_all_groups
 from app.me.balance import BalanceGuard
 from app.me.images import UnsupportedImage, process_avatar
@@ -210,11 +211,13 @@ class ProfileService:
                 .all()
             )
             groups = await export_groups(s)
+            expenses = await export_expenses(s)
         return {
             "exported_at": datetime.now(UTC),
             "user": dict(user),
             "sessions": [dict(r) for r in sessions],
             "groups": groups,
+            **expenses,
         }
 
     # ------------------------------------------------------------------ delete

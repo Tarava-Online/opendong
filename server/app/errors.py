@@ -34,6 +34,15 @@ CHECK_VIOLATIONS: dict[str, tuple[int, str]] = {
     "opendong_finalize_attendees": (409, "no_attendees"),
     "opendong_finalize_bearer": (409, "invalid_bearer"),
     "opendong_finalize_sponsor": (409, "invalid_sponsor"),
+    # 0008_expenses
+    "opendong_expense_not_editable": (409, "not_editable"),
+    "opendong_expense_payer": (400, "invalid_payer"),
+    "opendong_expense_sum": (400, "payer_sum_mismatch"),
+    "opendong_expense_limit": (409, "limit_reached"),
+    "opendong_expense_revisions": (409, "limit_reached"),
+    "opendong_attendee_is_payer": (409, "attendee_is_payer"),
+    "opendong_member_is_payer": (409, "member_is_payer"),
+    "opendong_event_has_expenses": (409, "event_has_expenses"),
 }
 _CHECK_VIOLATION_SQLSTATE = "23514"
 

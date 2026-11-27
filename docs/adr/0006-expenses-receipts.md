@@ -156,14 +156,28 @@ Amended 2026-11-27 (security review of `0007`):
 
 ### Permissions
 
-| action | expense creator | organizer | group admin (can see the event) | other viewer of the event |
-| --- | --- | --- | --- | --- |
-| list, read, history, receipt URLs | yes | yes | yes | yes |
-| create | any viewer | any viewer | any viewer | any viewer |
-| update, delete | yes | yes | yes | no, 403 `not_expense_editor` |
-| add, remove a receipt | yes | yes | yes | no, 403 `not_expense_editor` |
+| action | expense creator | named payer of the expense | organizer | group admin (can see the event) | other viewer of the event |
+| --- | --- | --- | --- | --- | --- |
+| list, read, history, receipt URLs | yes | yes | yes | yes | yes |
+| create | any viewer | any viewer | any viewer | any viewer | any viewer |
+| update, delete | yes | yes | yes | yes | no, 403 `not_expense_editor` |
+| add, remove a receipt | yes | yes | yes | yes | no, 403 `not_expense_editor` |
 
 A creator who can no longer see the event, or left the group, gets 404.
+
+Amended 2026-11-27 (approved by the owner): **a named payer of an expense is an editor of it**
+(update, delete, add and remove receipts). Without this, a person whom somebody else named as
+payer could not leave, be removed or delete the account and had no way to change that.
+
+- It counts per expense: a payer of one expense edits no other.
+- The rights are those of the payer rows **as they are before the write**. A payer may remove
+  themself in an update and is then no editor any more; somebody removed in an earlier version
+  is none either. Nobody makes themself an editor by inserting a payer row: a child changes
+  only together with a permitted write of its expense (`expense_children_guard`). So the
+  server writes the expense row **first** and the payers and lines after it.
+- The payer rows of a deleted expense stay, so its payers may repeat the delete (204).
+- A payer therefore also changes or deletes what the creator wrote, including the other
+  payers. The history shows who did it.
 
 Order of checks on a write: 404 (group, event, expense), then 403, then 409 `not_editable`,
 then 409 `stale_version`, then semantic 400s, then limit 409s. 422 body-schema failures and 429
@@ -219,6 +233,15 @@ composite key that starts with `group_id`, so it cannot leave its group.
     1..2048.
   - FKs to the expense and the uploader, and `(group_id, event_id, expense_id, line_id)
     REFERENCES expense_lines (...) ON DELETE SET NULL (line_id)`.
+- Required of the `expense_commit` body of `0009` (added 2026-11-28; `0008` refuses both
+  actions): compared with the receipts in the snapshot of the previous revision, a version
+  `receipt_added` has inserted **exactly one** receipt row and removed none, and a version
+  `receipt_removed` has deleted **exactly one** and inserted none. So no receipt action records
+  a version in which nothing happened to a receipt.
+  That body also keeps from `0008` (a) the check that no payer's account has
+  `users.deleted_at` set, as its own statement after the `FOR SHARE` on `group_people`, and
+  (b) the per-event count of expenses only when `TG_TABLE_NAME = 'expenses' AND
+  TG_OP = 'INSERT'` (a receipt row raises neither count).
 
 Categories (fixed, the app translates them): `food`, `drinks`, `groceries`, `transport`,
 `fuel`, `accommodation`, `tickets`, `entertainment`, `supplies`, `other`. Adding one later
@@ -400,6 +423,40 @@ old snapshot could hide a concurrent payer.
    key into `pending_object_deletes` (`ON CONFLICT DO NOTHING`, no conflict target, as the
    outbox does). A receipt row cannot disappear without its object being queued.
 
+Amended 2026-11-27 (as built in `0008`):
+
+- **No timestamp of the caller.** On `INSERT`, `expenses_guard` sets `created_at` and
+  `updated_at` from the database clock and refuses a `deleted_at` that is not NULL. When
+  `deleted_at` becomes set, the guard sets it from the database clock. Values of the caller are
+  ignored, as for `updated_at`. `expense_revisions.at` is written by the definer function only.
+- **The editor is judged on committed rows.** The UPDATE policy reads payers, organizer and
+  role with the snapshot of the statement. A writer that skips the event lock could so start a
+  statement while still a payer, wait for the row, and write after another transaction removed
+  them. `expenses_guard` therefore selects the row again, `FOR NO KEY UPDATE`, in a new query:
+  the same policy, judged on what is committed now and before any child of this write changes.
+  It raises `insufficient_privilege` (unnamed, a 500). The server always locks the event first
+  and never meets it.
+- **"By this transaction"** means `change_txid` is the current transaction id **and**
+  `updated_at = now()`, both for `expense_children_guard` and for "one write per transaction".
+  After a logical restore into another cluster a stored `change_txid` can be given out again;
+  the time of the transaction does not come back.
+- **What `0009` replaces.** `expense_children_guard` already holds the rules of receipt rows;
+  `0009` only attaches it, and the `expense_commit` trigger, to `expense_receipts`. The `0008`
+  bodies of `expense_commit` and `app_expense_list_extras` do not read that table (it does not
+  exist): the snapshot has `receipts: []`, the count is 0, and the two receipt rules of the
+  commit check (at most 5; none left on a deleted expense) come with the `0009` body.
+- **Every run of `expense_commit` checks its expense in full.** It fires once per changed row. Skipping a
+  run because the revision already matches the expense would be wrong: with `SET CONSTRAINTS`
+  switched to immediate and back, a payer row can be removed, the attendance or membership of
+  that person removed while no guard protects it, and the same row inserted again. A test
+  covers this. The cost is bounded by the limits. Measured on a development machine with 20
+  payers and 100 lines: the 141 queued checks of a create-sized change take about 0.4 s (0.5 s
+  with 1,000 rows in the event); whole requests take about 0.8 to 1.5 s for a create, 1 s for
+  an update that changes every row, and 1.7 s for one that replaces every line (241 checks).
+  The row policies account for much of the rest. The group and event locks are held that long.
+
+Amended 2026-11-28 (security review of `0008`): `expense_commit` refuses `receipt_added` and `receipt_removed` (`opendong_expense_receipt_action`, no API error) and counts the expenses of the event only for an inserted expense; the race of a direct account deletion with a write that names the user is closed in both orders: `users_keep_payers` first locks the user's active member rows `FOR NO KEY UPDATE` (needs `UPDATE` on `group_people`) and so waits for a commit check that locked first, and `expense_commit`, after its own lock on those rows, refuses in a later statement a payer whose `users.deleted_at` is set (it locks no user), which also refuses naming an account deleted earlier; `expenses_guard` locks the group before the event, which orders inserts, while an `UPDATE` holds its row before any row trigger runs and can still deadlock if it skipped the group lock.
+
 ### Row-level security and grants
 
 Every new table has `ENABLE` and `FORCE ROW LEVEL SECURITY` and the owner policy
@@ -426,6 +483,13 @@ AND app_can_see_event(event_id)
 no definer function is needed. `SELECT` is table level everywhere, which `INSERT ... ON
 CONFLICT` needs. The foreign key action on `line_id` runs as the table owner and needs no grant.
 
+Amended 2026-11-27: `editor` is also true when a row of `expense_payers` **of this expense**
+(matched by `group_id`, `event_id` and the expense id) names `app_current_person_id()`. This
+subquery also runs under the caller's RLS. The policies of `expense_payers` are **V** and never
+read `expenses`, so there is no policy recursion; keep it that way. The policy applies to
+`SELECT ... FOR UPDATE` on `expenses` too, so the server never locks an expense row: it locks
+the event.
+
 ### SECURITY DEFINER functions
 
 All are owned by `opendong_owner` (which owns the tables, so it holds table-level privileges,
@@ -437,7 +501,7 @@ caller only from `app_current_user_id()` / `app_current_group_id()`.
 | `app_current_person_id()` (0007) | `SELECT group_people` | yes |
 | `app_event_counts(uuid[])` (0007) | `SELECT events, event_attendees, event_guests`; calls `app_can_see_event` | yes |
 | `events_count_open()` (0007, changed) | `SELECT, UPDATE groups` | no (trigger) |
-| `expense_commit()` (0008; replaced 0009) | `SELECT expenses, expense_payers, expense_lines, expense_receipts, event_attendees, group_people`; `FOR SHARE` on `group_people` (`UPDATE`); `SELECT, INSERT, UPDATE expense_revisions` | no (trigger) |
+| `expense_commit()` (0008; replaced 0009) | `SELECT expenses, expense_payers, expense_lines, expense_receipts, event_attendees, group_people, users`; `FOR SHARE` on `group_people` (`UPDATE`); `SELECT, INSERT, UPDATE expense_revisions` | no (trigger) |
 | `event_attendees_keep_payers()` (0008) | `SELECT expenses, expense_payers` | no (trigger) |
 | `group_people_keep_payers()` (0008) | `SELECT events, expenses, expense_payers` | no (trigger) |
 | `users_keep_payers()` (0008) | `SELECT group_people, events, expenses, expense_payers` | no (trigger) |
@@ -494,7 +558,7 @@ triggers and functions (expense data is lost).
 | 400 | `invalid_payer` | repeated payer, or not an attending active member with an account | `opendong_expense_payer` (as 400) |
 | 400 | `payer_sum_mismatch` | payers do not add up to the total | `opendong_expense_sum` (as 400) |
 | 400 | `unsupported_image`, `invalid_cursor` | as before | |
-| 403 | `not_expense_editor` | viewer who is not creator, organizer or admin | |
+| 403 | `not_expense_editor` | viewer who is not creator, a named payer, organizer or admin (amended 2026-11-27) | |
 | 404 | `not_found` | group, event, expense or receipt unknown or not visible; deleted expense | |
 | 409 | `not_editable` | event not `scheduled` | `opendong_expense_not_editable` |
 | 409 | `stale_version` | the expense changed meanwhile | |
@@ -547,8 +611,8 @@ Visibility and IDOR, on **every** expense route (a route table checked against t
 4. a draft is 404 for everyone but its organizer, who gets 409 `not_editable` on writes;
 5. the effective bearer of an attending person reads and adds, cannot edit another's expense
    (403), and cannot be a payer;
-6. a viewer who is not creator, organizer or admin gets 403 on update, delete and receipts; a
-   creator who lost visibility gets 404;
+6. a viewer who is not creator, a named payer, organizer or admin gets 403 on update, delete
+   and receipts; a creator who lost visibility gets 404;
 7. after organizer transfer, attendance change or leaving, the former viewer gets 404 and no
    new URL;
 8. create with an id used in an invisible event and in another group: ordinary result, no
@@ -581,6 +645,19 @@ Database, direct SQL as the app role:
     object queued on removal and expense delete, sweeper never returns a key in use, URL
     lifetime at most 300 s.
 
+Amended 2026-11-27:
+
+- Test 4: in a draft only a create can answer 409 `not_editable`. A draft holds no expense, so
+  an update or delete there names none and answers 404.
+- Tests 5 and 6, with payers as editors: an effective bearer who does not attend still cannot
+  be a payer (400 `invalid_payer`), so cannot become an editor of another's expense that way
+  (403). The viewer of test 6 is not a payer of the expense.
+- Added: a payer edits and deletes; removes themself and gets 403 on the next write; a viewer
+  cannot insert or delete payer rows, with or without first attempting to write the expense;
+  the creator of one expense cannot use that write for rows of another; a payer removed while
+  their own statement waits writes nothing. Through the API and, as the app role, in SQL.
+- A repeated delete of a deleted expense by a viewer who is no editor answers 403.
+
 ## E5 hooks
 
 - At finalize E5 reads, in the finalize transaction with the event row locked, the live
@@ -604,7 +681,8 @@ Database, direct SQL as the app role:
   be removed or delete the account until the expense is edited or deleted (by its creator, the
   organizer or a seeing admin) or the event is finalized; the event cannot be cancelled
   meanwhile. The history shows who did it. Accepted for v1; to be revisited (see the threat
-  model).
+  model). Amended 2026-11-27: the named person is an editor too, so can lift the block
+  themself, as long as they can see the event, which an attending payer can.
 - A removing admin who cannot see the event learns from `member_is_payer` that the member paid
   something in some open event.
 - Cancelling an event with expenses means deleting them first; the audit stays.

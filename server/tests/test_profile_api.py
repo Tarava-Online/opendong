@@ -185,8 +185,16 @@ async def test_export_contains_own_data_and_no_secrets(api: AuthApi) -> None:
     assert r.headers["content-type"].startswith("application/json")
     assert r.headers["cache-control"] == "no-store"
     doc = r.json()
-    assert set(doc) == {"format_version", "exported_at", "user", "sessions", "groups"}
-    assert doc["groups"] == []
+    assert set(doc) == {
+        "format_version",
+        "exported_at",
+        "user",
+        "sessions",
+        "groups",
+        "expenses_paid",
+        "expense_entries",
+    }
+    assert doc["groups"] == doc["expenses_paid"] == doc["expense_entries"] == []
     assert doc["format_version"] == 1
     assert set(doc["user"]) == {
         "id",

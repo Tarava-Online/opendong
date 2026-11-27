@@ -651,13 +651,14 @@ async def test_the_handler_maps_known_names_also_at_commit(
 
 
 def test_the_handler_knows_the_names_of_0007() -> None:
-    assert CHECK_VIOLATIONS == {
+    # The names of 0008 are listed in tests/test_expenses_rls.py.
+    assert {
         "opendong_organizer": (400, "invalid_organizer"),
         "opendong_finalize_date": (409, "event_not_started"),
         "opendong_finalize_attendees": (409, "no_attendees"),
         "opendong_finalize_bearer": (409, "invalid_bearer"),
         "opendong_finalize_sponsor": (409, "invalid_sponsor"),
-    }
+    }.items() <= CHECK_VIOLATIONS.items()
 
 
 # ---------------------------------------------------------------- d. visibility
@@ -1026,8 +1027,9 @@ async def test_every_function_searches_the_temporary_schema_last(db_env: DbEnv) 
         if len(paths) != 1 or not paths[0].endswith(", pg_temp") or public_may_run:
             wrong[name] = (paths, public_may_run)
     assert wrong == {}
-    # 22 definer functions and the invoker triggers events_guard and events_child_guard.
-    assert len(rows) == 24
+    # 22 definer functions up to 0007 and the invoker triggers events_guard and
+    # events_child_guard; 0008 adds 8 definer functions and two invoker triggers.
+    assert len(rows) == 34
 
 
 async def test_a_temporary_type_runs_no_code_as_the_owner(
