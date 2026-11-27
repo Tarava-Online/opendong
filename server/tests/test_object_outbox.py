@@ -313,7 +313,7 @@ async def test_function_and_table_properties(db_env: DbEnv) -> None:
             True,
             False,
         )
-        assert config == ["search_path=pg_catalog, public"]
+        assert config == ["search_path=pg_catalog, public, pg_temp"]
     assert await admin_query(
         db_env.admin_url,
         "SELECT pg_get_userbyid(relowner), relrowsecurity, relforcerowsecurity FROM pg_class "

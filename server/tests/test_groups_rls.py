@@ -310,7 +310,7 @@ async def test_security_definer_functions(db_env: DbEnv) -> None:
     assert [r[0] for r in rows] == FUNCTIONS
     for name, secdef, config, owner, has_acl, grantees, arguments in rows:
         assert secdef, name
-        assert config == ["search_path=pg_catalog, public"], name
+        assert config == ["search_path=pg_catalog, public, pg_temp"], name
         assert owner == "opendong_owner", name
         assert has_acl and grantees == ["opendong_app", "opendong_owner"], name
         # The caller is never an argument.
@@ -321,4 +321,4 @@ async def test_security_definer_functions(db_env: DbEnv) -> None:
         "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
         "WHERE n.nspname = 'public' AND p.prosecdef",
     )
-    assert total == len(FUNCTIONS) + 4 + 3 + 2  # 0002, 0003 and 0005
+    assert total == len(FUNCTIONS) + 4 + 3 + 2 + 3  # 0002, 0003, 0005 and 0007

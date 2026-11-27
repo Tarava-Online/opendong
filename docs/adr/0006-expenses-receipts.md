@@ -127,6 +127,23 @@ The downgrade restores the earlier path.
 Downgrade of `0007`: restores the table-level `UPDATE` grant, the invoker trigger function, the
 0005 guard and policies, and drops the two new functions and the index.
 
+Amended 2026-11-27 (security review of `0007`):
+
+- **Invoker triggers too.** `events_child_guard()` fires inside the definer
+  `events_release_left_people()`, so it runs there as the owner, and its own `search_path`
+  replaces the definer's; a temporary type could run code as the owner. `0007` also sets its
+  path and revokes `PUBLIC`; the downgrade restores both. **Rule:** every new function,
+  invoker triggers included, gets `pg_temp` last in its `search_path` and `REVOKE ALL ...
+  FROM PUBLIC`. The `pg_proc` test covers every function of ours in `public` that sets a path,
+  and every definer and trigger function.
+- **Lifecycle timestamps.** `events_guard()` refuses, on UPDATE, any change of `created_at`
+  (`opendong_event_created_at`) or `settled_at` (`opendong_event_settled_at`, until E5), a
+  change of `cancelled_at` other than on the move to `cancelled`
+  (`opendong_event_cancelled_at`), and a change of `finalized_at` other than on `scheduled ->
+  finalized` (`opendong_event_finalized_at`), where the guard sets it from the database clock
+  and ignores the caller's value. These names have no API error: the server never attempts
+  such a write.
+
 ### Lifecycle of expenses
 
 - An expense is created, edited and deleted only while its event is `scheduled`, in any phase

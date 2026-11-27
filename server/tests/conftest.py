@@ -84,6 +84,8 @@ RESET_STATEMENTS = [
     "DROP FUNCTION IF EXISTS events_guard()",
     "DROP FUNCTION IF EXISTS events_child_guard()",
     "DROP FUNCTION IF EXISTS events_count_open()",
+    "DROP FUNCTION IF EXISTS app_event_counts(uuid[])",
+    "DROP FUNCTION IF EXISTS app_current_person_id()",
     "DROP TABLE IF EXISTS group_invites, group_people, groups CASCADE",
     "DROP FUNCTION IF EXISTS app_is_group_member()",
     "DROP FUNCTION IF EXISTS group_create(text, integer)",

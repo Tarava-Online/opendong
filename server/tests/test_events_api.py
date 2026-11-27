@@ -332,10 +332,15 @@ async def test_guest_name_and_limit(world: World) -> None:
 async def test_transitions(world: World, status: str, step: str, expected: str | None) -> None:
     if status == "settled":  # only E5 sets it
         event = await world.event(world.alice, status="finalized")
-        await world.alice.api.sql(
-            "UPDATE events SET status = 'settled', settled_at = now() WHERE id = :e",
-            e=event["id"],
-        )
+        # The guard of 0007 refuses it for every writer; only the superuser can switch it off.
+        await world.alice.api.sql("ALTER TABLE events DISABLE TRIGGER events_guard")
+        try:
+            await world.alice.api.sql(
+                "UPDATE events SET status = 'settled', settled_at = now() WHERE id = :e",
+                e=event["id"],
+            )
+        finally:
+            await world.alice.api.sql("ALTER TABLE events ENABLE TRIGGER events_guard")
     else:
         event = await world.event(world.alice, status=status)
     if step == "delete":

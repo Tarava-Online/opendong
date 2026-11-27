@@ -129,8 +129,80 @@ def test_bearer_visibility_migration_downgrade_then_upgrade(db_env: DbEnv) -> No
     command.downgrade(cfg, "0005_events")
     assert function() == old
     assert asyncio.run(_event_objects(db_env.admin_url)) == (3, 5, 1)
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "0006_event_bearer_visibility")
     assert function() == new
+    command.upgrade(cfg, "head")
+    # 0007 changes the search path of the function and nothing else of it.
+    path, longer = "TO 'pg_catalog', 'public'\n", "TO 'pg_catalog', 'public', 'pg_temp'\n"
+    assert path in new[0]
+    assert function() == (new[0].replace(path, longer), new[1])
+
+
+_SCHEMA = {
+    # Effective privileges: a NULL ACL and the same one written out are equal.
+    "functions": "SELECT p.oid::regprocedure::text, pg_get_functiondef(p.oid), "
+    "ARRAY(SELECT a.grantee::regrole::text || ':' || a.privilege_type "
+    "FROM aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) a ORDER BY 1)::text "
+    "FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
+    "WHERE n.nspname = 'public' ORDER BY 1",
+    "policies": "SELECT tablename, policyname, roles::text, cmd, qual, with_check "
+    "FROM pg_policies WHERE schemaname = 'public' ORDER BY 1, 2",
+    "table_grants": "SELECT c.relname, a.grantee::regrole::text, a.privilege_type "
+    "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace, aclexplode(c.relacl) a "
+    "WHERE n.nspname = 'public' AND c.relkind = 'r' ORDER BY 1, 2, 3",
+    "column_grants": "SELECT c.relname, t.attname, a.grantee::regrole::text, a.privilege_type "
+    "FROM pg_attribute t JOIN pg_class c ON c.oid = t.attrelid "
+    "JOIN pg_namespace n ON n.oid = c.relnamespace, aclexplode(t.attacl) a "
+    "WHERE n.nspname = 'public' ORDER BY 1, 2, 3, 4",
+    "indexes": "SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'public' ORDER BY 1",
+    "triggers": "SELECT pg_get_triggerdef(oid) FROM pg_trigger WHERE NOT tgisinternal ORDER BY 1",
+}
+
+
+def _schema(admin_url: str) -> dict[str, list[tuple]]:
+    return {name: asyncio.run(admin_query(admin_url, sql)) for name, sql in _SCHEMA.items()}
+
+
+_TRIGGER_FUNCTIONS = ("events_child_guard", "events_count_open", "events_guard")
+
+
+def _trigger_settings(admin_url: str) -> dict[str, tuple[list[str], bool]]:
+    """(proconfig, PUBLIC may execute) of the trigger functions of the events."""
+    rows = asyncio.run(
+        admin_query(
+            admin_url,
+            "SELECT p.proname, p.proconfig, "
+            "EXISTS (SELECT 1 FROM aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) a "
+            "WHERE a.grantee = 0) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
+            "WHERE n.nspname = 'public' AND p.proname = ANY(:names)",
+            names=list(_TRIGGER_FUNCTIONS),
+        )
+    )
+    return {name: (config, public) for name, config, public in rows}
+
+
+def test_hardening_migration_downgrade_then_upgrade(db_env: DbEnv) -> None:
+    cfg = alembic_config(db_env.owner_url)
+    # 0004 to 0006 built from nothing: what the downgrade of 0007 has to restore.
+    command.downgrade(cfg, "0003_profile")
+    command.upgrade(cfg, "0006_event_bearer_visibility")
+    before = _schema(db_env.admin_url)
+    command.upgrade(cfg, "head")
+    after = _schema(db_env.admin_url)
+    for part in ("functions", "policies", "table_grants", "column_grants", "indexes"):
+        assert after[part] != before[part], part
+    assert after["triggers"] == before["triggers"]
+    # The invoker triggers: path and PUBLIC execution, which 0007 changes and gives back.
+    old = (["search_path=pg_catalog, public"], True)
+    new = (["search_path=pg_catalog, public, pg_temp"], False)
+    assert _trigger_settings(db_env.admin_url) == dict.fromkeys(_TRIGGER_FUNCTIONS, new)
+    for _ in range(2):
+        command.downgrade(cfg, "0006_event_bearer_visibility")
+        assert _schema(db_env.admin_url) == before
+        assert _trigger_settings(db_env.admin_url) == dict.fromkeys(_TRIGGER_FUNCTIONS, old)
+        command.upgrade(cfg, "head")
+        assert _schema(db_env.admin_url) == after
+        assert _trigger_settings(db_env.admin_url) == dict.fromkeys(_TRIGGER_FUNCTIONS, new)
 
 
 def test_auth_migration_downgrade_then_upgrade(db_env: DbEnv) -> None:

@@ -1,4 +1,4 @@
-"""RLS, triggers and SECURITY DEFINER functions of 0005_events, as the non-owner app role."""
+"""RLS, triggers and definer functions of the event migrations, as the non-owner app role."""
 
 import uuid
 
@@ -14,7 +14,13 @@ from tests.groups_helpers import Users
 
 Sm = async_sessionmaker[AsyncSession]
 TABLES = ("events", "event_attendees", "event_guests")
-FUNCTIONS = ["app_can_see_event", "events_release_left_people"]
+FUNCTIONS = [
+    "app_can_see_event",
+    "app_current_person_id",
+    "app_event_counts",
+    "events_release_left_people",
+]
+ARGUMENTS = {"app_can_see_event": ["p_event_id"], "app_event_counts": ["p_event_ids"]}
 NOTHING = dict.fromkeys(TABLES, 0)
 UPDATES = (
     "UPDATE events SET name = 'x'",
@@ -525,7 +531,7 @@ async def test_security_definer_functions(db_env: DbEnv) -> None:
     assert [r[0] for r in rows] == FUNCTIONS
     for name, secdef, config, owner, grantees, arguments in rows:
         assert secdef, name
-        assert config == ["search_path=pg_catalog, public"], name
+        assert config == ["search_path=pg_catalog, public, pg_temp"], name
         assert owner == "opendong_owner", name
         assert grantees == ["opendong_app", "opendong_owner"], name
-        assert arguments == (["p_event_id"] if name == "app_can_see_event" else []), name
+        assert arguments == ARGUMENTS.get(name, []), name

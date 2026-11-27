@@ -51,23 +51,32 @@ _EVENT = text("SELECT * FROM events WHERE group_id = :g AND id = :e")
 _SHARE_EVENT = text("SELECT id FROM events WHERE group_id = :g AND id = :e FOR SHARE")
 _EVENT_FOR_WRITE = text("SELECT * FROM events WHERE group_id = :g AND id = :e FOR UPDATE")
 
+# The page is read in the order of the index events_group_date and stops at its size; the counts
+# of the whole page come from one call of app_event_counts() (ADR-0006), which judges visibility
+# once per event. It takes 100 ids: the extra row that only says "there is more" gets no counts.
 _LIST = text(
+    "WITH page AS MATERIALIZED ("
     "SELECT e.id, e.name, e.status, e.start_date, e.end_date, e.start_time, e.location_label, "
-    "e.organizer_person_id, "
-    "(SELECT count(*) FROM event_attendees a WHERE a.event_id = e.id) AS attendee_count, "
-    "(SELECT count(*) FROM event_guests x WHERE x.event_id = e.id) AS guest_count, "
-    "EXISTS (SELECT 1 FROM event_attendees a WHERE a.event_id = e.id "
-    "AND a.person_id = :me) AS i_am_attending "
+    "e.organizer_person_id "
     "FROM events e WHERE e.group_id = :g "
+    # The first condition is implied by the second; it bounds the index scan.
+    "AND e.start_date <= COALESCE(CAST(:after_date AS date), DATE 'infinity') "
     "AND (CAST(:after_date AS date) IS NULL OR e.start_date < CAST(:after_date AS date) "
-    "OR (e.start_date = CAST(:after_date AS date) AND e.id > CAST(:after_id AS uuid))) "
-    # The phase, as lifecycle.phase_of says it.
-    "AND (CAST(:phases AS text[]) IS NULL OR (CASE "
-    "WHEN e.status <> 'scheduled' THEN e.status "
-    "WHEN CAST(:today AS date) < e.start_date THEN 'upcoming' "
-    "WHEN CAST(:today AS date) <= COALESCE(e.end_date, e.start_date) THEN 'active' "
-    "ELSE 'past' END) = ANY(CAST(:phases AS text[]))) "
-    "ORDER BY e.start_date DESC, e.id LIMIT :n"
+    "OR e.id > CAST(:after_id AS uuid)) "
+    # The phase, as lifecycle.phase_of says it. Only 'scheduled' splits into three.
+    "AND (CAST(:phases AS text[]) IS NULL "
+    "OR (e.status <> 'scheduled' AND e.status = ANY(CAST(:phases AS text[]))) "
+    "OR (e.status = 'scheduled' AND ("
+    "('upcoming' = ANY(CAST(:phases AS text[])) AND e.start_date > CAST(:today AS date)) "
+    "OR ('active' = ANY(CAST(:phases AS text[])) AND e.start_date <= CAST(:today AS date) "
+    "AND COALESCE(e.end_date, e.start_date) >= CAST(:today AS date)) "
+    "OR ('past' = ANY(CAST(:phases AS text[])) "
+    "AND COALESCE(e.end_date, e.start_date) < CAST(:today AS date))))) "
+    "ORDER BY e.start_date DESC, e.id LIMIT :n) "
+    "SELECT page.*, c.attendee_count, c.guest_count, c.i_am_attending "
+    "FROM page LEFT JOIN app_event_counts(ARRAY("
+    "SELECT id FROM page ORDER BY start_date DESC, id LIMIT :size)) c ON c.event_id = page.id "
+    "ORDER BY page.start_date DESC, page.id"
 )
 
 _ATTENDEES = text(
@@ -306,7 +315,7 @@ class EventService:
     async def list_events(
         self, member: Membership, phases: list[str] | None, limit: int, cursor: str | None
     ) -> tuple[list[dict[str, Any]], str | None]:
-        async with self._group(member) as (s, roster):
+        async with self._group(member) as (s, _):
             after_date, after_id = (None, None) if cursor is None else decode_cursor(cursor)
             on = today(self.clock)
             rows = (
@@ -315,12 +324,12 @@ class EventService:
                         _LIST,
                         {
                             "g": member.group_id,
-                            "me": roster.me.id,
                             "after_date": after_date,
                             "after_id": after_id,
                             "phases": phases or None,
                             "today": on,
                             "n": limit + 1,
+                            "size": limit,
                         },
                     )
                 )

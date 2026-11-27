@@ -144,7 +144,7 @@ async def test_security_definer_functions(db_env: DbEnv) -> None:
     ]
     for name, secdef, config, owner, has_acl, public_execute, app_execute in rows:
         assert secdef, name
-        assert config == ["search_path=pg_catalog, public"], name
+        assert config == ["search_path=pg_catalog, public, pg_temp"], name
         assert owner == "opendong_owner", name
         assert has_acl and not public_execute, name  # REVOKE ALL FROM PUBLIC took effect
         assert app_execute, name

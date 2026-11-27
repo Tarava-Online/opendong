@@ -3,6 +3,7 @@
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import DBAPIError
 
 
 class ApiError(Exception):
@@ -25,7 +26,37 @@ def rate_limited(retry_after: int) -> ApiError:
     return ApiError(429, "rate_limited", {"Retry-After": str(max(1, int(retry_after)))})
 
 
+# Check violations that the database raises by name (ADR-0006, "Error codes"). The service
+# pre-checks most of these rules; a race or a path without a pre-check answers the same.
+CHECK_VIOLATIONS: dict[str, tuple[int, str]] = {
+    "opendong_organizer": (400, "invalid_organizer"),
+    "opendong_finalize_date": (409, "event_not_started"),
+    "opendong_finalize_attendees": (409, "no_attendees"),
+    "opendong_finalize_bearer": (409, "invalid_bearer"),
+    "opendong_finalize_sponsor": (409, "invalid_sponsor"),
+}
+_CHECK_VIOLATION_SQLSTATE = "23514"
+
+
+def _named_check_violation(exc: DBAPIError) -> tuple[int, str] | None:
+    """The API error of a known check violation. SQLAlchemy keeps the SQLSTATE on ``orig``,
+    its asyncpg adapter keeps the driver's exception, which has the name, as the cause."""
+    if getattr(exc.orig, "sqlstate", None) != _CHECK_VIOLATION_SQLSTATE:
+        return None
+    name = getattr(getattr(exc.orig, "__cause__", None), "constraint_name", None)
+    return CHECK_VIOLATIONS.get(name)
+
+
 def install_error_handlers(app: FastAPI) -> None:
+    @app.exception_handler(DBAPIError)
+    async def _database_error(_: Request, exc: DBAPIError) -> JSONResponse:
+        """Also for a violation that surfaces at ``COMMIT``. Everything else stays a 500."""
+        known = _named_check_violation(exc)
+        if known is None:
+            raise exc
+        status, code = known
+        return JSONResponse({"error": code}, status_code=status)
+
     @app.exception_handler(ApiError)
     async def _api_error(_: Request, exc: ApiError) -> JSONResponse:
         return JSONResponse({"error": exc.code}, status_code=exc.status, headers=exc.headers)
