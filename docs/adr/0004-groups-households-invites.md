@@ -86,6 +86,10 @@ outside these rules answers 403 `bearer_not_allowed` and writes nothing:
   dependent's resulting bearer would be that admin, for example by handing it to a member who
   has the admin as payer (403 `guardian_not_allowed`). Why: the same way to the events as in
   R8, one step removed. The current guardian's own hand-over is not restricted.
+  Amended 2026-11-27 (DONG-54): R9 also covers creating a dependent. An admin cannot create a
+  dependent for another guardian when its resulting bearer (R7) would be that admin (403
+  `guardian_not_allowed`, nothing written). A guardian creating their own dependent is not
+  restricted.
 - **R10.** An admin's reset of a member's bearer (R2) moves the dependents back as the
   member's own reset does (R6), so the former payer stops seeing their events.
 - **R11.** When a payer leaves, is removed or deletes their account, every other active

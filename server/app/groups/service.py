@@ -294,6 +294,10 @@ class GroupService:
             guardian = roster.active_member(guardian_id)
             if guardian is None:
                 raise invalid_person()
+            # A bearer sees the dependent's events, so an admin creating for another guardian
+            # does not become the payer (ADR-0004, R9).
+            if guardian.id != roster.me.id and guardian.bearer_person_id == roster.me.id:
+                raise guardian_not_allowed()
             if len(roster.people) >= MAX_PEOPLE_PER_GROUP:
                 raise limit_reached()
             person_id = uuid.uuid4()

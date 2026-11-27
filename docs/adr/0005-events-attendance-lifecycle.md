@@ -280,6 +280,8 @@ Amended 2026-11-26 (DONG-53): (c) to (f) restated for the new rule 3.
 - Accepted (2026-11-26, DONG-53): a person named as payer gets no consent prompt, they can
   simply see the event (consent for money is decided with E5), and a cancelled event, which
   has no snapshot, follows the live bearer.
+- Accepted 2026-11-27 (Behrang, DONG-54): an admin who becomes a member's payer can see and
+  therefore manage that member's events, like any admin on events they can see.
 - `app_can_see_event` and the group leave and remove routes become coupled: the group server
   code must call `events_release_left_people()` in the same transaction.
 - Events accumulate, so the list is paged by an opaque cursor in a `Next-Cursor` response

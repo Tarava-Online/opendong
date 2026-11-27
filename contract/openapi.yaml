@@ -743,7 +743,10 @@ paths:
       summary: Add a dependent (a person without an account, e.g. a child)
       description: |
         The guardian is the caller unless an admin names another active member. The bearer
-        starts as the guardian. At most 100 active people per group (409 `limit_reached`).
+        starts as the guardian's bearer (the guardian when they bear their own share). An admin
+        cannot create a dependent for another guardian when that bearer would be the admin
+        (403 `guardian_not_allowed`). At most 100 active people per group (409
+        `limit_reached`).
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -765,7 +768,11 @@ paths:
               schema: { $ref: "#/components/schemas/Person" }
         "400": { $ref: "#/components/responses/BadInput" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403": { $ref: "#/components/responses/NotAdmin" }
+        "403":
+          description: "`not_admin` or `guardian_not_allowed`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "404": { $ref: "#/components/responses/GroupNotFound" }
         "409": { $ref: "#/components/responses/LimitReached" }
         "422": { $ref: "#/components/responses/ValidationFailed" }

@@ -600,6 +600,22 @@ async def test_dependent_create_rules(users: Users) -> None:
     assert (kid["guardian_person_id"], kid["bearer_person_id"]) == (d, a)
 
 
+async def test_an_admin_creates_no_dependent_they_would_pay_for(users: Users) -> None:
+    admin, bob, cleo, group, a, b, c = await _household(users)
+    assert (await bob.person(group, b, bearer_person_id=a)).status_code == 200
+    before = await admin.people(group)
+    url = f"/v1/groups/{group['id']}/dependents"
+    body = {"display_name": "Kid", "weight_permille": 500, "guardian_person_id": b}
+    assert error(await admin.post(url, body)) == (403, "guardian_not_allowed")
+    assert await admin.people(group) == before
+    # The guardian's own choice: the same dependent, paid by the admin.
+    kid = await bob.dependent(group, "Kid")
+    assert (kid["guardian_person_id"], kid["bearer_person_id"]) == (b, a)
+    # A guardian the admin does not pay for.
+    kid = await admin.dependent(group, guardian_person_id=c)
+    assert (kid["guardian_person_id"], kid["bearer_person_id"]) == (c, c)
+
+
 async def test_bearer_rules(users: Users) -> None:
     admin, bob, cleo, group, a, b, c = await _household(users)
     kid = await admin.dependent(group)
