@@ -58,6 +58,7 @@ NEW_FUNCTIONS = (
     ("ledger_accept_custodian_offer()", True),
     ("ledger_custodian_guard()", False),
     ("ledger_release_guard()", False),
+    ("users_deletion_final()", False),
     ("ledger_release_deleted_member()", True),
     ("app_fund_overview()", True),
 )
@@ -752,6 +753,10 @@ _PEOPLE_COLUMNS = (
     "id, group_id, kind, user_id, display_name, role, weight_permille, bearer_person_id, "
     "guardian_person_id, joined_at, left_at"
 )
+# What the application changes. Never who the person is: the guards above rely on it.
+_PEOPLE_UPDATE_COLUMNS = (
+    "display_name, role, weight_permille, bearer_person_id, guardian_person_id, left_at"
+)
 
 
 def _create_deletion_guards() -> None:
@@ -765,10 +770,12 @@ def _create_deletion_guards() -> None:
         f"""
 BEGIN
 {_READ_COMMITTED}
-  -- The account deletion of the old custodian: the fund stays in the journal.
-  IF EXISTS (SELECT 1 FROM public.group_people p JOIN public.users u ON u.id = p.user_id
+  -- The account deletion of the old custodian clears the role: the fund stays in the
+  -- journal. Only this transaction's deletion counts, and it names no successor.
+  IF NEW.custodian_person_id IS NULL AND EXISTS (SELECT 1 FROM public.group_people p
+      JOIN public.users u ON u.id = p.user_id
       WHERE p.group_id = NEW.id AND p.id = OLD.custodian_person_id
-      AND u.deleted_at IS NOT NULL) THEN
+      AND u.deleted_at = now()) THEN
     RETURN NULL;
   END IF;
   IF {_cash("NEW.id")} <> 0 THEN
@@ -777,7 +784,24 @@ BEGIN
   IF {_pending_fund("NEW.id")} THEN
     {_refuse("a fund transfer is pending", "opendong_custodian_pending")}
   END IF;
+  IF NEW.custodian_person_id IS NOT NULL
+      AND NOT {_active("NEW.id", "NEW.custodian_person_id")} THEN
+    {_refuse("not a member who can take the fund", "opendong_transfer_party")}
+  END IF;
   RETURN NULL;
+END""",
+    )
+    # The two rules above trust a deletion, so the application cannot take one back.
+    _create_function(
+        "users_deletion_final()",
+        "trigger",
+        _PATH,
+        """
+BEGIN
+  IF current_user = 'opendong_app' THEN
+    RAISE EXCEPTION 'a deleted account stays deleted';
+  END IF;
+  RETURN NEW;
 END""",
     )
     # The release takes effect only together with the deletion of the account. deleted_at is
@@ -842,6 +866,11 @@ END""",
 
 
 def _attach_deletion_guards() -> None:
+    op.execute(
+        "CREATE TRIGGER users_deletion_final BEFORE UPDATE ON users FOR EACH ROW "
+        "WHEN (OLD.deleted_at IS NOT NULL AND NEW.deleted_at IS DISTINCT FROM OLD.deleted_at) "
+        "EXECUTE FUNCTION users_deletion_final()"
+    )
     # PostgreSQL evaluates the WHEN of a deferred trigger at the UPDATE, so current_user is
     # that of the statement: only the owner (ledger_accept_custodian_offer) is not judged.
     # No column list: a change by any means is a change.
@@ -863,7 +892,7 @@ def _narrow_people_grants() -> None:
     op.execute("ALTER TABLE group_people ADD COLUMN ledger_released_at timestamptz")
     op.execute("REVOKE INSERT, UPDATE ON group_people FROM opendong_app")
     op.execute(
-        f"GRANT INSERT ({_PEOPLE_COLUMNS}), UPDATE ({_PEOPLE_COLUMNS}) "
+        f"GRANT INSERT ({_PEOPLE_COLUMNS}), UPDATE ({_PEOPLE_UPDATE_COLUMNS}) "
         "ON group_people TO opendong_app"
     )
 
@@ -939,7 +968,7 @@ END $$"""
 def downgrade() -> None:
     # Nothing may be recorded between the check and the end of the transaction.
     op.execute(
-        "LOCK TABLE groups, group_people, ledger_entries, ledger_transfers, "
+        "LOCK TABLE groups, group_people, users, ledger_entries, ledger_transfers, "
         "fund_custodian_offers IN ACCESS EXCLUSIVE MODE"
     )
     op.execute(_REFUSE_WITH_FUND)
@@ -948,6 +977,7 @@ def downgrade() -> None:
     op.execute("DROP TRIGGER groups_drop_custodian_offer ON groups")
     op.execute("DROP TRIGGER groups_custodian_guard ON groups")
     op.execute("DROP TRIGGER group_people_release_guard ON group_people")
+    op.execute("DROP TRIGGER users_deletion_final ON users")
     _restore_people_grants()
     op.execute("ALTER TABLE ledger_entries DROP CONSTRAINT ledger_entries_transfer")
     # With the tables go their policies, which are the last to use the functions they call.

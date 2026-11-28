@@ -97,6 +97,7 @@ RESET_STATEMENTS = [
     "DROP FUNCTION IF EXISTS ledger_release_guard() CASCADE",  # on group_people
     "DROP FUNCTION IF EXISTS ledger_release_deleted_member()",
     "DROP FUNCTION IF EXISTS app_fund_overview()",
+    "DROP FUNCTION IF EXISTS users_deletion_final() CASCADE",  # its trigger is on users
     # 0010_ledger
     "DROP TABLE IF EXISTS event_guest_dues, ledger_lines, ledger_entries CASCADE",
     "DROP FUNCTION IF EXISTS ledger_entries_stamp()",

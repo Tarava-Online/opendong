@@ -490,6 +490,12 @@ the refusal to cancel an event with live expenses would not see an expense commi
 meanwhile. A reopen that removes the caller's own view of the event is saved and answers 204
 without a body, as an organizer transfer does (ADR-0005).
 
+Amended 2026-11-28 (security review of `0011`): the custodian guard's deletion exception
+covers only clearing the role (new custodian NULL) in the transaction that deletes the old
+custodian's account. A new custodian must be an active member. The application role cannot
+change `users.deleted_at` once it is set, and updates only the `group_people` columns it uses
+(never `id`, `group_id`, `kind`, `user_id` or `joined_at`).
+
 ## Consequences
 
 - Balances are always derived from an append-only journal; any number can be explained line

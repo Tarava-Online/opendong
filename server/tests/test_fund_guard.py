@@ -358,10 +358,6 @@ async def test_a_release_needs_an_active_member_of_the_bound_group(
 # What one transaction does besides the release; none of them deletes the account in it.
 _NO_DELETION = {
     "nothing else": [],
-    "the deletion undone": [
-        DELETE_ACCOUNT,
-        "UPDATE users SET deleted_at = NULL WHERE id = app_current_user_id()",
-    ],
     "another time of deletion": [
         "UPDATE users SET deleted_at = now() - interval '1 second' WHERE id = app_current_user_id()"
     ],
@@ -494,13 +490,55 @@ async def test_the_grants_on_group_people_changed_by_that_column_only(db_env: Db
     )
     assert len(rows) == 12
     for name, *privileges in rows:
-        writes = name != "ledger_released_at"
-        assert privileges == [True, writes, writes], name
+        inserts = name != "ledger_released_at"
+        updates = name in {
+            "display_name",
+            "role",
+            "weight_permille",
+            "bearer_person_id",
+            "guardian_person_id",
+            "left_at",
+        }
+        assert privileges == [True, inserts, updates], name
     assert await admin_query(
         db_env.admin_url,
         "SELECT has_table_privilege('opendong_app', 'public.group_people', p) "
         "FROM unnest(ARRAY['INSERT', 'UPDATE', 'DELETE']) AS p",
     ) == [(False,), (False,), (False,)]
+
+
+async def test_a_faked_deletion_cannot_be_taken_back(
+    db_env: DbEnv, world: World, app_sessionmaker: Sm
+) -> None:
+    """The guards trust a deletion, so the application cannot undo one."""
+    async with tenant(world, app_sessionmaker, "carol") as s:
+        await s.execute(text(DELETE_ACCOUNT))
+    with pytest.raises(DBAPIError) as excinfo:
+        async with tenant(world, app_sessionmaker, "carol") as s:
+            await s.execute(
+                text("UPDATE users SET deleted_at = NULL WHERE id = app_current_user_id()")
+            )
+    assert "stays deleted" in str(excinfo.value.orig)
+
+
+async def test_an_earlier_deletion_opens_no_exception(
+    db_env: DbEnv, world: World, app_sessionmaker: Sm
+) -> None:
+    await deposit(world, app_sessionmaker, "bob", 100)
+    async with tenant(world, app_sessionmaker, "carol") as s:
+        await s.execute(text(DELETE_ACCOUNT))
+    await refused(world, app_sessionmaker, "alice", CHANGE, _to(world, None), HAS_CASH)
+    assert await custodian_of(db_env, world.group["id"]) == world.pid["carol"]
+
+
+async def test_a_new_custodian_is_an_active_member(
+    db_env: DbEnv, world: World, app_sessionmaker: Sm
+) -> None:
+    assert (await world.dan.delete_account()).status_code == 204
+    await refused(
+        world, app_sessionmaker, "alice", CHANGE, _to(world, "dan"), "opendong_transfer_party"
+    )
+    assert await custodian_of(db_env, world.group["id"]) == world.pid["carol"]
 
 
 # ---------------------------------------------------------------- the overview

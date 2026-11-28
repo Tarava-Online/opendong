@@ -162,8 +162,12 @@ async def test_non_member_sees_and_changes_nothing(
 
 
 async def test_rows_cannot_move_to_another_group(app_sessionmaker: Sm, world: World) -> None:
-    for table in ("group_people", "group_invites"):
-        with pytest.raises(DBAPIError, match="row-level security|foreign key"):
+    # Since 0011 the application has no UPDATE on group_people.group_id at all.
+    for table, refusal in (
+        ("group_people", "permission denied"),
+        ("group_invites", "row-level security|foreign key"),
+    ):
+        with pytest.raises(DBAPIError, match=refusal):
             async with tenant_session(world.a, world.group_a, sessionmaker=app_sessionmaker) as s:
                 await s.execute(
                     text(f"UPDATE {table} SET group_id = :g"),  # noqa: S608

@@ -116,7 +116,11 @@ async def test_every_guard(
 
     with pytest.raises(DBAPIError) as excinfo:
         await write()
-    assert constraint(excinfo) == name
+    if actor == "app" and statement in (MEMBERSHIP["kind"], MEMBERSHIP["user"]):
+        # Since 0011 the application cannot change who a person is at all.
+        assert "permission denied" in str(excinfo.value.orig)
+    else:
+        assert constraint(excinfo) == name
     assert await _facts(db_env) == before
 
 
@@ -151,7 +155,7 @@ async def test_what_the_guards_do_not_stop(world: World, event: dict, app_sessio
             "UPDATE event_attendees SET person_id = person_id "
             "WHERE event_id = :e AND person_id = :p",
             "UPDATE group_people SET role = 'admin' WHERE group_id = :g AND id = :p",
-            "UPDATE group_people SET left_at = left_at, kind = kind, user_id = user_id "
+            "UPDATE group_people SET left_at = left_at, role = role "
             "WHERE group_id = :g AND id = :p",
             "UPDATE events SET status = status, name = 'n' WHERE id = :e",
         ):
