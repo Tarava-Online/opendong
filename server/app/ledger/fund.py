@@ -42,7 +42,7 @@ _FUND = text(
 # can_confirm and can_cancel say what the decision functions of the database would allow. One
 # statement, so the custodian is that of the row's snapshot.
 _SELECT = (
-    "SELECT t.id, t.kind, t.from_person_id, t.to_person_id, t.custodian_person_id, t.amount, "  # noqa: S608
+    "SELECT t.id, t.kind, t.from_person_id, t.to_person_id, t.custodian_person_id, t.amount, "  # noqa: S608  # nosec B608
     "t.note, t.status, t.created_by_person_id, t.created_at, t.decided_at, "
     f"{CALLER_CONFIRMS} AS can_confirm, "
     "t.status = 'pending' AND t.created_by_person_id = :me AS can_cancel "

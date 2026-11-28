@@ -30,7 +30,7 @@ CALLER_CONFIRMS = (
 )
 # One statement, so one snapshot. Constants only: no caller input reaches the text.
 _BALANCE = text(  # nosemgrep: avoid-sqlalchemy-text
-    "SELECT COALESCE(-sum(amount) FILTER (WHERE account = 'member'), 0) AS balance, "  # noqa: S608
+    "SELECT COALESCE(-sum(amount) FILTER (WHERE account = 'member'), 0) AS balance, "  # noqa: S608  # nosec B608
     "COALESCE(-sum(amount) FILTER (WHERE account = 'deposit'), 0) AS deposit, "
     "(SELECT count(*) FROM ledger_transfers t JOIN groups g ON g.id = t.group_id "
     f"WHERE t.group_id = :g AND {CALLER_CONFIRMS}) "
