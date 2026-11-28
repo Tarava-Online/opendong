@@ -4,6 +4,7 @@ import 'package:dongino/events/event_providers.dart';
 import 'package:dongino/groups/group_providers.dart';
 import 'package:dongino/l10n/gen/app_localizations.dart';
 import 'package:dongino/theme/app_theme.dart';
+import 'package:dongino/theme/brand_logo.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -39,6 +40,18 @@ Future<void> loadAppFonts() async {
   // Code fields use the platform `monospace` family, which the test
   // engine does not have: stand in with Vazirmatn so goldens show real glyphs.
   await load('monospace', ['Vazirmatn-Bold.ttf']);
+}
+
+/// Decodes the logo of the pumped screen. Decoding is real async work, so
+/// without this a golden can be taken with an empty box in its place.
+Future<void> precacheBrandLogo(WidgetTester tester) async {
+  await tester.runAsync(
+    () => precacheImage(
+      const AssetImage(BrandLogo.asset),
+      tester.element(find.byType(BrandLogo)),
+    ),
+  );
+  await tester.pumpAndSettle();
 }
 
 void _phoneSizedView(WidgetTester tester, Brightness brightness) {

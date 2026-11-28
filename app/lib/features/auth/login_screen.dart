@@ -5,9 +5,9 @@ import 'package:go_router/go_router.dart';
 import '../../auth/auth_providers.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../../router/app_router.dart';
-import '../../theme/app_icons.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
+import '../../theme/brand_logo.dart';
 import 'auth_widgets.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
@@ -44,7 +44,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
     final tokens = Theme.of(context).extension<AppTokens>()!;
     return AuthPage(
       children: [
-        const Center(child: _BrandLogo()),
+        const Center(child: BrandLogo(size: 128)),
         SizedBox(height: tokens.spaceLg),
         Text(
           l10n.appName,
@@ -123,32 +123,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
           style: AppTypography.bodySm.copyWith(color: scheme.onSurfaceVariant),
         ),
       ],
-    );
-  }
-}
-
-/// 80x80, radius 20, outline-variant border. Placeholder with the brand icon
-/// until a logo asset exists.
-class _BrandLogo extends StatelessWidget {
-  const _BrandLogo();
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final tokens = Theme.of(context).extension<AppTokens>()!;
-    return Container(
-      width: 80,
-      height: 80,
-      decoration: BoxDecoration(
-        color: scheme.primaryContainer,
-        borderRadius: BorderRadius.circular(tokens.radiusXl),
-        border: Border.all(color: scheme.outlineVariant),
-      ),
-      child: Icon(
-        AppIcons.settlement,
-        size: 40,
-        color: scheme.onPrimaryContainer,
-      ),
     );
   }
 }

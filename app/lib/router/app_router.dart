@@ -25,6 +25,7 @@ import '../features/profile/profile_screen.dart';
 import '../features/profile/security_screen.dart';
 import '../features/profile/sessions_screen.dart';
 import '../features/settlement/settlement_screen.dart';
+import '../features/splash/splash_screen.dart';
 import '../shell/app_shell.dart';
 
 abstract final class AppRoutes {
@@ -171,8 +172,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: AppRoutes.splash,
-        builder: (context, state) =>
-            const Scaffold(body: Center(child: CircularProgressIndicator())),
+        builder: (context, state) => const SplashScreen(),
       ),
       GoRoute(
         path: AppRoutes.profileGate,

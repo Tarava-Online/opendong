@@ -15,6 +15,7 @@ void main() {
 
   testWidgets('login golden (fa, RTL, light)', (tester) async {
     await pumpScreen(tester, const LoginScreen(), overrides: offline);
+    await precacheBrandLogo(tester);
     await expectLater(
       find.byType(MaterialApp),
       matchesGoldenFile('goldens/login_light.png'),

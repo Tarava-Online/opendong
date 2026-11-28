@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The cream of the logo artwork: behind the launcher icon and the splash. -->
+    <color name="brand_cream">#FDF6EE</color>
+</resources>
