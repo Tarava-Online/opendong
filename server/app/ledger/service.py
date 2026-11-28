@@ -20,9 +20,22 @@ from app.errors import ApiError
 from app.groups.membership import read_roster
 from app.groups.service import Membership
 
-_BALANCE = text(
-    "SELECT COALESCE(-sum(amount) FILTER (WHERE account = 'member'), 0) AS balance, "
-    "COALESCE(-sum(amount) FILTER (WHERE account = 'deposit'), 0) AS deposit "
+# Whether the caller may confirm or reject the transfer ``t`` of the group ``g`` now: what the
+# decision functions of the database allow. The recorded custodian decides a deposit only while
+# they hold the fund; every other kind, the receiver.
+CALLER_CONFIRMS = (
+    "t.status = 'pending' AND COALESCE(CASE t.kind "
+    "WHEN 'deposit' THEN t.custodian_person_id = :me AND g.custodian_person_id = :me "
+    "ELSE t.to_person_id = :me END, false)"
+)
+# One statement, so one snapshot. Constants only: no caller input reaches the text.
+_BALANCE = text(  # nosemgrep: avoid-sqlalchemy-text
+    "SELECT COALESCE(-sum(amount) FILTER (WHERE account = 'member'), 0) AS balance, "  # noqa: S608  # nosec B608
+    "COALESCE(-sum(amount) FILTER (WHERE account = 'deposit'), 0) AS deposit, "
+    "(SELECT count(*) FROM ledger_transfers t JOIN groups g ON g.id = t.group_id "
+    f"WHERE t.group_id = :g AND {CALLER_CONFIRMS}) "
+    "+ (SELECT count(*) FROM ledger_debts d WHERE d.group_id = :g "
+    "AND d.status = 'pending' AND d.debtor_person_id = :me) AS waiting_for_me "
     "FROM ledger_lines WHERE group_id = :g AND person_id = :me"
 )
 # The amount is the change of the caller's balance or deposit: the journal line negated. The
@@ -80,8 +93,11 @@ class LedgerService:
     async def my_balance(self, member: Membership) -> dict[str, int]:
         async with self._me(member) as (s, keys):
             row = (await s.execute(_BALANCE, keys)).one()
-        # Pending transfers and debts come with 0011 and 0012.
-        return {"balance": int(row.balance), "deposit": int(row.deposit), "waiting_for_me": 0}
+        return {
+            "balance": int(row.balance),
+            "deposit": int(row.deposit),
+            "waiting_for_me": row.waiting_for_me,
+        }
 
     async def my_entries(
         self, member: Membership, limit: int, cursor: str | None

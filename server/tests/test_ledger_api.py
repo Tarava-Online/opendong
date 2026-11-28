@@ -10,6 +10,7 @@ import yaml
 from app.errors import CHECK_VIOLATIONS
 from app.ledger import dong
 from tests.conftest import DbEnv, admin_query
+from tests.debts_helpers import DEBT_ROUTES
 from tests.events_helpers import FixedClock, World, day, make_world
 from tests.expenses_helpers import add, changed, lump, paid, put
 from tests.fund_helpers import FUND_ROUTES
@@ -475,7 +476,7 @@ def test_the_idor_tables_cover_every_served_ledger_operation() -> None:
         for op in item.values()
         if isinstance(op, dict) and "ledger" in op.get("tags", []) and "x-opendong-status" not in op
     }
-    assert served == set(EVENT_ROUTES) | set(OWN_ROUTES) | set(FUND_ROUTES)
+    assert served == set(EVENT_ROUTES) | set(OWN_ROUTES) | set(FUND_ROUTES) | set(DEBT_ROUTES)
 
 
 async def _call(user: User, operation: str, group: str, event: str = "", due: str = ""):

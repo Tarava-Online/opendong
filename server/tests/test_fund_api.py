@@ -212,8 +212,8 @@ async def test_the_refusals_of_a_create(db_env: DbEnv, world: World) -> None:
         (world.bob, body(world, "payout", "bob", 5), (403, "not_custodian")),
         # The caller is not a side.
         (world.alice, body(world, "deposit", "bob", 5), (400, "invalid_party")),
-        # Payments come with 0012.
-        (world.bob, {"id": new_id(), "kind": "payment", "amount": 5} | both, "party"),
+        # A payment names two members, and the caller is one of them.
+        (world.alice, {"id": new_id(), "kind": "payment", "amount": 5} | both, "party"),
         (world.carol, {"id": new_id(), "kind": "deposit", "amount": 5}, "party"),
         (world.carol, {"id": new_id(), "kind": "deposit", "amount": 5} | both, "party"),
         (world.carol, body(world, "deposit", "bob", 5, to_person_id=world.pid["bob"]), "party"),

@@ -1,5 +1,5 @@
-"""The shared fund: transfers and the custodian offer (ADR-0007, migration 0011). All SQL is
-constant text with bound parameters.
+"""The shared fund: transfers (also payments between members) and the custodian offer
+(ADR-0007, migrations 0011 and 0012). All SQL is constant text with bound parameters.
 
 Every write is one call of a definer function, in a transaction bound to the caller (read
 committed, the engine's default). Who may do what and whether the fund allows it is judged by
@@ -24,9 +24,9 @@ from app.errors import ApiError
 from app.groups.membership import not_found, read_roster
 from app.groups.service import Membership
 from app.ledger.schemas import TransferCreateIn
-from app.ledger.service import decode_cursor, encode_cursor
+from app.ledger.service import CALLER_CONFIRMS, decode_cursor, encode_cursor
 
-# (limit, window in seconds). One counter for transfers and, from 0012, debts.
+# (limit, window in seconds). One counter for transfers and debts.
 LEDGER_CREATE_PER_USER = (100, 3600)
 MAX_NOTE = 120  # the database has the same limit (migration 0011)
 
@@ -39,16 +39,13 @@ _FUND = text(
     "AS offered_person_id, o.cash, o.free_cash, o.deposits "
     "FROM groups g LEFT JOIN app_fund_overview() o ON true WHERE g.id = :g"
 )
-# can_confirm and can_cancel say what the decision functions of 0011 would allow. They refuse
-# every payment until 0012. One statement, so the custodian is that of the row's snapshot.
+# can_confirm and can_cancel say what the decision functions of the database would allow. One
+# statement, so the custodian is that of the row's snapshot.
 _SELECT = (
-    "SELECT t.id, t.kind, t.from_person_id, t.to_person_id, t.custodian_person_id, t.amount, "
+    "SELECT t.id, t.kind, t.from_person_id, t.to_person_id, t.custodian_person_id, t.amount, "  # noqa: S608  # nosec B608
     "t.note, t.status, t.created_by_person_id, t.created_at, t.decided_at, "
-    "t.status = 'pending' AND COALESCE(CASE t.kind "
-    "WHEN 'deposit' THEN t.custodian_person_id = :me AND g.custodian_person_id = :me "
-    "WHEN 'payment' THEN false ELSE t.to_person_id = :me END, false) AS can_confirm, "
-    "t.status = 'pending' AND t.kind <> 'payment' AND t.created_by_person_id = :me "
-    "AS can_cancel "
+    f"{CALLER_CONFIRMS} AS can_confirm, "
+    "t.status = 'pending' AND t.created_by_person_id = :me AS can_cancel "
     "FROM ledger_transfers t JOIN groups g ON g.id = t.group_id WHERE t.group_id = :g "
 )
 # Constants only: no caller input reaches the text.
@@ -181,7 +178,6 @@ class FundService:
         note = clean_note(body.note)
         params = {
             "id": body.id,
-            # 'payment' arrives with 0012: until then the function answers invalid_party.
             "kind": body.kind,
             "from_": body.from_person_id,
             "to_": body.to_person_id,
