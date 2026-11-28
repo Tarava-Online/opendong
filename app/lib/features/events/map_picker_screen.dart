@@ -173,8 +173,13 @@ class _MapPickerScreenState extends ConsumerState<MapPickerScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            if (!typing)
-              Padding(
+            // Hidden with Visibility, never removed: children of other types in
+            // the same places would rebuild their neighbours, so the search
+            // field would lose its focus (closing the keyboard) and the map its
+            // position.
+            Visibility(
+              visible: !typing,
+              child: Padding(
                 padding: EdgeInsets.all(tokens.spaceMd),
                 child: Text(
                   [
@@ -184,6 +189,7 @@ class _MapPickerScreenState extends ConsumerState<MapPickerScreen> {
                   style: AppTypography.bodySm,
                 ),
               ),
+            ),
             if (_search != null)
               Padding(
                 padding: EdgeInsets.fromLTRB(
@@ -345,8 +351,9 @@ class _MapPickerScreenState extends ConsumerState<MapPickerScreen> {
                 ],
               ),
             ),
-            if (!typing)
-              Padding(
+            Visibility(
+              visible: !typing,
+              child: Padding(
                 padding: EdgeInsets.all(tokens.pageMargin),
                 child: SizedBox(
                   width: double.infinity,
@@ -358,6 +365,7 @@ class _MapPickerScreenState extends ConsumerState<MapPickerScreen> {
                   ),
                 ),
               ),
+            ),
           ],
         ),
       ),
