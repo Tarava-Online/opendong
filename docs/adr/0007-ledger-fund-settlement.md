@@ -278,8 +278,9 @@ item can only **shrink** what is open and never creates new debt or credit. Olde
   of the receiver)`, never below 0. So an unconfirmed claim cannot make its sender a creditor,
   redirect other people's payments or reveal cards;
 - a pending `payout` counts as `min(amount, remaining credit of the receiver, remaining F)`;
-- a pending `deposit` counts as the cover it would cause: `min(amount, due)` raises the
-  member's balance and `F`. The plan may then list a fund payment that the custodian can
+- a pending `deposit` counts as the cover it would cause: `min(amount, remaining due,
+  remaining debt of the member)` raises the member's balance and `F` (an older pending payment
+  may already have cleared the debt). The plan may then list a fund payment that the custodian can
   record only after confirming the deposit.
 
 The same adjusted balances are used by `app_settlement_inputs()` and the payee check. People
