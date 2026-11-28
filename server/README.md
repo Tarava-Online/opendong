@@ -150,17 +150,34 @@ runs through `app.db.user_session`, which sets only `app.user_id`.
 - `avatar_url` is a presigned GET URL valid for 300 seconds. It is signed for
   `OPENDONG_S3_ENDPOINT_URL` (path style), so that address must be reachable by the apps, over
   HTTPS in production. Keep the bucket private.
+- Receipts of expenses (`POST` and `DELETE` under
+  `.../expenses/{expense_id}/receipts`, [ADR-0006](../docs/adr/0006-expenses-receipts.md))
+  live in the same bucket. An upload takes the same formats and limits as a photo and is
+  re-encoded to a JPEG of at most 2048 px and 5 MiB with no metadata, stored as
+  `receipts/<random uuid>.jpg` and listed in `expense_receipts` (migration
+  `0009_expense_receipts`). At most 5 per expense, and 30 uploads per user per hour. Their
+  `url` is a presigned GET URL valid for 300 seconds.
 - Replacing or removing a photo, and deleting the account, queue the old key in
   `pending_object_deletes` in the same transaction, then delete the object right after the
-  commit. If the store fails then, the request still succeeds and the row stays. A background
-  task in every API process retries the queue (100 keys per round, `attempts` counts the
-  failures; it never gives up). An upload that fails after, or while, storing its object is
-  queued too. An upload while the store is down answers 503. A process that is killed between
-  storing an object and committing the upload can still leave an orphan; to find one, compare
-  the `avatars/` listing with `users.avatar_key`.
+  commit. Removing a receipt, or deleting its expense, does the same; there a database trigger
+  queues the key of every deleted `expense_receipts` row. If the store fails then, the request
+  still succeeds and the row stays. A background task in every API process retries the queue
+  (100 keys per round, `attempts` counts the failures; it never gives up). An upload that fails
+  after, or while, storing its object is queued too. An upload while the store is down answers
+  503.
+- A process that is killed between storing an object and committing the upload can still leave
+  an orphan. To find one, compare the `avatars/` listing of the bucket with `users.avatar_key`,
+  and the `receipts/` listing with `expense_receipts.object_key`. A key still in
+  `pending_object_deletes` is not an orphan: the sweeper will delete it. Take the listing
+  first and query afterwards, and leave very new objects alone, because an upload stores its
+  object before it commits its row. Query as `opendong_owner` or a superuser: row-level
+  security shows these rows to the application role only within a user's or group's session,
+  so there every object could look like an orphan.
 - The application role can only `INSERT` into the queue. The sweeper uses the same role through
-  three `SECURITY DEFINER` functions, which never return a key that a user still uses, so the
-  API does not need the owner's credentials.
+  three `SECURITY DEFINER` functions, which never return a key that a user or a receipt still
+  uses, so the API does not need the owner's credentials.
+- To back up and restore the stored images, see
+  [deploy/README.md](../deploy/README.md#backups).
 - `GET /v1/me/export` returns the user's own data as a JSON attachment (5 per hour; 503 if Redis
   is down), including group memberships and the dependents the user guards.
 - `POST /v1/me/delete` needs the password (shared lockout). The `users` row stays as a tombstone
