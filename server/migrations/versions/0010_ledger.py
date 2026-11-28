@@ -614,6 +614,14 @@ _TRANSITION_TABLE = """      IF NEW.status <> OLD.status AND NOT (
         RAISE EXCEPTION 'invalid event transition' USING ERRCODE = 'check_violation';
       END IF;"""
 
+# The money checks of a status change (a finalize posted at commit, a cancel refused while
+# expenses live) read "as it is now" only under read committed: an older snapshot would miss
+# an expense committed meanwhile, which only locks the event row and never updates it.
+_STATUS_ISOLATION_0010 = f"""    IF NEW.status <> OLD.status THEN
+{_READ_COMMITTED}
+    END IF;
+"""
+
 _READ_ONLY = f"""    IF OLD.status NOT IN {_OPEN} THEN
       RAISE EXCEPTION 'event is read-only' USING ERRCODE = 'check_violation';
     END IF;
@@ -690,11 +698,6 @@ _CANCELLED_AT_0010 = """    -- The database clock, whoever cancels: the service 
     END IF;
 """
 
-# The commit check of a finalize (events_ledger_posted) reads "as it is now" only under read
-# committed: an older snapshot would miss an expense committed meanwhile and let the event
-# finalize without its entry.
-_FINALIZE_BRANCH = "    IF OLD.status = 'scheduled' AND NEW.status = 'finalized' THEN\n"
-
 _ELIGIBLE_BEARER = "p.kind = 'member' AND p.left_at IS NULL AND p.bearer_person_id = p.id"
 
 _FINALIZE = f"""    IF OLD.status = 'scheduled' AND NEW.status = 'finalized' THEN
@@ -751,10 +754,7 @@ def _replace_guard(*, ledger: bool) -> None:
     on_insert = _INSERT_0010 if ledger else ""
     reopen = _REOPEN_0010 if ledger else ""
     cancelled = _CANCELLED_AT_0010 if ledger else ""
-    finalize = _FINALIZE
-    if ledger:
-        assert _FINALIZE.startswith(_FINALIZE_BRANCH)  # noqa: S101 - a constant of this file
-        finalize = _FINALIZE.replace(_FINALIZE_BRANCH, f"{_FINALIZE_BRANCH}{_READ_COMMITTED}\n", 1)
+    status_isolation = _STATUS_ISOLATION_0010 if ledger else ""
     op.execute(
         "CREATE OR REPLACE FUNCTION public.events_guard() RETURNS trigger "
         f"LANGUAGE plpgsql {_PATH} AS $$ "
@@ -774,14 +774,14 @@ BEGIN
     IF NEW.id <> OLD.id OR NEW.group_id <> OLD.group_id THEN
       RAISE EXCEPTION 'an event cannot move' USING ERRCODE = 'check_violation';
     END IF;
-{reopen}{_READ_ONLY}
+{status_isolation}{reopen}{_READ_ONLY}
     -- Visibility depends on it: set by publishing and never otherwise.
     IF NEW.published_at IS DISTINCT FROM OLD.published_at
         AND NOT (OLD.status = 'draft' AND NEW.status = 'scheduled') THEN
       RAISE EXCEPTION 'only publishing sets published_at' USING ERRCODE = 'check_violation';
     END IF;
 {_TIMESTAMPS}
-{cancelled}{finalize}
+{cancelled}{_FINALIZE}
     IF NEW.organizer_person_id = OLD.organizer_person_id THEN
       RETURN NEW;
     END IF;

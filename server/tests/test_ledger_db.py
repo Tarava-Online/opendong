@@ -484,20 +484,25 @@ async def test_the_write_door_needs_read_committed(
             await s.execute(text(REOPEN), {"e": event_id})
 
 
+@pytest.mark.parametrize("change", ["finalize", "cancel"])
 @pytest.mark.parametrize("isolation", ["REPEATABLE READ", "SERIALIZABLE"])
-async def test_finalizing_by_hand_needs_read_committed(
-    db_env: DbEnv, world: World, app_sessionmaker: Sm, std: Standard, isolation: str
+async def test_a_status_change_by_hand_needs_read_committed(
+    db_env: DbEnv, world: World, app_sessionmaker: Sm, std: Standard, isolation: str, change: str
 ) -> None:
-    """With an older snapshot the commit check would miss an expense added meanwhile and the
-    event would be finalized without its entry."""
+    """With an older snapshot an expense added meanwhile would be missed: the event would be
+    finalized without its entry, or cancelled with a live expense."""
     event_id = std.event["id"]
     before = await state(db_env, event_id)
+    statements = {
+        "finalize": (SNAPSHOT, FINALIZE),
+        "cancel": ("UPDATE events SET status = 'cancelled', cancelled_at = now() WHERE id = :e",),
+    }[change]
     with pytest.raises(DBAPIError, match="read committed"):
         async with app_sessionmaker() as s, s.begin():
             await s.execute(text(f"SET TRANSACTION ISOLATION LEVEL {isolation}"))
             await bind(s, world.alice, world.group["id"])
-            await s.execute(text(SNAPSHOT), {"e": event_id})
-            await s.execute(text(FINALIZE), {"e": event_id})
+            for statement in statements:
+                await s.execute(text(statement), {"e": event_id})
     assert await state(db_env, event_id) == before
 
 

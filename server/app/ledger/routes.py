@@ -30,8 +30,10 @@ async def event_dong(event_id: uuid.UUID, svc: Events, member: Member) -> dict:
 
 
 @router.post("/events/{event_id}/reopen", operation_id="eventReopen", response_model=EventDetailOut)
-async def event_reopen(event_id: uuid.UUID, svc: Events, member: Member) -> dict:
-    return await svc.reopen(member, event_id)
+async def event_reopen(event_id: uuid.UUID, svc: Events, member: Member) -> dict | Response:
+    reopened = await svc.reopen(member, event_id)
+    # As for an organizer transfer (ADR-0005): done, but the caller no longer sees the event.
+    return Response(status_code=204) if reopened is None else reopened
 
 
 @router.put(

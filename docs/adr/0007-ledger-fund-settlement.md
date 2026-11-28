@@ -440,7 +440,7 @@ Amended 2026-11-28 (as built in `0010`):
   and when a pair of guest and creditor appears twice. `charges` lists no payer or other
   person who is not a bearer or sponsor, not even with 0; the server leaves out zeros.
 - **A reopen can take the caller's view away** (an admin who saw the event as a former
-  bearer). The reopen is committed and the answer is 404 `not_found`, not the event.
+  bearer). The reopen is committed and the answer is 204 without a body, not the event.
 - A bearer whose share is 0 has no journal line; the dong view lists them with zeros.
 
 ### Tests
@@ -457,9 +457,10 @@ each see exactly the matrix above; an IDOR test for every route; concurrent conf
 a reopen racing a payout.
 
 Amended 2026-11-28 (security review of `0010`): the database also requires read committed for
-the `scheduled -> finalized` update itself. With an older snapshot the commit check would not
-see an expense committed meanwhile. A reopen that removes the caller's own view of the event
-is saved and answers 404.
+every status change of an event. With an older snapshot, the commit check of a finalize and
+the refusal to cancel an event with live expenses would not see an expense committed
+meanwhile. A reopen that removes the caller's own view of the event is saved and answers 204
+without a body, as an organizer transfer does (ADR-0005).
 
 ## Consequences
 

@@ -522,7 +522,7 @@ class EventService:
             )
             return await self._detail(event.s, event.roster, event.id)
 
-    async def reopen(self, member: Membership, event_id: uuid.UUID) -> dict[str, Any]:
+    async def reopen(self, member: Membership, event_id: uuid.UUID) -> dict[str, Any] | None:
         """Back to ``scheduled``. The database function does it all and is the check of every
         refusal: it sees the rows that this caller may not see."""
         async with self._event(member, event_id) as event:
@@ -537,8 +537,6 @@ class EventService:
                 # event as a former bearer may not see it now. The reopen stands.
                 reopened = None
         logger.info("event reopened")
-        if reopened is None:
-            raise not_found()
         return reopened
 
     # ------------------------------------------------------------------ dong
