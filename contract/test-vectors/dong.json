@@ -1,0 +1,376 @@
+{
+  "description": "Golden vectors of the dong engine (ADR-0007). Synthetic data; expected values are worked out by hand. Shares and persons are keyed by id; guest_dues are ordered by guest id, then in assignment order.",
+  "vectors": [
+    {
+      "name": "equal-split-remainder-tie-by-id",
+      "why": "100 over three equal weights: floors 33, equal remainders, so the one unit left goes to the lowest id (0a), although it is not listed first.",
+      "input": {
+        "attendances": [
+          {"person_id": "00000000-0000-0000-0000-00000000000c", "weight_permille": 1000, "bearer_person_id": "00000000-0000-0000-0000-00000000000c"},
+          {"person_id": "00000000-0000-0000-0000-00000000000a", "weight_permille": 1000, "bearer_person_id": "00000000-0000-0000-0000-00000000000a"},
+          {"person_id": "00000000-0000-0000-0000-00000000000b", "weight_permille": 1000, "bearer_person_id": "00000000-0000-0000-0000-00000000000b"}
+        ],
+        "guests": [],
+        "payments": [{"person_id": "00000000-0000-0000-0000-00000000000a", "amount": 100}]
+      },
+      "expected": {
+        "total": 100,
+        "attendance_shares": {
+          "00000000-0000-0000-0000-00000000000a": 34,
+          "00000000-0000-0000-0000-00000000000b": 33,
+          "00000000-0000-0000-0000-00000000000c": 33
+        },
+        "guest_shares": {},
+        "persons": {
+          "00000000-0000-0000-0000-00000000000a": {"paid": 100, "charged": 34, "guest_held": 0, "net": 66},
+          "00000000-0000-0000-0000-00000000000b": {"paid": 0, "charged": 33, "guest_held": 0, "net": -33},
+          "00000000-0000-0000-0000-00000000000c": {"paid": 0, "charged": 33, "guest_held": 0, "net": -33}
+        },
+        "guest_dues": []
+      }
+    },
+    {
+      "name": "tie-by-id-digit-before-letter",
+      "why": "2 over three equal weights: all floors are 0 and the two units go to the two lowest canonical strings, 09 and then 0a.",
+      "input": {
+        "attendances": [
+          {"person_id": "00000000-0000-0000-0000-00000000000b", "weight_permille": 700, "bearer_person_id": "00000000-0000-0000-0000-00000000000b"},
+          {"person_id": "00000000-0000-0000-0000-00000000000a", "weight_permille": 700, "bearer_person_id": "00000000-0000-0000-0000-00000000000a"},
+          {"person_id": "00000000-0000-0000-0000-000000000009", "weight_permille": 700, "bearer_person_id": "00000000-0000-0000-0000-000000000009"}
+        ],
+        "guests": [],
+        "payments": [{"person_id": "00000000-0000-0000-0000-00000000000b", "amount": 2}]
+      },
+      "expected": {
+        "total": 2,
+        "attendance_shares": {
+          "00000000-0000-0000-0000-000000000009": 1,
+          "00000000-0000-0000-0000-00000000000a": 1,
+          "00000000-0000-0000-0000-00000000000b": 0
+        },
+        "guest_shares": {},
+        "persons": {
+          "00000000-0000-0000-0000-000000000009": {"paid": 0, "charged": 1, "guest_held": 0, "net": -1},
+          "00000000-0000-0000-0000-00000000000a": {"paid": 0, "charged": 1, "guest_held": 0, "net": -1},
+          "00000000-0000-0000-0000-00000000000b": {"paid": 2, "charged": 0, "guest_held": 0, "net": 2}
+        },
+        "guest_dues": []
+      }
+    },
+    {
+      "name": "different-weights-largest-remainder",
+      "why": "1000 over 1000/500/250 (W=1750): floors 571, 285, 142 with remainders 750, 1250, 1500. The two units left go to 0c and 0b, not to the lowest id.",
+      "input": {
+        "attendances": [
+          {"person_id": "00000000-0000-0000-0000-00000000000a", "weight_permille": 1000, "bearer_person_id": "00000000-0000-0000-0000-00000000000a"},
+          {"person_id": "00000000-0000-0000-0000-00000000000b", "weight_permille": 500, "bearer_person_id": "00000000-0000-0000-0000-00000000000b"},
+          {"person_id": "00000000-0000-0000-0000-00000000000c", "weight_permille": 250, "bearer_person_id": "00000000-0000-0000-0000-00000000000c"}
+        ],
+        "guests": [],
+        "payments": [{"person_id": "00000000-0000-0000-0000-00000000000b", "amount": 1000}]
+      },
+      "expected": {
+        "total": 1000,
+        "attendance_shares": {
+          "00000000-0000-0000-0000-00000000000a": 571,
+          "00000000-0000-0000-0000-00000000000b": 286,
+          "00000000-0000-0000-0000-00000000000c": 143
+        },
+        "guest_shares": {},
+        "persons": {
+          "00000000-0000-0000-0000-00000000000a": {"paid": 0, "charged": 571, "guest_held": 0, "net": -571},
+          "00000000-0000-0000-0000-00000000000b": {"paid": 1000, "charged": 286, "guest_held": 0, "net": 714},
+          "00000000-0000-0000-0000-00000000000c": {"paid": 0, "charged": 143, "guest_held": 0, "net": -143}
+        },
+        "guest_dues": []
+      }
+    },
+    {
+      "name": "sponsor-guest",
+      "why": "W=2500 splits 1000 exactly into 400, 400 and 200. The sponsor 0b is charged their own 400 plus the guest's 200; no due exists.",
+      "input": {
+        "attendances": [
+          {"person_id": "00000000-0000-0000-0000-00000000000a", "weight_permille": 1000, "bearer_person_id": "00000000-0000-0000-0000-00000000000a"},
+          {"person_id": "00000000-0000-0000-0000-00000000000b", "weight_permille": 1000, "bearer_person_id": "00000000-0000-0000-0000-00000000000b"}
+        ],
+        "guests": [
+          {"guest_id": "00000000-0000-0000-0000-000000000101", "weight_permille": 500, "mode": "sponsor", "sponsor_person_id": "00000000-0000-0000-0000-00000000000b"}
+        ],
+        "payments": [{"person_id": "00000000-0000-0000-0000-00000000000a", "amount": 1000}]
+      },
+      "expected": {
+        "total": 1000,
+        "attendance_shares": {
+          "00000000-0000-0000-0000-00000000000a": 400,
+          "00000000-0000-0000-0000-00000000000b": 400
+        },
+        "guest_shares": {"00000000-0000-0000-0000-000000000101": 200},
+        "persons": {
+          "00000000-0000-0000-0000-00000000000a": {"paid": 1000, "charged": 400, "guest_held": 0, "net": 600},
+          "00000000-0000-0000-0000-00000000000b": {"paid": 0, "charged": 600, "guest_held": 0, "net": -600}
+        },
+        "guest_dues": []
+      }
+    },
+    {
+      "name": "self-guest-due-split-over-two-tied-creditors",
+      "why": "900 over three equal weights is 300 each. Both payers have net 150, so the guest's 300 takes 150 from the lower id first and 150 from the other.",
+      "input": {
+        "attendances": [
+          {"person_id": "00000000-0000-0000-0000-00000000000b", "weight_permille": 1000, "bearer_person_id": "00000000-0000-0000-0000-00000000000b"},
+          {"person_id": "00000000-0000-0000-0000-00000000000a", "weight_permille": 1000, "bearer_person_id": "00000000-0000-0000-0000-00000000000a"}
+        ],
+        "guests": [
+          {"guest_id": "00000000-0000-0000-0000-000000000101", "weight_permille": 1000, "mode": "self", "sponsor_person_id": null}
+        ],
+        "payments": [
+          {"person_id": "00000000-0000-0000-0000-00000000000b", "amount": 450},
+          {"person_id": "00000000-0000-0000-0000-00000000000a", "amount": 450}
+        ]
+      },
+      "expected": {
+        "total": 900,
+        "attendance_shares": {
+          "00000000-0000-0000-0000-00000000000a": 300,
+          "00000000-0000-0000-0000-00000000000b": 300
+        },
+        "guest_shares": {"00000000-0000-0000-0000-000000000101": 300},
+        "persons": {
+          "00000000-0000-0000-0000-00000000000a": {"paid": 450, "charged": 300, "guest_held": 150, "net": 150},
+          "00000000-0000-0000-0000-00000000000b": {"paid": 450, "charged": 300, "guest_held": 150, "net": 150}
+        },
+        "guest_dues": [
+          {"guest_id": "00000000-0000-0000-0000-000000000101", "creditor_person_id": "00000000-0000-0000-0000-00000000000a", "amount": 150},
+          {"guest_id": "00000000-0000-0000-0000-000000000101", "creditor_person_id": "00000000-0000-0000-0000-00000000000b", "amount": 150}
+        ]
+      }
+    },
+    {
+      "name": "two-self-guests-largest-remaining-creditor",
+      "why": "W=3000 splits 3000 exactly. Nets are 0a 700, 0b 800, 0c 0. Guest 101 (1000) goes first by id: 800 from 0b, the largest, then 200 from 0a. Guest 102 takes the 500 that 0a has left. 0c has net 0 and holds nothing.",
+      "input": {
+        "attendances": [
+          {"person_id": "00000000-0000-0000-0000-00000000000a", "weight_permille": 500, "bearer_person_id": "00000000-0000-0000-0000-00000000000a"},
+          {"person_id": "00000000-0000-0000-0000-00000000000b", "weight_permille": 500, "bearer_person_id": "00000000-0000-0000-0000-00000000000b"},
+          {"person_id": "00000000-0000-0000-0000-00000000000c", "weight_permille": 500, "bearer_person_id": "00000000-0000-0000-0000-00000000000c"}
+        ],
+        "guests": [
+          {"guest_id": "00000000-0000-0000-0000-000000000102", "weight_permille": 500, "mode": "self", "sponsor_person_id": null},
+          {"guest_id": "00000000-0000-0000-0000-000000000101", "weight_permille": 1000, "mode": "self", "sponsor_person_id": null}
+        ],
+        "payments": [
+          {"person_id": "00000000-0000-0000-0000-00000000000a", "amount": 1200},
+          {"person_id": "00000000-0000-0000-0000-00000000000b", "amount": 1300},
+          {"person_id": "00000000-0000-0000-0000-00000000000c", "amount": 500}
+        ]
+      },
+      "expected": {
+        "total": 3000,
+        "attendance_shares": {
+          "00000000-0000-0000-0000-00000000000a": 500,
+          "00000000-0000-0000-0000-00000000000b": 500,
+          "00000000-0000-0000-0000-00000000000c": 500
+        },
+        "guest_shares": {
+          "00000000-0000-0000-0000-000000000101": 1000,
+          "00000000-0000-0000-0000-000000000102": 500
+        },
+        "persons": {
+          "00000000-0000-0000-0000-00000000000a": {"paid": 1200, "charged": 500, "guest_held": 700, "net": 700},
+          "00000000-0000-0000-0000-00000000000b": {"paid": 1300, "charged": 500, "guest_held": 800, "net": 800},
+          "00000000-0000-0000-0000-00000000000c": {"paid": 500, "charged": 500, "guest_held": 0, "net": 0}
+        },
+        "guest_dues": [
+          {"guest_id": "00000000-0000-0000-0000-000000000101", "creditor_person_id": "00000000-0000-0000-0000-00000000000b", "amount": 800},
+          {"guest_id": "00000000-0000-0000-0000-000000000101", "creditor_person_id": "00000000-0000-0000-0000-00000000000a", "amount": 200},
+          {"guest_id": "00000000-0000-0000-0000-000000000102", "creditor_person_id": "00000000-0000-0000-0000-00000000000a", "amount": 500}
+        ]
+      }
+    },
+    {
+      "name": "shared-guest-redistribution",
+      "why": "W=3000: first split 0a 1000, 0b 500, each guest 500. The shared guest's 500 is split over the attendances only (1000:500): floors 333 and 166, remainders 500 and 1000, so 0b gets the unit: +333 and +167. The self and sponsor guests keep 500.",
+      "input": {
+        "attendances": [
+          {"person_id": "00000000-0000-0000-0000-00000000000a", "weight_permille": 1000, "bearer_person_id": "00000000-0000-0000-0000-00000000000a"},
+          {"person_id": "00000000-0000-0000-0000-00000000000b", "weight_permille": 500, "bearer_person_id": "00000000-0000-0000-0000-00000000000b"}
+        ],
+        "guests": [
+          {"guest_id": "00000000-0000-0000-0000-000000000101", "weight_permille": 500, "mode": "self", "sponsor_person_id": null},
+          {"guest_id": "00000000-0000-0000-0000-000000000102", "weight_permille": 500, "mode": "sponsor", "sponsor_person_id": "00000000-0000-0000-0000-00000000000a"},
+          {"guest_id": "00000000-0000-0000-0000-000000000103", "weight_permille": 500, "mode": "shared", "sponsor_person_id": null}
+        ],
+        "payments": [{"person_id": "00000000-0000-0000-0000-00000000000a", "amount": 3000}]
+      },
+      "expected": {
+        "total": 3000,
+        "attendance_shares": {
+          "00000000-0000-0000-0000-00000000000a": 1333,
+          "00000000-0000-0000-0000-00000000000b": 667
+        },
+        "guest_shares": {
+          "00000000-0000-0000-0000-000000000101": 500,
+          "00000000-0000-0000-0000-000000000102": 500,
+          "00000000-0000-0000-0000-000000000103": 0
+        },
+        "persons": {
+          "00000000-0000-0000-0000-00000000000a": {"paid": 3000, "charged": 1833, "guest_held": 500, "net": 1167},
+          "00000000-0000-0000-0000-00000000000b": {"paid": 0, "charged": 667, "guest_held": 0, "net": -667}
+        },
+        "guest_dues": [
+          {"guest_id": "00000000-0000-0000-0000-000000000101", "creditor_person_id": "00000000-0000-0000-0000-00000000000a", "amount": 500}
+        ]
+      }
+    },
+    {
+      "name": "payer-who-bears-nobody",
+      "why": "0d does not attend and bears nobody: charged 0, net equals what they paid. The odd unit of 101 goes to the lower id.",
+      "input": {
+        "attendances": [
+          {"person_id": "00000000-0000-0000-0000-00000000000a", "weight_permille": 1000, "bearer_person_id": "00000000-0000-0000-0000-00000000000a"},
+          {"person_id": "00000000-0000-0000-0000-00000000000b", "weight_permille": 1000, "bearer_person_id": "00000000-0000-0000-0000-00000000000b"}
+        ],
+        "guests": [],
+        "payments": [{"person_id": "00000000-0000-0000-0000-00000000000d", "amount": 101}]
+      },
+      "expected": {
+        "total": 101,
+        "attendance_shares": {
+          "00000000-0000-0000-0000-00000000000a": 51,
+          "00000000-0000-0000-0000-00000000000b": 50
+        },
+        "guest_shares": {},
+        "persons": {
+          "00000000-0000-0000-0000-00000000000a": {"paid": 0, "charged": 51, "guest_held": 0, "net": -51},
+          "00000000-0000-0000-0000-00000000000b": {"paid": 0, "charged": 50, "guest_held": 0, "net": -50},
+          "00000000-0000-0000-0000-00000000000d": {"paid": 101, "charged": 0, "guest_held": 0, "net": 101}
+        },
+        "guest_dues": []
+      }
+    },
+    {
+      "name": "bearer-who-does-not-attend",
+      "why": "0e bears the attendances of 0b and 0c without attending. 0b and 0c neither pay nor bear, so they have shares but no person row.",
+      "input": {
+        "attendances": [
+          {"person_id": "00000000-0000-0000-0000-00000000000a", "weight_permille": 1000, "bearer_person_id": "00000000-0000-0000-0000-00000000000a"},
+          {"person_id": "00000000-0000-0000-0000-00000000000b", "weight_permille": 1000, "bearer_person_id": "00000000-0000-0000-0000-00000000000e"},
+          {"person_id": "00000000-0000-0000-0000-00000000000c", "weight_permille": 1000, "bearer_person_id": "00000000-0000-0000-0000-00000000000e"}
+        ],
+        "guests": [],
+        "payments": [{"person_id": "00000000-0000-0000-0000-00000000000a", "amount": 300}]
+      },
+      "expected": {
+        "total": 300,
+        "attendance_shares": {
+          "00000000-0000-0000-0000-00000000000a": 100,
+          "00000000-0000-0000-0000-00000000000b": 100,
+          "00000000-0000-0000-0000-00000000000c": 100
+        },
+        "guest_shares": {},
+        "persons": {
+          "00000000-0000-0000-0000-00000000000a": {"paid": 300, "charged": 100, "guest_held": 0, "net": 200},
+          "00000000-0000-0000-0000-00000000000e": {"paid": 0, "charged": 200, "guest_held": 0, "net": -200}
+        },
+        "guest_dues": []
+      }
+    },
+    {
+      "name": "zero-total",
+      "why": "No payment: every share is 0, the bearers still appear, and there is no due.",
+      "input": {
+        "attendances": [
+          {"person_id": "00000000-0000-0000-0000-00000000000a", "weight_permille": 1000, "bearer_person_id": "00000000-0000-0000-0000-00000000000a"},
+          {"person_id": "00000000-0000-0000-0000-00000000000b", "weight_permille": 1, "bearer_person_id": "00000000-0000-0000-0000-00000000000b"}
+        ],
+        "guests": [
+          {"guest_id": "00000000-0000-0000-0000-000000000101", "weight_permille": 1000, "mode": "self", "sponsor_person_id": null},
+          {"guest_id": "00000000-0000-0000-0000-000000000102", "weight_permille": 500, "mode": "sponsor", "sponsor_person_id": "00000000-0000-0000-0000-00000000000a"},
+          {"guest_id": "00000000-0000-0000-0000-000000000103", "weight_permille": 500, "mode": "shared", "sponsor_person_id": null}
+        ],
+        "payments": []
+      },
+      "expected": {
+        "total": 0,
+        "attendance_shares": {
+          "00000000-0000-0000-0000-00000000000a": 0,
+          "00000000-0000-0000-0000-00000000000b": 0
+        },
+        "guest_shares": {
+          "00000000-0000-0000-0000-000000000101": 0,
+          "00000000-0000-0000-0000-000000000102": 0,
+          "00000000-0000-0000-0000-000000000103": 0
+        },
+        "persons": {
+          "00000000-0000-0000-0000-00000000000a": {"paid": 0, "charged": 0, "guest_held": 0, "net": 0},
+          "00000000-0000-0000-0000-00000000000b": {"paid": 0, "charged": 0, "guest_held": 0, "net": 0}
+        },
+        "guest_dues": []
+      }
+    },
+    {
+      "name": "largest-total-seven-equal-largest-weights",
+      "why": "3*10^14 over seven weights of 1000: floor 42857142857142 each, 6 units left, which go to the six lowest ids.",
+      "input": {
+        "attendances": [
+          {"person_id": "00000000-0000-0000-0000-000000000001", "weight_permille": 1000, "bearer_person_id": "00000000-0000-0000-0000-000000000001"},
+          {"person_id": "00000000-0000-0000-0000-000000000002", "weight_permille": 1000, "bearer_person_id": "00000000-0000-0000-0000-000000000002"},
+          {"person_id": "00000000-0000-0000-0000-000000000003", "weight_permille": 1000, "bearer_person_id": "00000000-0000-0000-0000-000000000003"},
+          {"person_id": "00000000-0000-0000-0000-000000000004", "weight_permille": 1000, "bearer_person_id": "00000000-0000-0000-0000-000000000004"},
+          {"person_id": "00000000-0000-0000-0000-000000000005", "weight_permille": 1000, "bearer_person_id": "00000000-0000-0000-0000-000000000005"},
+          {"person_id": "00000000-0000-0000-0000-000000000006", "weight_permille": 1000, "bearer_person_id": "00000000-0000-0000-0000-000000000006"},
+          {"person_id": "00000000-0000-0000-0000-000000000007", "weight_permille": 1000, "bearer_person_id": "00000000-0000-0000-0000-000000000007"}
+        ],
+        "guests": [],
+        "payments": [{"person_id": "00000000-0000-0000-0000-000000000001", "amount": 300000000000000}]
+      },
+      "expected": {
+        "total": 300000000000000,
+        "attendance_shares": {
+          "00000000-0000-0000-0000-000000000001": 42857142857143,
+          "00000000-0000-0000-0000-000000000002": 42857142857143,
+          "00000000-0000-0000-0000-000000000003": 42857142857143,
+          "00000000-0000-0000-0000-000000000004": 42857142857143,
+          "00000000-0000-0000-0000-000000000005": 42857142857143,
+          "00000000-0000-0000-0000-000000000006": 42857142857143,
+          "00000000-0000-0000-0000-000000000007": 42857142857142
+        },
+        "guest_shares": {},
+        "persons": {
+          "00000000-0000-0000-0000-000000000001": {"paid": 300000000000000, "charged": 42857142857143, "guest_held": 0, "net": 257142857142857},
+          "00000000-0000-0000-0000-000000000002": {"paid": 0, "charged": 42857142857143, "guest_held": 0, "net": -42857142857143},
+          "00000000-0000-0000-0000-000000000003": {"paid": 0, "charged": 42857142857143, "guest_held": 0, "net": -42857142857143},
+          "00000000-0000-0000-0000-000000000004": {"paid": 0, "charged": 42857142857143, "guest_held": 0, "net": -42857142857143},
+          "00000000-0000-0000-0000-000000000005": {"paid": 0, "charged": 42857142857143, "guest_held": 0, "net": -42857142857143},
+          "00000000-0000-0000-0000-000000000006": {"paid": 0, "charged": 42857142857143, "guest_held": 0, "net": -42857142857143},
+          "00000000-0000-0000-0000-000000000007": {"paid": 0, "charged": 42857142857142, "guest_held": 0, "net": -42857142857142}
+        },
+        "guest_dues": []
+      }
+    },
+    {
+      "name": "largest-total-largest-and-smallest-weight",
+      "why": "3*10^14 over 1000 and 1 (W=1001): floors 299700299700299 and 299700299700, remainders 701 and 300, so the unit left goes to the weight of 1000. A float computation would not be exact. The smaller part is a self guest.",
+      "input": {
+        "attendances": [
+          {"person_id": "00000000-0000-0000-0000-00000000000a", "weight_permille": 1000, "bearer_person_id": "00000000-0000-0000-0000-00000000000a"}
+        ],
+        "guests": [
+          {"guest_id": "00000000-0000-0000-0000-000000000101", "weight_permille": 1, "mode": "self", "sponsor_person_id": null}
+        ],
+        "payments": [{"person_id": "00000000-0000-0000-0000-00000000000a", "amount": 300000000000000}]
+      },
+      "expected": {
+        "total": 300000000000000,
+        "attendance_shares": {"00000000-0000-0000-0000-00000000000a": 299700299700300},
+        "guest_shares": {"00000000-0000-0000-0000-000000000101": 299700299700},
+        "persons": {
+          "00000000-0000-0000-0000-00000000000a": {"paid": 300000000000000, "charged": 299700299700300, "guest_held": 299700299700, "net": 299700299700}
+        },
+        "guest_dues": [
+          {"guest_id": "00000000-0000-0000-0000-000000000101", "creditor_person_id": "00000000-0000-0000-0000-00000000000a", "amount": 299700299700}
+        ]
+      }
+    }
+  ]
+}
