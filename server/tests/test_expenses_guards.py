@@ -400,10 +400,12 @@ OTHERS = {
         "opendong_expense_payer",
     ),
     "cancel": ("alice", (CANCEL,), "opendong_event_has_expenses", "opendong_expense_not_editable"),
+    # With an expense to post, a finalize that posts nothing does not commit (0010); one that
+    # posts is in tests/test_ledger_races.py.
     "finalize": (
         "alice",
         (SNAPSHOT, "UPDATE events SET status = 'finalized' WHERE id = :e"),
-        None,
+        "opendong_event_unposted",
         "opendong_expense_not_editable",
     ),
 }

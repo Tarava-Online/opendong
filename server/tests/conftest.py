@@ -78,9 +78,23 @@ async def _setup_roles(admin_url: str, owner_pw: str, app_pw: str) -> None:
 
 
 RESET_STATEMENTS = [
+    # 0010_ledger
+    "DROP TABLE IF EXISTS event_guest_dues, ledger_lines, ledger_entries CASCADE",
+    "DROP FUNCTION IF EXISTS ledger_entries_stamp()",
+    "DROP FUNCTION IF EXISTS ledger_lines_guard()",
+    "DROP FUNCTION IF EXISTS ledger_append_only()",
+    "DROP FUNCTION IF EXISTS ledger_entry_balanced()",
+    "DROP FUNCTION IF EXISTS ledger_lock_event(uuid)",
+    "DROP FUNCTION IF EXISTS ledger_write_event(uuid, uuid, uuid, jsonb, jsonb)",
+    "DROP FUNCTION IF EXISTS ledger_reverse_entry(uuid, text, uuid)",
+    "DROP FUNCTION IF EXISTS ledger_post_event(uuid, jsonb, jsonb)",
+    "DROP FUNCTION IF EXISTS ledger_reopen_event(uuid)",
+    "DROP FUNCTION IF EXISTS ledger_mark_guest_due(uuid, uuid, boolean)",
+    "DROP FUNCTION IF EXISTS app_event_posted_lines(uuid)",
     "DROP TABLE IF EXISTS expense_receipts CASCADE",
     "DROP TABLE IF EXISTS expense_revisions, expense_lines, expense_payers, expenses CASCADE",
     "DROP TABLE IF EXISTS event_guests, event_attendees, events CASCADE",
+    "DROP FUNCTION IF EXISTS events_ledger_posted()",  # 0010; its trigger was on events
     "DROP FUNCTION IF EXISTS app_can_see_event(uuid)",
     "DROP FUNCTION IF EXISTS events_release_left_people()",
     "DROP FUNCTION IF EXISTS events_guard()",
@@ -191,11 +205,26 @@ def db_env() -> DbEnv:
     return env
 
 
+# Superuser only: the journal of 0010 refuses TRUNCATE for every role, and so does every
+# TRUNCATE that cascades to it. Replica mode skips that trigger, for test cleanup alone.
+_NO_TRIGGERS = "SET LOCAL session_replication_role = replica"
+
+
+async def wipe(admin_url: str, statement: str) -> None:
+    """A ``TRUNCATE`` of the test setup."""
+    await _admin_run(admin_url, [_NO_TRIGGERS, statement])
+
+
 @pytest.fixture
 def no_receipts(db_env: DbEnv) -> None:
-    """For tests that downgrade: 0009 refuses while a receipt exists, and earlier tests
-    leave some."""
-    asyncio.run(_admin_run(db_env.admin_url, ["TRUNCATE expense_receipts"]))
+    """For tests that downgrade: 0009 refuses while a receipt exists and 0010 while the
+    ledger has a row, and earlier tests leave some."""
+    asyncio.run(
+        wipe(
+            db_env.admin_url,
+            "TRUNCATE expense_receipts, event_guest_dues, ledger_lines, ledger_entries",
+        )
+    )
 
 
 @pytest.fixture
@@ -391,7 +420,7 @@ def jwt_pem() -> str:
 @pytest.fixture
 async def make_api(db_env: DbEnv, jwt_pem: str):
     """Factory for an AuthApi; extra Settings fields and the client address are arguments."""
-    await admin_query(
+    await wipe(
         db_env.admin_url,
         "TRUNCATE refresh_tokens, sessions, users, pending_object_deletes CASCADE",
     )

@@ -8,7 +8,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db import user_session
-from tests.conftest import DbEnv, admin_query
+from tests.conftest import DbEnv, admin_query, wipe
 
 Sm = async_sessionmaker[AsyncSession]
 TABLES = ("users", "sessions", "refresh_tokens")
@@ -17,7 +17,7 @@ TABLES = ("users", "sessions", "refresh_tokens")
 @pytest.fixture
 async def two_users(db_env: DbEnv, app_sessionmaker: Sm) -> tuple[uuid.UUID, uuid.UUID]:
     """Two users with one session and one refresh token each (seeded as superuser)."""
-    await admin_query(db_env.admin_url, "TRUNCATE refresh_tokens, sessions, users CASCADE")
+    await wipe(db_env.admin_url, "TRUNCATE refresh_tokens, sessions, users CASCADE")
     ids = []
     for i, phone in enumerate(("+989121111111", "+989122222222")):
         (uid,) = (

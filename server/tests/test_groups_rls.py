@@ -9,7 +9,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db import tenant_session, user_session
-from tests.conftest import DbEnv, admin_query
+from tests.conftest import DbEnv, admin_query, wipe
 
 Sm = async_sessionmaker[AsyncSession]
 TABLES = ("groups", "group_people", "group_invites")
@@ -42,7 +42,7 @@ class World:
 
 @pytest.fixture
 async def world(db_env: DbEnv, app_sessionmaker: Sm) -> World:
-    await admin_query(db_env.admin_url, "TRUNCATE refresh_tokens, sessions, users CASCADE")
+    await wipe(db_env.admin_url, "TRUNCATE refresh_tokens, sessions, users CASCADE")
 
     async def one(sql: str, **params: object):
         return (await admin_query(db_env.admin_url, sql, **params))[0][0]
