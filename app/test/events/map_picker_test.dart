@@ -145,8 +145,10 @@ void main() {
       expect(_camera(tester).zoom, 15);
       expect(_dot, findsOneWidget);
       expect(_pin, findsNothing);
-      expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
-          isNull);
+      expect(
+        tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+        isNull,
+      );
     });
 
     testWidgets('an existing point is not left, and nothing is asked', (
@@ -228,9 +230,7 @@ void main() {
       _expectAt(tester, const LatLng(35.884, 51.419));
     });
 
-    testWidgets('closing the screen cancels a pending request', (
-      tester,
-    ) async {
+    testWidgets('closing the screen cancels a pending request', (tester) async {
       final picker = _Picker();
       await picker.open(tester);
       await tester.tap(find.byType(BackButton));
@@ -383,9 +383,7 @@ void main() {
       // Never two at once.
       expect(answers, hasLength(1));
 
-      answers[0].complete(
-        jsonBody(200, [_placeJson('old', '35.0', '51.0')]),
-      );
+      answers[0].complete(jsonBody(200, [_placeJson('old', '35.0', '51.0')]));
       await tester.pump();
       await tester.pump(const Duration(seconds: 2));
       expect(find.text('old'), findsNothing);
@@ -393,9 +391,7 @@ void main() {
       expect(answers, hasLength(2));
       expect(picker.adapter.requests.last.uri.queryParameters['q'], 'b');
 
-      answers[1].complete(
-        jsonBody(200, [_placeJson('new', '35.0', '51.0')]),
-      );
+      answers[1].complete(jsonBody(200, [_placeJson('new', '35.0', '51.0')]));
       await tester.pumpAndSettle();
       expect(find.text('new'), findsOneWidget);
     });
@@ -405,6 +401,36 @@ void main() {
       await picker.open(tester, initial: MapPoint(35.7, 51.4));
       expect(_field, findsNothing);
       expect(_use, findsOneWidget);
+    });
+
+    testWidgets('the field keeps focus when the keyboard appears', (
+      tester,
+    ) async {
+      final picker = _Picker();
+      await picker.open(tester);
+      await picker.location.answer(tester, const LocationFound(_user));
+      addTearDown(tester.view.resetViewInsets);
+      final field = tester.state<State>(_field);
+      final map = tester.state<State>(find.byType(FlutterMap));
+      await tester.tap(_field);
+      await tester.pump();
+
+      // The keyboard slides in, then the user types.
+      tester.view.viewInsets = const FakeViewPadding(bottom: 600);
+      await tester.pumpAndSettle();
+      expect(tester.testTextInput.isVisible, isTrue);
+      expect(tester.state<State>(_field), same(field));
+      expect(tester.state<State>(find.byType(FlutterMap)), same(map));
+      tester.testTextInput.enterText('دربند');
+      await tester.pump();
+      expect(find.text('دربند'), findsOneWidget);
+
+      // Closing it brings the hint and the button back around the same field.
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+      expect(tester.state<State>(_field), same(field));
+      expect(tester.state<State>(find.byType(FlutterMap)), same(map));
+      _expectAt(tester, _user);
     });
 
     testWidgets('fits a small screen with the keyboard open', (tester) async {
