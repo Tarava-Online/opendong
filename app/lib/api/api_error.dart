@@ -43,6 +43,17 @@ enum ApiErrorCode {
   eventNotStarted('event_not_started'),
   noAttendees('no_attendees'),
   wouldLoseAccess('would_lose_access'),
+  invalidExpenseTitle('invalid_expense_title'),
+  invalidLine('invalid_line'),
+  invalidAmount('invalid_amount'),
+  invalidPayer('invalid_payer'),
+  payerSumMismatch('payer_sum_mismatch'),
+  notExpenseEditor('not_expense_editor'),
+  staleVersion('stale_version'),
+  expenseIdConflict('expense_id_conflict'),
+  attendeeIsPayer('attendee_is_payer'),
+  memberIsPayer('member_is_payer'),
+  eventHasExpenses('event_has_expenses'),
 
   /// 422: the body did not match the schema (FastAPI `detail` list).
   validation('validation'),

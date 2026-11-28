@@ -25,6 +25,14 @@ class _Server {
     final answer = handler?.call(r);
     if (answer != null) return answer;
     final shown = event;
+    if (r.method == 'GET' && r.path.endsWith('/expenses')) {
+      return jsonBody(200, {
+        'total': 0,
+        'expense_count': 0,
+        'can_add': true,
+        'expenses': <Object>[],
+      });
+    }
     if (r.method == 'GET' && r.path == _base) {
       return jsonBody(200, [?shown]);
     }
@@ -276,7 +284,9 @@ void main() {
       expect(find.text('برگزارکننده: علی'), findsOneWidget);
       expect(find.text('خانوار علی'), findsOneWidget);
       expect(find.text('ضریب ۰٫۵ • پرداخت با علی'), findsOneWidget);
-      expect(find.text('به‌زودی'), findsNWidgets(3));
+      // Chat and gallery; expenses are there.
+      expect(find.text('به‌زودی'), findsNWidgets(2));
+      expect(find.text('جمع: ۰ تومان'), findsOneWidget);
 
       await tapVisible(tester, find.byKey(const Key('open-maps')));
       expect(server.opened.single.scheme, 'geo');

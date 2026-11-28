@@ -23,7 +23,7 @@ final pickPhotoProvider = Provider<PickPhoto>((ref) {
     source: source == PhotoSource.camera
         ? ImageSource.camera
         : ImageSource.gallery,
-    // The server keeps at most 512 px; there is no point in uploading more.
+    // The largest side the server keeps (receipts; avatars are made smaller).
     maxWidth: 2048,
     maxHeight: 2048,
     imageQuality: 90,

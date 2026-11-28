@@ -8,14 +8,18 @@ import '../../api/events_api.dart';
 import '../../api/group_models.dart';
 import '../../events/event_logic.dart';
 import '../../events/event_providers.dart';
+import '../../expenses/receipt_services.dart';
 import '../../groups/group_providers.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../../router/app_router.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
+import '../expenses/expense_format.dart';
+import '../expenses/expenses_screen.dart';
 import '../groups/group_widgets.dart';
 import '../groups/person_sheets.dart' show showPersonSheet;
+import '../profile/platform_services.dart';
 import '../profile/profile_widgets.dart';
 import 'attendee_picker_screen.dart';
 import 'event_form_screen.dart';
@@ -45,6 +49,9 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
   /// The event turned out to be gone and the screen is closing.
   bool _left = false;
 
+  /// For the expenses entry; null until known or when it cannot be fetched.
+  int? _expenseTotal;
+
   @override
   void initState() {
     super.initState();
@@ -69,11 +76,27 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
         _people = people;
         _loadError = null;
       });
+      await _loadExpenseTotal();
     } on ApiException catch (e) {
       if (!mounted) return;
       if (e.code == ApiErrorCode.notFound) return _close(e);
       setState(() => _loadError = e);
     }
+  }
+
+  /// A failure only leaves the total out: the list screen says what is wrong.
+  Future<void> _loadExpenseTotal() async {
+    if (!mounted) return;
+    int? total;
+    try {
+      final list = await ref
+          .read(expensesApiProvider)
+          .expenses(_groupId, widget.eventId);
+      total = list.total;
+    } on ApiException {
+      total = null;
+    }
+    if (mounted) setState(() => _expenseTotal = total);
   }
 
   /// Back to the list, saying why.
@@ -289,8 +312,12 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
     return person == null ? l10n.unknownPerson : personName(l10n, person);
   }
 
+  /// Protected like the expense screens: the expenses entry shows the event's
+  /// total.
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => SecureScreen(child: _screen(context));
+
+  Widget _screen(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     final tokens = Theme.of(context).extension<AppTokens>()!;
@@ -350,8 +377,30 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
                   ..._attendees(context, event),
                   ..._guests(context, event),
                   SizedBox(height: tokens.spaceSection),
+                  Card(
+                    margin: EdgeInsets.only(bottom: tokens.spaceSm),
+                    clipBehavior: Clip.antiAlias,
+                    child: ListTile(
+                      key: const Key('expenses-tile'),
+                      leading: const Icon(AppIcons.expenses),
+                      title: Text(l10n.expensesTile),
+                      subtitle: switch (_expenseTotal) {
+                        final total? => Text(
+                          l10n.expensesTileTotal(moneyText(l10n, total)),
+                        ),
+                        null => null,
+                      },
+                      trailing: const Icon(AppIcons.chevron),
+                      onTap: () => _push(
+                        ExpensesScreen(
+                          groupId: _groupId,
+                          eventId: event.id,
+                          eventName: event.name,
+                        ),
+                      ),
+                    ),
+                  ),
                   for (final (icon, label) in [
-                    (AppIcons.expenses, l10n.expensesTile),
                     (AppIcons.chat, l10n.chatTile),
                     (AppIcons.gallery, l10n.galleryTile),
                   ])

@@ -35,9 +35,31 @@ void main() {
     expect(matching(RegExp(r'writeAs(Bytes|String)|openWrite\(')), isEmpty);
   });
 
-  test('the avatar is the only network image', () {
+  test('network images are the avatar and receipts, in memory only', () {
     expect(matching(RegExp(r'NetworkImage|Image\.network')), [
+      'lib/expenses/receipt_services.dart',
       'lib/features/profile/platform_services.dart',
     ]);
+    expect(
+      matching(RegExp(r'cached_network_image|flutter_cache_manager')),
+      isEmpty,
+    );
+  });
+
+  test('money code has no fractional numbers', () {
+    // Everything that holds or computes amounts; screens use doubles for
+    // layout only.
+    final money = [
+      for (final path in sources.keys)
+        if (path.startsWith('lib/expenses/') ||
+            path.startsWith('lib/api/expense') ||
+            path == 'lib/features/expenses/expense_format.dart')
+          path,
+    ];
+    expect(money, contains('lib/expenses/money.dart'));
+    final fraction = RegExp(r'\bdouble\b|\bnum\b|toDouble|\.toInt\(');
+    for (final path in money) {
+      expect(fraction.hasMatch(sources[path]!), isFalse, reason: path);
+    }
   });
 }

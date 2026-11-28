@@ -89,6 +89,28 @@ String authErrorText(AppLocalizations l10n, ApiException e) {
       return l10n.errorNoAttendees;
     case ApiErrorCode.wouldLoseAccess:
       return l10n.errorWouldLoseAccess;
+    case ApiErrorCode.invalidExpenseTitle:
+      return l10n.errorInvalidExpenseTitle;
+    case ApiErrorCode.invalidLine:
+      return l10n.errorInvalidLine;
+    case ApiErrorCode.invalidAmount:
+      return l10n.errorInvalidAmount;
+    case ApiErrorCode.invalidPayer:
+      return l10n.errorInvalidPayer;
+    case ApiErrorCode.payerSumMismatch:
+      return l10n.errorPayerSumMismatch;
+    case ApiErrorCode.notExpenseEditor:
+      return l10n.errorNotExpenseEditor;
+    case ApiErrorCode.staleVersion:
+      return l10n.errorStaleVersion;
+    case ApiErrorCode.expenseIdConflict:
+      return l10n.errorExpenseIdConflict;
+    case ApiErrorCode.attendeeIsPayer:
+      return l10n.errorAttendeeIsPayer;
+    case ApiErrorCode.memberIsPayer:
+      return l10n.errorMemberIsPayer;
+    case ApiErrorCode.eventHasExpenses:
+      return l10n.errorEventHasExpenses;
     case ApiErrorCode.validation:
       return l10n.errorValidation;
     case ApiErrorCode.unknown:

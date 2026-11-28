@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'auth/auth_providers.dart';
+import 'expenses/receipt_services.dart';
 import 'l10n/gen/app_localizations.dart';
 import 'router/app_router.dart';
 import 'theme/app_theme.dart';
@@ -11,6 +13,17 @@ class DonginoApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // Logout, an expired session or a deleted account: no decoded image (a
+    // receipt, a photo) stays in memory for the next user.
+    ref.listen(authControllerProvider.select((auth) => auth.status), (_, next) {
+      if (next != AuthStatus.signedOut) return;
+      clearImageMemory();
+      // Again after the frame that tears the screens down: a rebuild on the
+      // way out must not leave an image behind.
+      WidgetsBinding.instance
+        ..addPostFrameCallback((_) => clearImageMemory())
+        ..ensureVisualUpdate();
+    });
     return MaterialApp.router(
       onGenerateTitle: (context) => AppLocalizations.of(context).appName,
       theme: AppTheme.light,
