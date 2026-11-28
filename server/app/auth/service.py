@@ -17,6 +17,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.auth import tokens
+from app.auth.clientip import ClientIpHeader
 from app.auth.emailcode import PURPOSE_RESET_PASSWORD, PURPOSE_VERIFY_EMAIL, EmailCodes
 from app.auth.passwords import PasswordService, password_is_weak
 from app.auth.phone import normalise_phone
@@ -149,6 +150,8 @@ class AuthService:
         mailer: Mailer,
         trusted_proxy_hops: int,
         store: ObjectStore,
+        *,
+        client_ip_header: ClientIpHeader | None = None,
     ) -> None:
         self.sm = sessionmaker
         self.keys = keys
@@ -157,6 +160,7 @@ class AuthService:
         self.codes = codes
         self.mailer = mailer
         self.trusted_proxy_hops = trusted_proxy_hops
+        self.client_ip_header = client_ip_header
         self.store = store
 
     # ------------------------------------------------------------------ helpers

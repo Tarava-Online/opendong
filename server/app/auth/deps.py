@@ -12,7 +12,8 @@ def auth_service(request: Request) -> AuthService:
 
 
 def request_ip(request: Request) -> str:
-    return client_ip(request, request.app.state.auth.trusted_proxy_hops)
+    auth = request.app.state.auth
+    return client_ip(request, auth.trusted_proxy_hops, auth.client_ip_header)
 
 
 async def current_auth(request: Request) -> AuthContext:

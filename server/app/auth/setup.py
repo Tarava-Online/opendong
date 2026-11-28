@@ -1,9 +1,13 @@
 """Build the auth service from settings; fail fast (without echoing values) when misconfigured."""
 
+import ipaddress
+import re
+
 from argon2 import PasswordHasher
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.auth.clientip import ClientIpHeader
 from app.auth.emailcode import EmailCodes
 from app.auth.passwords import PasswordService
 from app.auth.ratelimit import RateLimiter
@@ -20,6 +24,29 @@ REDIS_TIMEOUT_SECONDS = 2
 
 class StartupConfigError(RuntimeError):
     """A required setting is missing or invalid. Never carries the value."""
+
+
+def build_client_ip_header(settings: Settings) -> ClientIpHeader | None:
+    name = (settings.client_ip_header or "").strip()
+    sources = [s.strip() for s in (settings.client_ip_header_sources or "").split(",")]
+    sources = [s for s in sources if s]
+    if not name and not sources:
+        return None
+    if not name or not sources:
+        raise StartupConfigError(
+            "OPENDONG_CLIENT_IP_HEADER and OPENDONG_CLIENT_IP_HEADER_SOURCES must be set together"
+        )
+    if not re.fullmatch(r"[A-Za-z0-9-]+", name) or name.lower() == "x-forwarded-for":
+        raise StartupConfigError("OPENDONG_CLIENT_IP_HEADER is not an accepted header name")
+    try:
+        networks = tuple(ipaddress.ip_network(s) for s in sources)
+    except ValueError:
+        raise StartupConfigError(
+            "OPENDONG_CLIENT_IP_HEADER_SOURCES must be a comma-separated list of CIDRs"
+        ) from None
+    if any(n.prefixlen == 0 for n in networks):
+        raise StartupConfigError("OPENDONG_CLIENT_IP_HEADER_SOURCES must not allow every address")
+    return ClientIpHeader(name, networks)
 
 
 def build_auth(
@@ -48,6 +75,7 @@ def build_auth(
         )
     except KeyConfigError as exc:
         raise StartupConfigError(f"JWT key configuration is invalid: {exc}") from None
+    ip_header = build_client_ip_header(settings)
     if mailer is None:
         try:
             mailer = build_mailer(settings)
@@ -83,5 +111,6 @@ def build_auth(
         mailer,
         settings.trusted_proxy_hops,
         store,
+        client_ip_header=ip_header,
     )
     return service, created

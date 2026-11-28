@@ -1,12 +1,15 @@
 """Sign-up, login, lockout, per-IP limits, client address, Redis outage."""
 
 import asyncio
+import ipaddress
 import uuid
 
 import pytest
 
 from app.auth import clientip, passwords
 from app.auth.passwords import PasswordService
+from app.auth.setup import StartupConfigError, build_client_ip_header
+from app.settings import Settings
 from tests.conftest import PASSWORD, PHONE, AuthApi
 
 INVALID_CREDENTIALS = {"error": "invalid_credentials"}
@@ -250,6 +253,72 @@ class _Req:
 )
 def test_client_ip(hops: int, xff: list[str], expected: str) -> None:
     assert clientip.client_ip(_Req("10.0.0.1", xff), hops) == expected  # type: ignore[arg-type]
+
+
+_CDN = clientip.ClientIpHeader("x-client-addr", (ipaddress.ip_network("192.0.2.0/24"),))
+
+
+class _HeaderReq:
+    def __init__(self, xff: list[str], values: list[str]) -> None:
+        self.client = type("C", (), {"host": "10.0.0.1"})()
+        table = {"x-forwarded-for": xff, "x-client-addr": values}
+        self.headers = type("H", (), {"getlist": lambda _s, n: table.get(n, [])})()
+
+
+@pytest.mark.parametrize(
+    ("xff", "values", "expected"),
+    [
+        (["192.0.2.10"], ["198.51.100.7"], "198.51.100.7"),  # from the CDN: header wins
+        (["192.0.2.10"], [" 2001:db8::1 "], "2001:db8::1"),
+        (["203.0.113.50"], ["198.51.100.7"], "203.0.113.50"),  # not from the CDN: ignored
+        (["192.0.2.10, 203.0.113.50"], ["198.51.100.7"], "203.0.113.50"),  # spoofed left entry
+        ([], ["198.51.100.7"], "10.0.0.1"),  # no proxy entry and peer is not the CDN
+        (["192.0.2.10"], [], "192.0.2.10"),
+        (["192.0.2.10"], ["198.51.100.7", "198.51.100.8"], "192.0.2.10"),  # sent twice
+        (["192.0.2.10"], ["198.51.100.7, 198.51.100.8"], "192.0.2.10"),
+        (["192.0.2.10"], ["not-an-ip"], "192.0.2.10"),
+    ],
+)
+def test_client_ip_header(xff: list[str], values: list[str], expected: str) -> None:
+    got = clientip.client_ip(_HeaderReq(xff, values), 1, _CDN)  # type: ignore[arg-type]
+    assert got == expected
+
+
+async def test_login_limit_follows_the_cdn_header(make_api) -> None:
+    api = await make_api(
+        trusted_proxy_hops=1,
+        client_ip_header="X-Client-Addr",
+        client_ip_header_sources="192.0.2.0/24",
+    )
+    one = {"X-Forwarded-For": "192.0.2.10", "X-Client-Addr": "198.51.100.7"}
+    for i in range(20):
+        r = await api.login(phone=f"0912555{i:04d}", headers=one)
+        assert r.status_code == 401
+    assert (await api.login(phone="09125550099", headers=one)).status_code == 429
+    # Another client behind the same CDN address has its own budget.
+    two = one | {"X-Client-Addr": "198.51.100.8"}
+    assert (await api.login(phone="09125550099", headers=two)).status_code == 401
+
+
+@pytest.mark.parametrize(
+    ("name", "sources"),
+    [
+        ("X-Client-Addr", None),
+        (None, "192.0.2.0/24"),
+        ("bad header", "192.0.2.0/24"),
+        ("X-Forwarded-For", "192.0.2.0/24"),
+        ("X-Client-Addr", "not-a-range"),
+        ("X-Client-Addr", "0.0.0.0/0"),
+    ],
+)
+def test_client_ip_header_settings_are_validated(name: str | None, sources: str | None) -> None:
+    settings = Settings(
+        database_url="postgresql://u:p@localhost/db",
+        client_ip_header=name,
+        client_ip_header_sources=sources,
+    )
+    with pytest.raises(StartupConfigError):
+        build_client_ip_header(settings)
 
 
 async def test_redis_down_is_503_on_login_and_signup(api: AuthApi) -> None:

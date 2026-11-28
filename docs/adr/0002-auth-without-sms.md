@@ -86,7 +86,9 @@ Lockout applies to unknown numbers too, so it does not reveal whether an account
 The answer is 429 `rate_limited` with `Retry-After`. If Redis is unreachable, these
 endpoints answer 503 `unavailable` (fail closed). The client IP is the peer address, or
 the address `OPENDONG_TRUSTED_PROXY_HOPS` positions from the right of `X-Forwarded-For`
-(default 0 = ignore the header; taking the left-most entry is client-spoofable).
+(default 0 = ignore the header; taking the left-most entry is client-spoofable). Optionally, a
+CDN's client-address header replaces that address, only when it is inside the CDN's configured
+ranges (`server/README.md`).
 
 Login compares against a fixed dummy Argon2id hash when the number is unknown, so the time
 does not reveal existence. Login errors are one code, `invalid_credentials`.
