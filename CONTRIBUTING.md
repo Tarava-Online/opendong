@@ -70,7 +70,8 @@ Semgrep needs network access and is skipped with a warning when offline
 Never commit secrets or deployment details. That includes hosts, domains, server paths,
 API keys, signing keys and provider credentials. Put them in untracked env files (for
 example `env.<name>.json`, which is ignored by git) or in CI secrets. Use placeholders such
-as `https://api.example.org` in examples and documentation.
+as `https://api.example.org` in examples and documentation. The one exception is the
+project's public website address in the README; API and storage addresses stay out.
 
 Private gitleaks patterns can go in `.gitleaks.local.toml`, which is ignored by git and
 is also checked by the hook when it exists.

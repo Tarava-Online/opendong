@@ -108,7 +108,7 @@ bank SMS (never leaves the phone), and the phone's local encryption key.
 | Threat | Impact | Mitigation | Enforced in | Status |
 | --- | --- | --- | --- | --- |
 | Commit a credential, key or token (I) | Compromise | gitleaks pre-commit hook and in CI; ignore rules for `.env*`, `key.properties`, `*.jks`, `google-services.json` | Repo, CI (E0) | planned E0 |
-| Hostnames, IPs or server paths in code, docs or history (I) | Targeting of real deployments | Placeholders only (`https://api.example.org`); review check; all settings from environment | Review, CI (E0) | planned E0 |
+| Hostnames, IPs or server paths in code, docs or history (I) | Targeting of real deployments | Placeholders only (`https://api.example.org`; exception: the public project website in the README); review check; all settings from environment | Review, CI (E0) | planned E0 |
 | API URL or tile key compiled into the APK (I) | Readable by anyone with the APK | Never compile a secret into the app; URL treated as public; tile keys scoped and rotatable | Build config (E0, E14) | planned E0, E14 |
 | Personal email in commit metadata (I) | Privacy loss | GitHub noreply address for commits | Contributor setup (E0) | planned E0 |
 | Secret already pushed (R) | Persistent exposure | Rotate first, then rewrite history if needed; incident steps in `SECURITY.md` | Process (E0) | planned E0 |

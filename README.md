@@ -1,33 +1,67 @@
-# Open Dong (دونگینو)
+<div dir="rtl">
 
-Open Dong is an open-source app and a self-hostable server for splitting the costs of
-friend gatherings (دورهمی) and trips. A group keeps one shared ledger, the app computes each
-person's share per event with weights (for example, a child counts as half an adult), and it
-suggests the fewest transfers that settle everyone's balance.
+# دونگینو (Open Dong)
 
-**Status: early development, not usable yet.** Nothing here is released. The product spec and
-the epic plan are in progress.
+<p align="center"><img src="docs/design/dongino-logo.png" alt="لوگوی دونگینو" width="180"></p>
 
-## Layout
+دونگینو اپ متن‌باز اندروید و سروری است که می‌توانید خودتان میزبانی کنید، برای ثبت و تقسیم خرج دورهمی و سفر با دوستان. نام پروژه Open Dong و نام اپ دونگینو است.
 
-| Path | Contents |
+**وب‌سایت، دانلود اپ و راهنمای نصب:** [dongino.tarava.online](https://dongino.tarava.online)
+
+## وضعیت
+
+پروژه در حال توسعه و در مرحله آزمایشی است. **محاسبه دونگ هر نفر و پیشنهاد تسویه هنوز ساخته نشده است.**
+
+آنچه در کد هست:
+
+- حساب با شماره تلفن و رمز عبور، و بازیابی رمز با ایمیل تأییدشده
+- گروه دوستان و دعوت با کد یا شماره تلفن
+- خانوار، افراد تحت تکفل و ضریب سهم (مثلاً بچه‌ها با سهم کمتر)
+- دورهمی با تاریخ، مکان، حاضران و مهمان‌ها
+- ثبت هزینه به صورت مبلغ کلی یا ریز اقلام، با یک یا چند پرداخت‌کننده و عکس رسید
+- گرفتن نسخه‌ای از داده‌ها و حذف حساب
+
+تغییرهای تازه شاخه `main` ممکن است هنوز در آخرین نسخه منتشرشده نباشند.
+
+برنامه بعدی: دفتر حساب گروه، محاسبه دونگ، صندوق، تسویه و اعلان‌ها. شرح کامل در [سند محصول و نقشه راه](docs/epic-plan.md) (انگلیسی) است.
+
+## میزبانی روی سرور خودتان
+
+راهنمای راه‌اندازی با Docker Compose در [`deploy/README.md`](deploy/README.md) است (انگلیسی).
+
+## ساختار مخزن
+
+| مسیر | محتوا |
 | --- | --- |
-| `app/` | Android app (Flutter): themed shell, features from epic E1 onward |
-| `server/` | Server (FastAPI, Postgres): skeleton with row-level security, features from epic E1 onward |
-| `contract/` | `openapi.yaml`, the single source of the HTTP API |
-| `docs/` | Product spec, epic plan, architecture decisions and threat model |
-| `tool/` | Scripts that mirror the CI checks locally, and git hooks |
+| `app/` | اپ اندروید (Flutter) |
+| `server/` | سرور (FastAPI و Postgres با row-level security) |
+| `contract/` | فایل `openapi.yaml`، مرجع API |
+| `deploy/` | فایل‌های راه‌اندازی سرور |
+| `docs/` | سند محصول، تصمیم‌های معماری و مدل تهدید |
+| `tool/` | اسکریپت‌های اجرای بررسی‌های CI روی سیستم خودتان |
 
-## Documents
+## مشارکت و امنیت
 
-- [Product spec and epic plan](docs/epic-plan.md)
-- [Contributing](CONTRIBUTING.md)
-- [Security policy](SECURITY.md)
-- [Code of conduct](CODE_OF_CONDUCT.md)
+- [راهنمای مشارکت](CONTRIBUTING.md)
+- [آیین‌نامه رفتاری](CODE_OF_CONDUCT.md)
+- [گزارش مشکل امنیتی](SECURITY.md): آسیب‌پذیری را در issue عمومی ننویسید.
 
-## Licence
+کد، مستندات فنی و پیام‌های commit به انگلیسی هستند.
+
+## مجوز
 
 Copyright (C) the Open Dong contributors.
 
-The code in this repository is licensed under the GNU Affero General Public License v3.0 or
-any later version (AGPL-3.0-or-later). See [LICENSE](LICENSE).
+این پروژه با مجوز GNU Affero General Public License نسخه ۳ یا بالاتر (AGPL-3.0-or-later) منتشر می‌شود. متن کامل در [LICENSE](LICENSE) است.
+
+</div>
+
+---
+
+## English
+
+Open Dong is an open-source Android app and self-hostable server for splitting the costs of
+gatherings and trips with friends. The app is called Dongino. It is in early, pilot-stage
+development: groups, events, expenses and receipts exist; per-person shares and settlement are
+not built yet. Website (Persian): [dongino.tarava.online](https://dongino.tarava.online).
+Self-hosting: [`deploy/README.md`](deploy/README.md). Licence: AGPL-3.0-or-later.
