@@ -10,8 +10,15 @@ payments (0012) and settlement access (0013) come later.
   ``ledger_post_transfer`` are internal: the application role cannot execute them.
 - A decided transfer is final for every role.
 - A new custodian voids a standing offer.
+- Fund first: ``ledger_cover`` (internal) pays a member's event debt from their deposit. It
+  runs at finalize (the entry records the event), when a deposit is confirmed, when a pending
+  refund is rejected or cancelled, and in a reopen.
+- ``ledger_post_event`` and ``ledger_reopen_event`` of 0010 are replaced: the reopen also
+  reverses the cover of that finalize and checks the fund last. The backfill writer of 0010
+  gets no cover.
 
 The downgrade refuses, and changes nothing, while a transfer, an offer or a cover entry exists.
+Otherwise it restores the two functions of 0010 and drops what this migration added.
 
 Revision ID: 0011_fund
 Revises: 0010_ledger
@@ -34,6 +41,7 @@ NEW_FUNCTIONS = (
     ("ledger_drop_custodian_offer()", False),
     ("ledger_lock_group()", False),
     ("ledger_check_fund(uuid, uuid)", False),
+    ("ledger_cover(uuid, uuid[], uuid, uuid)", False),
     ("ledger_post_transfer(uuid, uuid, uuid)", False),
     ("ledger_create_transfer(uuid, text, uuid, uuid, bigint, text, bytea)", True),
     ("ledger_confirm_transfer(uuid)", True),
@@ -263,6 +271,51 @@ BEGIN
   END IF;
 END""",
     )
+    # Fund first. The formula is that of app/ledger/cover.py; the personal debts and payments
+    # it reads are written from 0012 on. Callers hold the group lock.
+    _create_function(
+        "ledger_cover(p_group_id uuid, p_people uuid[], p_actor_person_id uuid, p_event_id uuid)",
+        "void",
+        _PATH,
+        f"""
+DECLARE
+  v_person uuid;
+  v_balance numeric;
+  v_deposit numeric;
+  v_personal numeric;
+  v_paid_net numeric;
+  v_due numeric;
+  v_cover numeric;
+  v_entry uuid;
+BEGIN
+  FOR v_person IN SELECT DISTINCT w.id FROM unnest(p_people) AS w(id)
+      WHERE w.id IS NOT NULL ORDER BY w.id LOOP
+    -- A journal line is the change of what the group owes, negated.
+    SELECT COALESCE(-sum(l.amount) FILTER (WHERE l.account = 'member'), 0),
+        COALESCE(-sum(l.amount) FILTER (WHERE l.account = 'deposit'), 0),
+        COALESCE(-sum(l.amount) FILTER (WHERE l.account = 'member' AND t.kind = 'debt'), 0),
+        COALESCE(-sum(l.amount) FILTER (WHERE l.account = 'member' AND t.kind = 'payment'), 0)
+      INTO v_balance, v_deposit, v_personal, v_paid_net
+      FROM public.ledger_lines l
+      JOIN public.ledger_entries t ON t.group_id = l.group_id AND t.id = l.entry_id
+      WHERE l.group_id = p_group_id AND l.person_id = v_person;
+    -- A direct payment counts against personal debts first; what stays unpaid of them
+    -- (zero or negative) is never covered.
+    v_due := GREATEST(0, -(v_balance - LEAST(0, v_personal + GREATEST(0, v_paid_net))));
+    -- A pending refund reserves its part of the deposit.
+    v_cover := GREATEST(0,
+      LEAST(v_deposit - {_pending("p_group_id", "refund", "v_person")}, v_due));
+    IF v_cover > 0 THEN
+      INSERT INTO public.ledger_entries (group_id, kind, event_id, actor_person_id)
+        VALUES (p_group_id, 'cover', p_event_id, p_actor_person_id)
+        RETURNING id INTO v_entry;
+      INSERT INTO public.ledger_lines (entry_id, group_id, account, person_id, amount)
+        VALUES (v_entry, p_group_id, 'deposit', v_person, v_cover::bigint),
+          (v_entry, p_group_id, 'member', v_person, -v_cover::bigint);
+    END IF;
+  END LOOP;
+END""",
+    )
     # The entry of a confirmed fund transfer. 0012 adds the payments.
     _create_function(
         "ledger_post_transfer(p_group_id uuid, p_transfer_id uuid, p_actor_person_id uuid)",
@@ -292,6 +345,9 @@ BEGIN
         CASE v_transfer.kind WHEN 'deposit' THEN -v_transfer.amount
           ELSE v_transfer.amount END);
   PERFORM public.ledger_check_fund(p_group_id, v_member);
+  IF v_transfer.kind = 'deposit' THEN
+    PERFORM public.ledger_cover(p_group_id, ARRAY[v_member], p_actor_person_id, NULL);
+  END IF;
 END""",
     )
 
@@ -317,9 +373,13 @@ def _decision(name: str, status: str, *, by_creator: bool) -> None:
       AND v_me IS DISTINCT FROM {_custodian("v_group")} THEN
     {_NOT_CONFIRMER}
   END IF;"""
-    after = ""
     if status == "confirmed":
         after = """  PERFORM public.ledger_post_transfer(v_group, p_transfer_id, v_me);"""
+    else:
+        # What a pending refund reserved is free again.
+        after = """  IF v_transfer.kind = 'refund' THEN
+    PERFORM public.ledger_cover(v_group, ARRAY[v_transfer.to_person_id], v_me, NULL);
+  END IF;"""
     _create_function(
         f"{name}(p_transfer_id uuid)",
         "void",
@@ -441,6 +501,152 @@ END""",
     _decision("ledger_confirm_transfer", "confirmed", by_creator=False)
     _decision("ledger_reject_transfer", "rejected", by_creator=False)
     _decision("ledger_cancel_transfer", "cancelled", by_creator=True)
+
+
+# ---------------------------------------------------------------- posting and reopen
+_OPEN_LIMIT = 500  # as in 0010
+
+
+def _unreversed_of_event(kinds: str) -> str:
+    """The entries of these kinds of the event that no other entry reverses."""
+    return f"""SELECT t.id FROM public.ledger_entries t
+      WHERE t.group_id = v_group AND t.event_id = p_event_id AND t.kind {kinds}
+      AND NOT EXISTS (SELECT 1 FROM public.ledger_entries r WHERE r.reverses_entry_id = t.id)"""
+
+
+def _replace_function(signature: str, body: str) -> None:
+    """Keeps the owner and the privileges."""
+    op.execute(
+        f"CREATE OR REPLACE FUNCTION public.{signature} RETURNS void "
+        f"LANGUAGE plpgsql {_DEFINER} AS $$ {body} $$"
+    )
+
+
+def _replace_post(*, fund: bool) -> None:
+    """``ledger_post_event()``: with ``fund`` the body of 0011, else that of 0010, to the
+    character."""
+    declare = "\n  v_entry uuid;" if fund else ""
+    write = "public.ledger_write_event(v_group, p_event_id, v_me, p_charges, p_guest_dues);"
+    post = f"  PERFORM {write}"
+    if fund:
+        # Fund first, for every person of the entry; the cover records the event.
+        post = f"""  v_entry := {write}
+  IF v_entry IS NOT NULL THEN
+    PERFORM public.ledger_cover(v_group, ARRAY(SELECT l.person_id FROM public.ledger_lines l
+      WHERE l.entry_id = v_entry), v_me, p_event_id);
+  END IF;"""
+    _replace_function(
+        "ledger_post_event(p_event_id uuid, p_charges jsonb, p_guest_dues jsonb)",
+        f"""
+DECLARE
+  v_group uuid := public.app_current_group_id();
+  v_me uuid;{declare}
+BEGIN
+  v_me := public.ledger_lock_event(p_event_id);
+  IF NOT EXISTS (SELECT 1 FROM public.events e
+      JOIN public.group_people p ON p.group_id = e.group_id AND p.id = v_me
+      WHERE e.group_id = v_group AND e.id = p_event_id
+      AND (e.organizer_person_id = v_me OR p.role = 'admin')) THEN
+    RAISE EXCEPTION 'only the organizer or an admin posts an event'
+      {_check("opendong_ledger_not_manager")};
+  END IF;
+{post}
+END""",
+    )
+
+
+# The fund condition, after everything else: a cover step may have taken a new deposit of
+# someone who owes again. Free cash is cash minus all deposits, so a result of at least zero,
+# with pending payouts never negative, also says that cash covers the restored deposits.
+_FUND_LAST = f"""
+  PERFORM public.ledger_cover(v_group, ARRAY(SELECT l.person_id FROM public.ledger_lines l
+    WHERE l.entry_id = ANY(v_entries)), v_me, NULL);
+  IF {_free_cash("v_group")} - {_pending("v_group", "payout")} < 0 THEN
+    {_SHORT}
+  END IF;"""
+
+
+def _replace_reopen(*, fund: bool) -> None:
+    """``ledger_reopen_event()``: with ``fund`` the body of 0011, else that of 0010, to the
+    character."""
+    # With the fund, also the cover made at this finalize; later cover records no event.
+    entries = _unreversed_of_event("IN ('event', 'cover')" if fund else "= 'event'")
+    kind = "'event_reversal'"
+    if fund:
+        kind = """(SELECT CASE t.kind WHEN 'cover' THEN 'cover_reversal'
+      ELSE 'event_reversal' END FROM public.ledger_entries t WHERE t.id = v_entry)"""
+    last = _FUND_LAST if fund else ""
+    _replace_function(
+        "ledger_reopen_event(p_event_id uuid)",
+        f"""
+DECLARE
+  v_group uuid := public.app_current_group_id();
+  v_me uuid;
+  v_event public.events%ROWTYPE;
+  v_entries uuid[];
+  v_people uuid[];
+  v_entry uuid;
+BEGIN
+  v_me := public.ledger_lock_event(p_event_id);
+  SELECT * INTO v_event FROM public.events e
+    WHERE e.group_id = v_group AND e.id = p_event_id;
+  IF v_event.organizer_person_id <> v_me AND NOT EXISTS (SELECT 1 FROM public.group_people p
+      WHERE p.group_id = v_group AND p.id = v_me AND p.role = 'admin') THEN
+    RAISE EXCEPTION 'only the organizer or an admin reopens an event'
+      {_check("opendong_ledger_not_manager")};
+  END IF;
+  IF v_event.status <> 'finalized' THEN
+    RAISE EXCEPTION 'only a finalized event is reopened'
+      {_check("opendong_reopen_not_finalized")};
+  END IF;
+  -- The entries this reopen reverses.
+  v_entries := ARRAY({entries});
+  v_people := ARRAY(SELECT DISTINCT w.id FROM (
+      SELECT v_event.organizer_person_id AS id
+      UNION ALL SELECT a.person_id FROM public.event_attendees a WHERE a.event_id = p_event_id
+      UNION ALL SELECT a.bearer_override_person_id FROM public.event_attendees a
+        WHERE a.event_id = p_event_id
+      UNION ALL SELECT g.sponsor_person_id FROM public.event_guests g
+        WHERE g.event_id = p_event_id
+      UNION ALL SELECT l.person_id FROM public.ledger_lines l
+        WHERE l.entry_id = ANY(v_entries)) w
+    WHERE w.id IS NOT NULL);
+  -- The lock: a leave or a deletion either waits for this transaction and then sees a
+  -- scheduled event, or it came first and the next statement sees it. No lock on users.
+  PERFORM 1 FROM public.group_people p
+    WHERE p.group_id = v_group AND p.id = ANY(v_people) ORDER BY p.id FOR SHARE;
+  IF EXISTS (SELECT 1 FROM unnest(v_people) AS w(id)
+      WHERE NOT EXISTS (SELECT 1 FROM public.group_people p
+        LEFT JOIN public.users u ON u.id = p.user_id
+        WHERE p.group_id = v_group AND p.id = w.id AND p.left_at IS NULL
+        AND u.deleted_at IS NULL)) THEN
+    RAISE EXCEPTION 'someone of the event is no longer in the group'
+      {_check("opendong_reopen_member_left")};
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.event_guest_dues d
+      WHERE d.group_id = v_group AND d.event_id = p_event_id
+      AND d.received_at IS NOT NULL) THEN
+    RAISE EXCEPTION 'a guest due is marked received'
+      {_check("opendong_reopen_due_received")};
+  END IF;
+  IF (SELECT g.open_events FROM public.groups g WHERE g.id = v_group)
+      >= {_OPEN_LIMIT} THEN
+    RAISE EXCEPTION 'too many open events' {_check("opendong_reopen_limit")};
+  END IF;
+  FOREACH v_entry IN ARRAY v_entries LOOP
+    PERFORM public.ledger_reverse_entry(v_entry, {kind}, v_me);
+  END LOOP;
+  DELETE FROM public.event_guest_dues d
+    WHERE d.group_id = v_group AND d.event_id = p_event_id;
+  -- The status first: the child guard refuses attendance updates while finalized.
+  UPDATE public.events e
+    SET status = 'scheduled', finalized_at = NULL, updated_at = now()
+    WHERE e.group_id = v_group AND e.id = p_event_id;
+  UPDATE public.event_attendees a
+    SET weight_permille_snapshot = NULL, bearer_person_id_snapshot = NULL
+    WHERE a.group_id = v_group AND a.event_id = p_event_id;{last}
+END""",
+    )
 
 
 # ---------------------------------------------------------------- the custodian offer
@@ -568,6 +774,8 @@ def upgrade() -> None:
             op.execute(f"GRANT EXECUTE ON FUNCTION public.{signature} TO opendong_app")
     _attach_triggers()
     _create_policies()
+    _replace_post(fund=True)
+    _replace_reopen(fund=True)
 
 
 _REFUSE_WITH_FUND = """
@@ -590,6 +798,8 @@ def downgrade() -> None:
         "IN ACCESS EXCLUSIVE MODE"
     )
     op.execute(_REFUSE_WITH_FUND)
+    _replace_post(fund=False)
+    _replace_reopen(fund=False)
     op.execute("DROP TRIGGER groups_drop_custodian_offer ON groups")
     op.execute("ALTER TABLE ledger_entries DROP CONSTRAINT ledger_entries_transfer")
     # With the tables go their policies, which are the last to use the functions they call.

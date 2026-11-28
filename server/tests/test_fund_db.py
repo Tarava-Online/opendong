@@ -115,6 +115,7 @@ _FUNCTIONS = [
     ("ledger_drop_custodian_offer()", True, False),
     ("ledger_lock_group()", False, False),
     ("ledger_check_fund(uuid, uuid)", False, False),
+    ("ledger_cover(uuid, uuid[], uuid, uuid)", False, False),
     ("ledger_post_transfer(uuid, uuid, uuid)", False, False),
     ("ledger_create_transfer(uuid, text, uuid, uuid, bigint, text, bytea)", True, True),
     ("ledger_confirm_transfer(uuid)", True, True),
@@ -153,6 +154,7 @@ async def test_the_functions_of_0011(
     [
         "SELECT ledger_lock_group()",
         "SELECT ledger_check_fund(gen_random_uuid(), gen_random_uuid())",
+        "SELECT ledger_cover(gen_random_uuid(), ARRAY[gen_random_uuid()], NULL, NULL)",
         "SELECT ledger_post_transfer(gen_random_uuid(), gen_random_uuid(), gen_random_uuid())",
     ],
 )
