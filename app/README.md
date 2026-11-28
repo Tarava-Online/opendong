@@ -29,8 +29,10 @@ flutter run --flavor foss --dart-define-from-file=env.dev.json
 
 `MAP_TILE_URL` is the `https://` `{z}/{x}/{y}` template of the map picker; empty or
 unset means the public OpenStreetMap server (read its tile usage policy before shipping
-to many users). The tile server learns which area a user looks at; tiles are not cached
-on disk.
+to many users). The tile server learns which area a user looks at. Tiles from the public
+OpenStreetMap server are cached in the app's private cache directory, as its policy
+requires (HTTP cache headers, 7 days without them, at most about 50 MB), and deleted when
+the session ends; tiles from any other server are not cached.
 
 `MAP_SEARCH_URL` is the `https://` address of the map picker's place search, a server
 with the [Nominatim search API](https://nominatim.org/release-docs/latest/api/Search/).
@@ -119,7 +121,9 @@ GitHub release with the APKs and `SHA256SUMS`) and on manual dispatch (builds an
 uploads the `dongino-release` artifact only). It needs these secrets in the protected
 `release` environment (a maintainer approves each run; only `main` and `v*` tags may use it):
 `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
-`ANDROID_KEY_PASSWORD` and `APP_API_BASE_URL`; `tool/make_release_key.sh` prints the exact
+`ANDROID_KEY_PASSWORD` and `APP_API_BASE_URL`. `APP_MAP_TILE_URL` and
+`APP_MAP_SEARCH_URL` are optional secrets of the same environment; they become
+`MAP_TILE_URL` and `MAP_SEARCH_URL`. `tool/make_release_key.sh` prints the exact
 `gh secret set` commands that load them from the generated files (add `--env release`).
 The build fails early if one is empty.
 

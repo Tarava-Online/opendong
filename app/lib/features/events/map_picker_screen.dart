@@ -6,6 +6,7 @@ import 'package:latlong2/latlong.dart';
 
 import '../../config/app_config.dart';
 import '../../events/event_logic.dart';
+import '../../events/map_cache.dart';
 import '../../events/place_search.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../../theme/app_icons.dart';
@@ -16,9 +17,9 @@ import 'place_search_widgets.dart';
 import 'user_location.dart';
 
 /// Tap the map to place the pin, or pick a search result; pops the chosen
-/// [MapPoint]. The tile server learns which area is looked at; nothing is
-/// cached on disk. The user's position only moves the map and draws a dot: it
-/// never becomes the pin by itself.
+/// [MapPoint]. The tile server learns which area is looked at; see
+/// [MapTileCache] for what is kept on disk. The user's position only moves the
+/// map and draws a dot: it never becomes the pin by itself.
 class MapPickerScreen extends ConsumerStatefulWidget {
   const MapPickerScreen({this.initial, super.key});
 
@@ -43,12 +44,9 @@ class _MapPickerScreenState extends ConsumerState<MapPickerScreen> {
 
   late MapPoint? _point = widget.initial;
 
-  /// Disposed by the tile layer. No disk cache: the tiles would show where
-  /// events take place. Failures are silent, so no tile URL is ever logged.
-  final _tiles = NetworkTileProvider(
-    cachingProvider: const DisabledMapCachingProvider(),
-    silenceExceptions: true,
-  );
+  /// Disposed by the tile layer. Failures are silent, so no tile URL is ever
+  /// logged.
+  late final NetworkTileProvider _tiles;
 
   final _map = MapController();
 
@@ -74,6 +72,12 @@ class _MapPickerScreenState extends ConsumerState<MapPickerScreen> {
     // Kept for dispose, where `ref` can no longer be used.
     _location = ref.read(userLocationProvider);
     _search = ref.read(placeSearchProvider);
+    _tiles = NetworkTileProvider(
+      cachingProvider: ref
+          .read(mapTileCacheProvider)
+          .providerFor(AppConfig.mapTileUrl),
+      silenceExceptions: true,
+    );
   }
 
   @override

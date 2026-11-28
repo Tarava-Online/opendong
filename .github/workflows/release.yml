@@ -60,6 +60,9 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           APP_API_BASE_URL: ${{ secrets.APP_API_BASE_URL }}
+          # Optional: empty means the public OpenStreetMap servers.
+          APP_MAP_TILE_URL: ${{ secrets.APP_MAP_TILE_URL }}
+          APP_MAP_SEARCH_URL: ${{ secrets.APP_MAP_SEARCH_URL }}
         run: |
           set -euo pipefail
           umask 077
@@ -79,7 +82,9 @@ jobs:
             printf 'keyAlias=%s\n' "$ANDROID_KEY_ALIAS"
             printf 'keyPassword=%s\n' "$ANDROID_KEY_PASSWORD"
           } >"$dir/key.properties"
-          jq -n --arg url "$APP_API_BASE_URL" '{API_BASE_URL: $url}' >"$dir/env.json"
+          jq -n --arg url "$APP_API_BASE_URL" --arg tiles "$APP_MAP_TILE_URL" \
+            --arg search "$APP_MAP_SEARCH_URL" \
+            '{API_BASE_URL: $url, MAP_TILE_URL: $tiles, MAP_SEARCH_URL: $search}' >"$dir/env.json"
       - name: Build signed APKs
         run: |
           tool/build_release.sh \

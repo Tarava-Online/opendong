@@ -36,6 +36,14 @@
     `location_label`. Our own geocoder, or at least a privacy notice naming the service, is
     due before the app goes public and belongs to DONG-52.
 
+- Amended 2026-11-28 (DONG-52), map services:
+  - The tile and search servers are build settings (`MAP_TILE_URL`, `MAP_SEARCH_URL`); the
+    public OpenStreetMap servers are the default, so running an own map server is not
+    required.
+  - Tiles from `tile.openstreetmap.org`, whose policy requires client caching, are cached in
+    the app's private cache directory (server cache headers, 7 days without them, about
+    50 MB) and deleted when the session ends. Other tile servers are not cached.
+
 ## Context
 
 Epic E3 adds the event (a gathering or trip) to the group of ADR-0004. An event has a name,

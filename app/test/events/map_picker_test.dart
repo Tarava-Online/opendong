@@ -5,6 +5,7 @@ import 'package:dongino/api/api_models.dart';
 import 'package:dongino/auth/auth_providers.dart';
 import 'package:dongino/config/app_config.dart';
 import 'package:dongino/events/event_logic.dart';
+import 'package:dongino/events/map_cache.dart';
 import 'package:dongino/events/place_search.dart';
 import 'package:dongino/features/events/map_picker_screen.dart';
 import 'package:dongino/features/events/user_location.dart';
@@ -86,6 +87,7 @@ class _Picker {
       ),
       overrides: [
         userLocationProvider.overrideWithValue(location),
+        mapTileCacheProvider.overrideWithValue(FakeMapTileCache()),
         if (searchConfigured)
           placeSearchDioProvider.overrideWith(
             (ref) => Dio()..httpClientAdapter = adapter,
