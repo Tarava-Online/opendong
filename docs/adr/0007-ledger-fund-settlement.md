@@ -1,6 +1,7 @@
 # 0007. Ledger, fund, dong engine and settlement
 
-- Status: Proposed
+- Status: Accepted (product rules approved 2026-11-28; revised after an independent design
+  review the same day)
 - Date: 2026-11-28
 - Amends: ADR-0005 (reopen, guest accounts, `settled`), ADR-0006 (finalize is no longer final)
 
@@ -79,13 +80,14 @@ balance and never blocks leaving. This replaces the "event-scoped account" of AD
 ### Journal
 
 - `ledger_entries(id, group_id, kind, event_id, transfer_id, debt_id, reverses_entry_id,
-  actor_person_id, created_at)`; `kind` in `event`, `event_reversal`, `cover`,
-  `cover_reversal`, `deposit`, `refund`, `payout`, `payment`, `debt`. `created_at` comes from
-  the database clock. `reverses_entry_id` is unique: an entry is reversed at most once.
+  actor_person_id, change_txid, created_at)`; `kind` in `event`, `event_reversal`, `cover`,
+  `cover_reversal`, `deposit`, `refund`, `payout`, `payment`, `debt`. `created_at` and
+  `change_txid` (`pg_current_xact_id()`) come from the database; "by this transaction" means
+  the id matches and `created_at = now()`, as for expenses (ADR-0006). `reverses_entry_id` is unique: an entry is reversed at most once.
 - `ledger_lines(id, entry_id, group_id, account, person_id, component, amount)`; `account` in
   `member`, `deposit`, `fund`, `event`. `member` and `deposit` lines have a `person_id`, the
   others do not. `component` is `paid`, `charged` or `guest_held` on lines of an event entry
-  and NULL otherwise. `amount <> 0`.
+  and NULL otherwise. `amount <> 0`: a zero share or amount writes no line.
 - **Balanced:** a deferred constraint trigger requires at least two lines per entry and a sum
   of zero.
 - **Append-only:** triggers refuse `UPDATE` and `DELETE` on both tables for every role, and
@@ -137,7 +139,9 @@ Finalize needs no acceptance from the people charged (owner decision). They see 
 and a mistake is fixed by reopening.
 
 **Events finalized before `0010`** (self-hosted instances on 0.3.0) are posted by the
-migration with the same engine and the same internal writer, without fund cover. A payer or
+migration with a copy of the version 1 engine that lives in the migration (later engine
+changes never alter a replay; a test runs the shared vectors against the copy) and the same
+internal writer, without fund cover. A payer or
 bearer who has left since then keeps that balance. An upgrade test starts from a database with
 a finalized event that has expenses.
 
@@ -145,9 +149,14 @@ a finalized event that has expenses.
 
 **Custodian.** `groups.custodian_person_id` (ADR-0004). While cash is not zero or a fund
 transfer is pending, the application cannot change it directly (409 `custodian_has_cash` or
-`pending_fund_transfers`; a database trigger enforces it). With cash and nothing pending, an
-admin creates an **offer** (`fund_custodian_offers`, one per group), and only the offered
-member accepts it, which moves the role. The old custodian keeps the right to read the fund
+`pending_fund_transfers`). The guard is a deferred `SECURITY DEFINER` constraint trigger (an
+invoker trigger would see only the caller's own journal lines and so no cash). At commit it
+allows a change only when cash is zero and nothing is pending, or inside the offer-accept
+function (the statement runs as the owner), or when the old custodian's `users.deleted_at` is
+set. With cash and nothing pending, an admin creates an **offer** (`fund_custodian_offers`,
+one per group), and only the offered member accepts it, which moves the role. Accepting
+checks again, after the group lock, that no fund transfer is pending (409
+`pending_fund_transfers`). The old custodian keeps the right to read the fund
 transfers recorded under their name. A custodian with cash cannot leave or be removed. Without
 a custodian no deposit, refund or payout can be recorded (409 `no_custodian`).
 
@@ -155,14 +164,20 @@ a custodian no deposit, refund or payout can be recorded (409 `no_custodian`).
 
 ```
 personal(u) = the effect of accepted personal debts on balance(u)
-due(u)      = max(0, -(balance(u) - min(personal(u), 0)))
+paid_net(u) = confirmed payments sent by u minus confirmed payments received by u
+open_pd(u)  = min(0, personal(u) + max(0, paid_net(u)))      -- personal debt not yet paid
+due(u)      = max(0, -(balance(u) - open_pd(u)))
 cover(u)    = min(deposit(u) - pending refunds of u, due(u))
 ```
 
+Example: u owes 100 personally and 50 from an event and pays 100 directly. The payment goes
+against the personal debt first, so 50 of event debt remains and can be covered.
+
 A positive `cover(u)` posts a `cover` entry: debit `deposit` of u, credit `member` of u. It
 runs (a) at finalize, for every person in the event entry, and the entry records the event;
-and (b) when a deposit of u is confirmed, without an event. `due` is never larger than the net
-debt and never includes a personal debt. A direct payment counts against personal debts first,
+(b) when a deposit of u is confirmed, and (c) when a pending refund of u is rejected or
+cancelled; (b) and (c) record no event. `due` is never larger than the net debt and never
+includes an unpaid personal debt. A direct payment counts against personal debts first,
 because it is not allocated.
 
 The result is free cash: the fund now owes it to creditors, and the settlement plan lists
@@ -184,18 +199,28 @@ decided_at)`. The primary key is `(group_id, id)`.
 Note the signs: a payment of `X` from a to b raises `balance(a)` by `X` and lowers
 `balance(b)` by `X`, so the receiver's line is the debit.
 
-- The creator is one of the two sides. A fund side is the current custodian. If the creator
-  is the confirmer, the transfer is confirmed at once; otherwise it is `pending`.
+- The creator is one of the two sides. A fund side is the current custodian. A `refund` and a
+  `payout` are created by the custodian only. If the creator is the confirmer, the transfer is
+  confirmed at once; otherwise it is `pending`.
+- The confirmer of a `deposit` is the recorded `custodian_person_id`, and only while that
+  person still holds the role.
 - `pending` goes to `confirmed` or `rejected` (by the confirmer) or `cancelled` (by the
   creator). The three are final. There is no reversal: a wrong confirmation is corrected by a
   debt that the receiver enters as debtor, a wrong deposit by a refund, a wrong refund by a
   new deposit.
-- Both sides of a `payment` are active members with an account, and different people. Any
-  amount in range is allowed.
+- Both sides of a `payment` are members with an account, and different people; the creator is
+  always active. Any amount in range is allowed (see the plan for how pending ones count).
+- **A side that is no longer active** (it left, or deleted the account) can confirm nothing.
+  So (owner decision 2026-11-28) a transfer recorded by the active side with such a person is
+  `confirmed` at once: the receiver records "I received", the payer records "I paid", and the
+  custodian records a refund of that person's deposit or a payout of their credit (the only
+  way to move money to them). `created_by_person_id` shows who stated it. The usual amount
+  limits of fund kinds apply. Nothing is written off. A side can only become inactive with
+  pending items through account deletion, which cancels them (below).
 - **Reservations.** A pending refund reserves part of the deposit (cover cannot use it); a
   new refund needs `amount <= deposit - pending refunds`. A pending payout reserves free
-  cash; a new payout needs `amount <= balance(receiver)` and `amount <= free cash - pending
-  payouts`. At confirmation only the invariants are checked again (`deposit >= 0`, `free cash
+  cash and the receiver's credit; a new payout needs `amount <= balance(receiver) - pending
+  payouts to the receiver` and `amount <= free cash - pending payouts`. At confirmation only the invariants are checked again (`deposit >= 0`, `free cash
   >= 0`, `cash >= 0`; 409 `fund_insufficient`), because the money has already changed hands.
 - If the custodian is also the member of a fund transfer, they are creator and confirmer.
 
@@ -203,7 +228,7 @@ Note the signs: a payment of `X` from a to b raises `balance(a)` by `X` and lowe
 
 `ledger_debts(id, group_id, debtor_person_id, creditor_person_id, amount, note, status,
 created_by_person_id, create_hash, created_at, decided_at)`, primary key `(group_id, id)`.
-Entered by the debtor it is `accepted` at once. Entered by the creditor it is `pending` until
+Both people are active when it is created. Entered by the debtor it is `accepted` at once. Entered by the creditor it is `pending` until
 the debtor accepts or rejects it; the creditor may cancel it while pending. An accepted debt
 posts `member` debtor / `member` creditor. It is never edited or deleted; the opposite debt,
 entered by the former creditor as debtor, undoes it. Only the two people can read it.
@@ -214,7 +239,12 @@ The organizer, or an admin who can see the event, may return a `finalized` event
 `scheduled` (`ledger_reopen_event`). In one transaction it writes reversals of the event entry
 and of the `cover` entries made at that finalize, deletes the guest dues, clears
 `finalized_at` and the attendance snapshot, and sets the status. Expenses become editable
-again, and a later finalize posts anew. It is refused when:
+again, and a later finalize posts anew. Order inside the function: checks on people and
+guest dues; reversal entries; status to `scheduled`; then the snapshot is cleared (the child
+guard refuses attendee updates while finalized); then the cover step runs for every person in
+the reversed entries; the fund condition is checked **last**. So if a payout already used the
+covered money, the members who now owe it can first pay it back as a deposit; the cover step
+of the reopen takes it and the reopen goes through. It is refused when:
 
 | condition | error |
 | --- | --- |
@@ -226,8 +256,8 @@ again, and a later finalize posts anew. It is refused when:
 Covers made by later deposits stay. If they paid a debt that the reversal removes, that member
 becomes a creditor and the fund pays them back.
 
-`events_guard()` allows `finalized -> scheduled` only inside this definer function (the
-statement runs as the owner and the reversal exists in the same transaction). The application
+`events_guard()` allows `finalized -> scheduled` only when the statement runs as the owner
+and an `event_reversal` entry for that event was written by this transaction. The application
 role cannot do it with a plain `UPDATE`, which a test proves. `finalized -> settled` stays
 removed, and `settled` is not used in v1 (owner decision): "paid" is something the app shows
 from balances, not a stored state.
@@ -240,10 +270,24 @@ timestamps of the caller, and `cancelled_at` comes from the database clock.
 A pure function with vectors in `contract/test-vectors/settlement.json`. Input: the balance of
 each member and the free cash `F` (what the fund pays out), with `sum(balances) = F`.
 
-Before the call the service applies every **pending** `payment` and `payout` as if it were
-confirmed, so nobody is told to pay twice. Output: transfers `(from, to, amount)`.
+Before the call, pending items are applied so that nobody is told to pay twice, but a pending
+item can only **shrink** what is open and never creates new debt or credit. Oldest first
+(`created_at`, id):
 
-1. The fund pays creditors, largest first (ties by id), until `F` is used.
+- a pending `payment` counts as `min(amount, remaining debt of the sender, remaining credit
+  of the receiver)`, never below 0. So an unconfirmed claim cannot make its sender a creditor,
+  redirect other people's payments or reveal cards;
+- a pending `payout` counts as `min(amount, remaining credit of the receiver, remaining F)`;
+- a pending `deposit` counts as the cover it would cause: `min(amount, due)` raises the
+  member's balance and `F`. The plan may then list a fund payment that the custodian can
+  record only after confirming the deposit.
+
+The same adjusted balances are used by `app_settlement_inputs()` and the payee check. People
+with a non-zero balance are included whether or not they are still active. In step 1 the fund
+pays active creditors first, then inactive ones. Output: transfers `(from, to, amount)`.
+
+1. The fund pays creditors, active ones first, then largest first (ties by id), until `F` is
+   used.
 2. **Exact pairs:** debtors by debt descending (ties by id); each is matched with the
    lowest-id creditor of exactly that amount, if there is one.
 3. **Greedy:** the largest debtor pays the largest creditor (ties by id) the smaller of the
@@ -254,9 +298,9 @@ transfers for `n` parties with a non-zero amount, the fund included. The fund ne
 nobody pays someone on the same side, and the same input gives the same output. A suggestion
 is not binding: any payment moves the balances and the plan is computed again.
 
-A member who deleted their account with an open balance stays in the netting and is shown as
-"deleted member". A debtor of such a member cannot get a payment confirmed; a creditor can,
-by recording the receipt.
+A person who left or deleted their account with an open balance stays in the netting (a
+deleted account is shown as "deleted member"). The active side settles with them by the rule
+for inactive sides above.
 
 ### Who sees what
 
@@ -288,8 +332,7 @@ Everything that crosses people goes through definer functions with a fixed colum
 | `app_payee_account(person_id)` | card and IBAN | see below |
 | `app_member_open_state(person_id)` | one boolean: balance, deposit, pending item or custodian cash | the person themself, or an admin |
 
-The fund overview never carries an event id or name: a `cover` movement is only a person, an
-amount and a time. A journal line returned to its owner carries the event's name only when
+The fund overview carries totals and deposits only: no movement list and no event id or name. A journal line returned to its owner carries the event's name only when
 `app_can_see_event()` is true for them (after a reopen a former bearer may have lost sight).
 
 `app_settlement_inputs()` returns all balances of the group to the application role, because
@@ -300,11 +343,13 @@ on the database, and it gets its own tests. Computing the plan in SQL was reject
 ### Payment accounts (DONG-37)
 
 A member's card and IBAN are shown (a) to a member whom the **current plan** tells to pay
-them, inside that plan transfer, and (b) for the custodian, to every active member of the
-group, for deposits. The service applies the plan rule. `app_payee_account()` additionally
-requires, in the database, that the target is the custodian, or that the caller's balance is
-negative and the target's is positive (pending transfers applied), and that both are active
-members of the bound group. It never returns a deleted account's data.
+them, inside that plan transfer (this includes the custodian for a fund-to-member transfer
+of the plan), and (b) for the custodian's own account, to every active member of the group,
+for deposits. The service applies the plan rule. `app_payee_account()` additionally
+requires, in the database, one of: the target is the custodian; the caller's balance is
+negative and the target's is positive; or the caller is the current custodian, the target's
+balance is positive and free cash minus pending payouts is positive (all with pending items
+applied). Both are active members of the bound group. It never returns a deleted account's data.
 
 ### Leaving, removal, account deletion
 
@@ -312,14 +357,21 @@ A member has an **open state** when their balance or deposit is not zero, they a
 pending transfer or debt, they are offered the custodian role, or they are the custodian and
 cash is not zero. Leaving or removal with an open state is 409 `open_balance` (409
 `custodian_has_cash` for the custodian's cash), enforced by a trigger on `group_people`. A
-removing admin learns only that something is open.
+removing admin learns only that something is open. The trigger is a deferred `SECURITY
+DEFINER` constraint trigger, so it judges all rows at commit.
 
 Account deletion with an open state in any group is 409 `balance_not_zero` unless
-`confirm_balance` is true (the field of 0.1.0; the service decides, the trigger lets the
-deletion through when the same transaction sets `users.deleted_at`). A confirmed deletion
-cancels the pending transfers, debts and offers of the person. Their journal lines stay and
+`confirm_balance` is true (the field of 0.1.0; the service decides). Today the service leaves
+all groups first and sets `users.deleted_at` afterwards, and clears the custodian before
+`left_at`; because both guards are deferred, they see `deleted_at` at commit and let this
+path through. Before `left_at` is set (afterwards the person can call nothing), a deletion
+calls `ledger_release_deleted_member()`, which cancels the pending transfers (also those the
+person holds as custodian), debts and offers of the person; the deferred guard makes sure it
+is only effective in a transaction that also deletes the account. A leave or removal needs no
+such step, because a pending item is part of the open state and blocks it. Their journal lines stay and
 are shown as "deleted member". If they held the fund, the group is left without a custodian
-and cash stays in the journal until an admin offers the role and it is accepted. The payer
+and cash stays in the journal until an admin offers the role and it is accepted (until then
+no fund transfer can be recorded). The payer
 rules of ADR-0006 are unchanged and still come first.
 
 ### Limits and errors
@@ -333,7 +385,10 @@ idempotent by a client UUID as for expenses (200 on an exact replay by the same 
 | status | code | meaning |
 | --- | --- | --- |
 | 400 | `invalid_party` | wrong sides for the kind, same person, not an eligible member, or the caller is not a side |
-| 403 | `not_confirmer`, `not_creator`, `not_creditor` | the action belongs to the other side |
+| 403 | `not_confirmer`, `not_creator`, `not_creditor`, `not_debtor` | the action belongs to someone else |
+| 403 | `not_custodian` | refund or payout by someone other than the custodian |
+| 403 | `not_offered` | accepting an offer made to someone else |
+| 409 | `invalid_transition` | an offer while the fund holds no cash |
 | 403 | `not_admin` | reopen or custodian offer without the right |
 | 404 | `not_found` | unknown or not visible |
 | 409 | `not_pending` | the transfer, debt or offer is already decided |
@@ -381,8 +436,12 @@ a reopen racing a payout.
 - A member may be told to pay someone they never shared an event with, and learns from it that
   this person is owed at least that much. Over time the changing plan of a member reveals
   something about others' balances. Accepted (owner decision, group-wide netting).
-- The custodian sees every deposit and every amount the fund owes. A `cover` movement tells
-  them that an event was finalized with that person in it, though not which one.
+- The custodian sees every deposit and every amount the fund owes. A deposit that drops
+  through cover tells them an event was probably finalized with that person in it.
+- Fund errors reveal a little: `custodian_has_cash` and `pending_fund_transfers` tell an admin
+  that the fund is in use, and a reopen refused with `fund_insufficient` tells the organizer
+  that the fund cannot restore the deposits. Only the custodian creates refunds and payouts, so
+  other members cannot probe the amounts.
 - An admin can offer the custodian role to themself while another member holds cash, and so
   gain the fund view, without the old custodian agreeing. Accepted: the handover of real money
   happens outside the app, and the offer is visible to members.

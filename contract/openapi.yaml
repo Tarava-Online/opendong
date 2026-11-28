@@ -2044,6 +2044,7 @@ paths:
       description: |
         Replaces an earlier offer. 409 `pending_fund_transfers` while a fund transfer is
         pending. Without cash set the custodian with `groupUpdate` instead (409 `invalid_transition`).
+        An offer is visible to every active member (`offered_person_id`).
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -2088,6 +2089,8 @@ paths:
       x-opendong-status: planned
       x-opendong-since: "0.4.0"
       summary: The offered member takes over the fund
+      description: |
+        403 `not_offered` for anyone else; 404 without an offer; 409 `pending_fund_transfers`.
       security: [{ bearerAuth: [] }]
       responses:
         "200":
@@ -2096,6 +2099,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Fund" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/LedgerForbidden" }
         "404": { $ref: "#/components/responses/GroupNotFound" }
         "409": { $ref: "#/components/responses/LedgerConflict" }
   /v1/groups/{group_id}/transfers:
@@ -2145,7 +2149,8 @@ paths:
       description: |
         The caller must be one of the two sides; for fund kinds the fund side is the current
         custodian. `payment`: `from_person_id` and `to_person_id`. `deposit`:
-        `from_person_id` only. `refund` and `payout`: `to_person_id` only. When the caller is
+        `from_person_id` only. `refund` and `payout`: `to_person_id` only, by the custodian only
+        (403 `not_custodian`). When the other side is no longer an active member, or the caller is
         the confirmer (receiver of a payment, custodian of a deposit, receiving member of a
         refund or payout) the transfer is `confirmed` at once. An exact replay by the creator
         answers 200; another use of the id answers 409 `id_conflict`.
@@ -3357,12 +3362,14 @@ components:
           anyOf:
             - $ref: "#/components/schemas/PaymentAccount"
             - type: "null"
-          description: Set only on a transfer the caller pays to a member.
+          description: Set on a transfer the caller pays to a member, and for the custodian on a fund payment to a member.
     MySettlement:
       type: object
       required: [balance, deposit, transfers]
       properties:
-        balance: { $ref: "#/components/schemas/SignedToman" }
+        balance:
+          allOf: [{ $ref: "#/components/schemas/SignedToman" }]
+          description: Confirmed balance. `transfers` also count pending items (ADR-0007).
         deposit: { $ref: "#/components/schemas/Toman" }
         transfers:
           type: array
@@ -3493,7 +3500,7 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     LedgerForbidden:
-      description: "`not_confirmer`, `not_creator`, `not_creditor` or `not_debtor`: the action belongs to the other side."
+      description: "`not_confirmer`, `not_creator`, `not_creditor`, `not_debtor`, `not_custodian` or `not_offered`: the action belongs to someone else."
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }

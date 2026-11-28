@@ -171,6 +171,8 @@ app asks for the coarse and fine location permission for the map picker only.
 | The settlement plan is computed in the service from all balances, so the per-caller filter of transfers rests on the service, not on row-level security | Accepted; one function, dedicated tests. |
 | The database does not recompute the weighted split: a compromised service could misdistribute a total among the people of the event | Accepted; payers, total and who may be charged are enforced in the database. |
 | The custodian sees all deposits and what the fund owes; an admin can offer the custodian role to themself and gain that view | Accepted; the offer is visible to members. |
+| A transfer with a person who left or deleted the account is confirmed on the active side's word alone | Accepted (owner decision 2026-11-28): that person can confirm nothing; the journal shows who stated it, and nothing is written off. |
+| Fund error codes tell admins and organizers a little about the fund's state | Accepted; no amounts, and only the custodian creates refunds and payouts. |
 
 ## 5. Review triggers
 
