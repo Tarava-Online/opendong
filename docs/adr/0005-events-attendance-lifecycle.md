@@ -18,6 +18,24 @@
   - visibility is unchanged; the policies evaluate it less often, and the `open_events`
     counter is no longer writable by the application.
 
+- Amended 2026-11-28 (DONG-62), the app's map picker; the server, the contract and the event
+  fields are unchanged:
+  - **My location.** The picker may move the map to the phone's position and draw it as a dot.
+    It asks for `ACCESS_COARSE_LOCATION` and `ACCESS_FINE_LOCATION` (an approximate grant is
+    enough, never in the background) when it opens without a point, and on the "my location"
+    button. It uses Android's `LocationManager` behind a platform channel, not Google Play
+    services, so the `foss` flavor stays free of them. One fix, at most 12 s, or one at most
+    2 minutes old. The position is never placed as the pin by itself, and is not stored,
+    logged or sent to our server.
+  - **Place search.** The picker searches a Nominatim geocoder (build setting
+    `MAP_SEARCH_URL`; the owner approved the public OpenStreetMap server for the pilot), only
+    on submit, at most one request a second and never two at once, through its own HTTP
+    client without our token or headers. The search text, the app language and the client's IP
+    reach that third party; the user's position and the map area are not sent with it.
+    Picking a result places the pin on its coordinates; its name is not copied into
+    `location_label`. Our own geocoder, or at least a privacy notice naming the service, is
+    due before the app goes public and belongs to DONG-52.
+
 ## Context
 
 Epic E3 adds the event (a gathering or trip) to the group of ADR-0004. An event has a name,

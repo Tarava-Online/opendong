@@ -1,16 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
 import '../../api/group_models.dart';
 import '../../core/invite_code.dart';
 import '../../groups/group_providers.dart';
 import '../../l10n/gen/app_localizations.dart';
-import '../../router/app_router.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
 import '../auth/auth_widgets.dart';
 import 'group_widgets.dart';
+import 'open_group.dart';
 
 /// Join with an invite code: look at the group first, then join.
 class JoinGroupScreen extends ConsumerStatefulWidget {
@@ -66,10 +65,15 @@ class _JoinGroupScreenState extends ConsumerState<JoinGroupScreen>
   Future<void> _join() async {
     final code = _previewCode;
     if (code == null) return;
-    final ok = await submit(
-      () => ref.read(groupsControllerProvider.notifier).joinWithCode(code),
-    );
-    if (ok && mounted) context.go(AppRoutes.events);
+    final openGroup = groupPageOpener(context);
+    String? joined;
+    // Not gated on `mounted`: the redirect may have removed this screen.
+    await submit(() async {
+      joined = await ref
+          .read(groupsControllerProvider.notifier)
+          .joinWithCode(code);
+    });
+    openGroup(joined);
   }
 
   @override

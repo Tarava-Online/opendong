@@ -4,11 +4,11 @@ library;
 import '../../api/api_error.dart';
 import '../../api/expense_models.dart';
 import '../../core/formatting.dart';
+import '../../core/jalali_format.dart';
 import '../../expenses/expense_draft.dart';
 import '../../expenses/money.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../auth/auth_error_text.dart';
-import '../events/event_format.dart';
 
 /// «۱,۲۵۰,۰۰۰ تومان» / "1,250,000 toman".
 String moneyText(AppLocalizations l10n, int amount) => l10n.localeName == 'fa'

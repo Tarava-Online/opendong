@@ -32,6 +32,21 @@ unset means the public OpenStreetMap server (read its tile usage policy before s
 to many users). The tile server learns which area a user looks at; tiles are not cached
 on disk.
 
+`MAP_SEARCH_URL` is the `https://` address of the map picker's place search, a server
+with the [Nominatim search API](https://nominatim.org/release-docs/latest/api/Search/).
+Empty or unset means the public `https://nominatim.openstreetmap.org/search`; an
+unusable value (not `https://`, no host) hides the search field. Redirects are not
+followed. The geocoder receives the search text, the app language, the client's IP
+address and a User-Agent naming the app; it never receives the API token, our headers
+or the user's position. The public server's
+[usage policy](https://operations.osmfoundation.org/policies/nominatim/) allows light
+use only: the app searches only on submit, never while typing, at most once a second.
+Run or rent your own geocoder before shipping to many users.
+
+The map picker asks for the location permission to move the map to the user (Android's
+own location service, no Google Play services). The position is not stored or sent to
+the Dongino server; the tile server still learns which area is then shown.
+
 An empty `API_BASE_URL` shows a "server not configured" banner in debug builds.
 Anything compiled into an APK can be read by whoever has the APK: never put a secret
 in the env file.

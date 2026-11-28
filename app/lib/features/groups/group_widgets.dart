@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
 
 import '../../api/group_models.dart';
+import '../../core/jalali_format.dart';
 import '../../core/weight.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../../theme/app_icons.dart';
@@ -45,8 +45,9 @@ String weightPresetLabel(AppLocalizations l10n, int permille) =>
 String weightText(AppLocalizations l10n, int permille) =>
     formatWeight(permille, persian: l10n.localeName == 'fa');
 
+/// The Jalali day, on this phone's clock, of an instant such as an expiry.
 String formatDay(AppLocalizations l10n, DateTime date) =>
-    DateFormat.yMMMd(l10n.localeName).format(date.toLocal());
+    formatJalaliDay(l10n, date.toLocal());
 
 /// The four named weights and, optionally, any other value in per mille. The
 /// custom field validates with the surrounding [Form].

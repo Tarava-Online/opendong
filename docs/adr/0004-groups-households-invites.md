@@ -127,6 +127,20 @@ The chain rule applies after these, judged on the result including the dependent
     increments `uses` and inserts the member row in one transaction.
   - `my_phone_invites()`, `phone_invite_accept(id)`, `phone_invite_decline(id)`: match the
     caller's own phone from `users` inside the function.
+- Amended 2026-11-28 (DONG-61, owner decision): the server is unchanged, it still stores
+  only the HMAC and returns a code once, in the create answer. The **creating device** keeps
+  a copy in its Keystore-backed secure storage (one entry mapping invite id to group id and
+  code), so that its user can see, copy and share an active code again; other devices only
+  see that the invite exists. The copy is deleted on logout, session expiry and revocation
+  from that device. An invite that ended in any other way (expired, used up, revoked
+  elsewhere) loses its copy the next time that device loads the group's active invite list;
+  until then it can outlive the invite, as can the codes of a group the user has left (until
+  logout). A code is never written when the session ended while it was being created, and is
+  never logged. Logout deletes the codes before the tokens, and every new login (log in,
+  sign-up, password recovery; not a token refresh) also removes any copy left over, for
+  example by an app killed during a logout, so another account does not inherit it. If
+  storage refuses both to delete and to overwrite the copy, the login still succeeds and the
+  app does not read the copy while it keeps running; that memory is lost on a restart.
 - Phone invites answer 202 whether or not the number has an account. Wrong, expired,
   revoked and used-up codes all answer 404 `invalid_invite`; failed codes are limited per
   user and per IP in Redis (fail closed, as in ADR-0002).
@@ -168,4 +182,5 @@ dependents they guard.
   household with one payer covers the real cases.
 - **Invite by phone answering "no such user":** reveals accounts; rejected.
 - **Readable stored invite codes (show again later):** a database leak would hand out
-  working codes; admins create a new code instead.
+  working codes; admins create a new code instead. (The device copy of the 2026-11-28
+  amendment does not change this: the server still cannot show a code again.)

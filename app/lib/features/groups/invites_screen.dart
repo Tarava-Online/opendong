@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../api/api_error.dart';
 import '../../api/group_models.dart';
+import '../../auth/auth_providers.dart';
 import '../../core/invite_code.dart';
 import '../../core/payment.dart';
 import '../../groups/group_providers.dart';
@@ -36,6 +37,9 @@ class InvitesScreen extends ConsumerStatefulWidget {
 class _InvitesScreenState extends ConsumerState<InvitesScreen> {
   late final Group _group;
   List<Invite>? _invites;
+
+  /// The codes this phone kept for the group's invites, by invite id.
+  Map<String, String> _codes = const {};
   ApiException? _loadError;
   bool _busy = false;
 
@@ -52,11 +56,22 @@ class _InvitesScreenState extends ConsumerState<InvitesScreen> {
   Future<void> _load() async {
     final fetch = ++_fetch;
     final api = ref.read(groupsApiProvider);
+    final session = ref.read(sessionStoreProvider);
+    // Read before asking: only these codes may be pruned by the answer.
+    final storedBefore = (await session.readInviteCodes(_group.id)).keys.toSet();
+    if (!mounted) return;
     try {
       final invites = await api.invites(_group.id);
+      await session.pruneInviteCodes(
+        _group.id,
+        storedBefore: storedBefore,
+        activeIds: {for (final invite in invites) invite.id},
+      );
+      final codes = await session.readInviteCodes(_group.id);
       if (mounted && fetch == _fetch) {
         setState(() {
           _invites = invites;
+          _codes = codes;
           _loadError = null;
         });
       }
@@ -74,15 +89,41 @@ class _InvitesScreenState extends ConsumerState<InvitesScreen> {
       confirmLabel: l10n.revokeInvite,
     );
     if (!confirmed || !mounted) return;
+    final session = ref.read(sessionStoreProvider);
     setState(() => _busy = true);
     try {
       await api.revokeInvite(_group.id, invite.id);
+      await session.removeInviteCode(invite.id);
     } on ApiException catch (e) {
       if (mounted) showApiError(context, e);
     }
     if (!mounted) return;
     await _load();
     if (mounted) setState(() => _busy = false);
+  }
+
+  /// The code of an active invite, or why this phone cannot show it.
+  Widget _listedCode(BuildContext context, Invite invite) {
+    final scheme = Theme.of(context).colorScheme;
+    final stored = _codes[invite.id];
+    if (stored == null) {
+      return Text(
+        AppLocalizations.of(context).codeOnlyOnCreator,
+        style: AppTypography.bodySm.copyWith(color: scheme.onSurfaceVariant),
+      );
+    }
+    final code = formatInviteCode(stored);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _CodeText(
+          code,
+          key: Key('stored-code-${invite.id}'),
+          style: AppTypography.headlineMd,
+        ),
+        _CodeActions(groupName: _group.name, code: code),
+      ],
+    );
   }
 
   @override
@@ -127,28 +168,43 @@ class _InvitesScreenState extends ConsumerState<InvitesScreen> {
                     key: Key('invite-${invite.id}'),
                     margin: EdgeInsets.only(bottom: tokens.spaceSm),
                     clipBehavior: Clip.antiAlias,
-                    child: ListTile(
-                      leading: Icon(
-                        invite.kind == InviteKind.code
-                            ? AppIcons.key
-                            : AppIcons.smartphone,
-                      ),
-                      title: invite.phone == null
-                          ? Text(l10n.codeInviteLabel)
-                          : Text(
-                              invite.phone!,
-                              textDirection: TextDirection.ltr,
-                              textAlign: TextAlign.right,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        ListTile(
+                          leading: Icon(
+                            invite.kind == InviteKind.code
+                                ? AppIcons.key
+                                : AppIcons.smartphone,
+                          ),
+                          title: invite.phone == null
+                              ? Text(l10n.codeInviteLabel)
+                              : Text(
+                                  invite.phone!,
+                                  textDirection: TextDirection.ltr,
+                                  textAlign: TextAlign.right,
+                                ),
+                          subtitle: Text(
+                            '${l10n.inviteUses(invite.uses, invite.maxUses)}\n'
+                            '${l10n.expiresOn(formatDay(l10n, invite.expiresAt))}',
+                          ),
+                          isThreeLine: true,
+                          trailing: TextButton(
+                            onPressed: _busy ? null : () => _revoke(invite),
+                            child: Text(l10n.revokeInvite),
+                          ),
+                        ),
+                        if (invite.kind == InviteKind.code)
+                          Padding(
+                            padding: EdgeInsets.fromLTRB(
+                              tokens.spaceLg,
+                              0,
+                              tokens.spaceLg,
+                              tokens.spaceMd,
                             ),
-                      subtitle: Text(
-                        '${l10n.inviteUses(invite.uses, invite.maxUses)}\n'
-                        '${l10n.expiresOn(formatDay(l10n, invite.expiresAt))}',
-                      ),
-                      isThreeLine: true,
-                      trailing: TextButton(
-                        onPressed: _busy ? null : () => _revoke(invite),
-                        child: Text(l10n.revokeInvite),
-                      ),
+                            child: _listedCode(context, invite),
+                          ),
+                      ],
                     ),
                   ),
               ],
@@ -156,6 +212,75 @@ class _InvitesScreenState extends ConsumerState<InvitesScreen> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// A formatted invite code: left to right, monospace, shrunk to fit.
+class _CodeText extends StatelessWidget {
+  const _CodeText(this.code, {required this.style, super.key});
+
+  final String code;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) => FittedBox(
+    fit: BoxFit.scaleDown,
+    child: Text(
+      code,
+      textDirection: TextDirection.ltr,
+      style: style.copyWith(
+        color: Theme.of(context).colorScheme.primary,
+        fontFamily: 'monospace',
+      ),
+    ),
+  );
+}
+
+/// Copy and share for a formatted invite code of the group [groupName].
+class _CodeActions extends ConsumerWidget {
+  const _CodeActions({required this.groupName, required this.code});
+
+  final String groupName;
+  final String code;
+
+  Future<void> _copy(BuildContext context, WidgetRef ref) async {
+    final l10n = AppLocalizations.of(context);
+    await ref.read(copyTextProvider)(code);
+    if (context.mounted) showMessage(context, l10n.codeCopied);
+  }
+
+  Future<void> _share(BuildContext context, WidgetRef ref) async {
+    final l10n = AppLocalizations.of(context);
+    // Isolated left to right, so the code keeps its order inside Persian text.
+    final isolated = String.fromCharCodes([0x2066, ...code.codeUnits, 0x2069]);
+    final text = l10n.inviteShareText(groupName, isolated);
+    try {
+      await ref.read(shareTextProvider)(text);
+    } on Exception {
+      if (context.mounted) showMessage(context, l10n.shareFailed);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context);
+    final tokens = Theme.of(context).extension<AppTokens>()!;
+    return Wrap(
+      alignment: WrapAlignment.center,
+      spacing: tokens.spaceSm,
+      children: [
+        OutlinedButton.icon(
+          onPressed: () => _copy(context, ref),
+          icon: const Icon(AppIcons.copy),
+          label: Text(l10n.copyCode),
+        ),
+        FilledButton.icon(
+          onPressed: () => _share(context, ref),
+          icon: const Icon(AppIcons.share),
+          label: Text(l10n.shareCode),
+        ),
+      ],
     );
   }
 }
@@ -174,8 +299,12 @@ class _CodeInviteCardState extends ConsumerState<_CodeInviteCard>
     with AuthFormState<_CodeInviteCard> {
   final _maxUses = TextEditingController(text: '$_defaultMaxUses');
 
-  /// Held only while the screen is open: the server never shows it again.
+  /// The code just created. The server never shows it again; this phone keeps
+  /// a copy for the list of active invites.
   String? _code;
+
+  /// Keeping that copy failed: this card is the only place it is shown.
+  bool _notKept = false;
 
   @override
   void dispose() {
@@ -185,40 +314,36 @@ class _CodeInviteCardState extends ConsumerState<_CodeInviteCard>
 
   Future<void> _create() async {
     final api = ref.read(groupsApiProvider);
+    final session = ref.read(sessionStoreProvider);
     final ok = await submit(() async {
       final text = _maxUses.text.trim();
+      // A logout while the call runs must not leave the code on the phone.
+      final generation = session.generation;
       final created = await api.createInvite(
         widget.group.id,
         maxUses: text.isEmpty ? null : _parseMaxUses(text),
       );
-      if (mounted) setState(() => _code = formatInviteCode(created.code));
+      if (mounted) {
+        setState(() {
+          _code = formatInviteCode(created.code);
+          _notKept = false;
+        });
+      }
+      // Also when the screen is gone, and before the list is loaded again.
+      final kept = await session.saveInviteCode(
+        inviteId: created.invite.id,
+        groupId: widget.group.id,
+        code: created.code,
+        generation: generation,
+      );
+      if (mounted && !kept) setState(() => _notKept = true);
     });
     if (ok && mounted) widget.onCreated();
-  }
-
-  Future<void> _copy(String code) async {
-    final l10n = AppLocalizations.of(context);
-    await ref.read(copyTextProvider)(code);
-    if (mounted) showMessage(context, l10n.codeCopied);
-  }
-
-  Future<void> _share(String code) async {
-    final l10n = AppLocalizations.of(context);
-    // Isolated left to right, so the code keeps its order inside Persian text.
-    final isolated = String.fromCharCodes([0x2066, ...code.codeUnits, 0x2069]);
-    final text = l10n.inviteShareText(widget.group.name, isolated);
-    try {
-      await ref.read(shareTextProvider)(text);
-    } on Exception {
-      if (mounted) showMessage(context, l10n.shareFailed);
-    }
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final scheme = Theme.of(context).colorScheme;
-    final tokens = Theme.of(context).extension<AppTokens>()!;
     final code = _code;
     return Form(
       key: formKey,
@@ -226,35 +351,16 @@ class _CodeInviteCardState extends ConsumerState<_CodeInviteCard>
         children: [
           Text(l10n.inviteCodeSection, style: AppTypography.titleMd),
           if (code != null) ...[
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                code,
-                key: const Key('invite-code'),
-                textDirection: TextDirection.ltr,
-                style: AppTypography.displayLg.copyWith(
-                  color: scheme.primary,
-                  fontFamily: 'monospace',
-                ),
-              ),
+            _CodeText(
+              code,
+              key: const Key('invite-code'),
+              style: AppTypography.displayLg,
             ),
-            Text(l10n.codeShownOnce, textAlign: TextAlign.center),
-            Wrap(
-              alignment: WrapAlignment.center,
-              spacing: tokens.spaceSm,
-              children: [
-                OutlinedButton.icon(
-                  onPressed: () => _copy(code),
-                  icon: const Icon(AppIcons.copy),
-                  label: Text(l10n.copyCode),
-                ),
-                FilledButton.icon(
-                  onPressed: () => _share(code),
-                  icon: const Icon(AppIcons.share),
-                  label: Text(l10n.shareCode),
-                ),
-              ],
+            Text(
+              _notKept ? l10n.codeNotKept : l10n.codeKeptHere,
+              textAlign: TextAlign.center,
             ),
+            _CodeActions(groupName: widget.group.name, code: code),
           ],
           AuthTextField(
             label: l10n.maxUsesLabel,

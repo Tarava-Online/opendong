@@ -198,11 +198,12 @@ class GroupsController extends Notifier<GroupsState> {
     ], state.selectedId);
   }
 
-  /// Runs a call that makes the user a member, then opens that group.
-  Future<void> _enter(Future<Group> Function() call) async {
+  /// Runs a call that makes the user a member, then opens that group. Returns
+  /// its id, or null when the answer was dropped because the account changed.
+  Future<String?> _enter(Future<Group> Function() call) async {
     final epoch = _epoch;
     final group = await call();
-    if (!_isCurrent(epoch)) return;
+    if (!_isCurrent(epoch)) return null;
     final groups = state.groups ?? const <Group>[];
     final known = groups.any((g) => g.id == group.id);
     _setGroups([
@@ -211,22 +212,26 @@ class GroupsController extends Notifier<GroupsState> {
       if (!known) group,
     ], group.id);
     await _remember(group.id);
+    return group.id;
   }
 
-  Future<void> createGroup({
+  Future<String?> createGroup({
     required String name,
     required int myWeightPermille,
   }) => _enter(
     () => _api.createGroup(name: name, myWeightPermille: myWeightPermille),
   );
 
-  Future<void> joinWithCode(String code) =>
+  Future<String?> joinWithCode(String code) =>
       _enter(() => _api.acceptInvite(code));
 
-  Future<void> acceptInvite(String inviteId) => _answerInvite(
-    inviteId,
-    () => _enter(() => _api.acceptMyInvite(inviteId)),
-  );
+  Future<String?> acceptInvite(String inviteId) async {
+    String? entered;
+    await _answerInvite(inviteId, () async {
+      entered = await _enter(() => _api.acceptMyInvite(inviteId));
+    });
+    return entered;
+  }
 
   Future<void> declineInvite(String inviteId) =>
       _answerInvite(inviteId, () => _api.declineMyInvite(inviteId));

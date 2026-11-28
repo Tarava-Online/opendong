@@ -5,27 +5,10 @@ import 'package:shamsi_date/shamsi_date.dart';
 
 import '../../api/api_error.dart';
 import '../../api/event_models.dart';
-import '../../core/formatting.dart';
+import '../../core/jalali_format.dart';
 import '../../events/event_logic.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../auth/auth_error_text.dart';
-
-/// Digits of the app's language.
-String localDigits(AppLocalizations l10n, String text) =>
-    l10n.localeName == 'fa' ? toPersianDigits(text) : text;
-
-String jalaliMonthName(AppLocalizations l10n, int month) =>
-    l10n.jalaliMonth('m$month');
-
-/// «۴ آذر ۱۴۰۵» / "4 Azar 1405".
-String formatJalaliDay(AppLocalizations l10n, DateTime day) {
-  final j = Jalali.fromDateTime(day);
-  return l10n.dayMonthYear(
-    localDigits(l10n, '${j.day}'),
-    jalaliMonthName(l10n, j.month),
-    localDigits(l10n, '${j.year}'),
-  );
-}
 
 /// One day, or a range that names the month and year only as often as needed.
 String formatEventDates(AppLocalizations l10n, DateTime start, DateTime? end) {

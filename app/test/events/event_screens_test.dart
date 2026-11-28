@@ -76,7 +76,13 @@ Future<void> _choose(WidgetTester tester, String action) async {
 }
 
 Future<void> _confirm(WidgetTester tester, String label) async {
-  await tester.tap(find.widgetWithText(FilledButton, label));
+  // The dialog's button, also when the page has one with the same label.
+  await tester.tap(
+    find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.widgetWithText(FilledButton, label),
+    ),
+  );
   await tester.pumpAndSettle();
 }
 
@@ -399,12 +405,60 @@ void main() {
         },
       );
       await server.openEvent(tester);
-      await _choose(tester, 'انتشار');
+      final button = find.byKey(const Key('publish-event'));
+      expect(button, findsOneWidget);
+      // Full width inside the header card, below the draft note.
+      final note = find.textContaining('فقط برگزارکننده آن را می‌بیند');
+      expect(
+        tester.getTopLeft(button).dy,
+        greaterThan(tester.getBottomLeft(note).dy),
+      );
+      expect(tester.getSize(button).width, greaterThan(280));
+      // Not in the menu as well.
+      await tester.tap(find.byTooltip(_menu));
+      await tester.pumpAndSettle();
+      expect(find.text('انتشار'), findsOneWidget);
+      expect(find.byType(PopupMenuItem<EventAction>), findsWidgets);
+      await tester.tapAt(const Offset(5, 700));
+      await tester.pumpAndSettle();
+
+      await tapVisible(tester, button);
+      expect(find.text('دورهمی منتشر شود؟'), findsOneWidget);
       expect(server.writes, isEmpty);
+      await tapVisible(tester, find.text('انصراف'));
+      expect(server.writes, isEmpty);
+      expect(find.byType(AlertDialog), findsNothing);
+
+      await tapVisible(tester, button);
       await _confirm(tester, 'انتشار');
 
       expect(server.writes.single.path, '$_base/e1/publish');
       expect(find.text('پیش رو'), findsOneWidget);
+      expect(button, findsNothing);
+    });
+
+    for (final (name, event) in [
+      ('a scheduled event', eventJson()),
+      ('a draft of someone else', eventJson(status: 'draft', manage: false)),
+    ]) {
+      testWidgets('no publish button on $name', (tester) async {
+        await _Server(event: event).openEvent(tester);
+        expect(find.byKey(const Key('publish-event')), findsNothing);
+      });
+    }
+
+    testWidgets('publishing alone leaves no empty menu', (tester) async {
+      await _Server(
+        event: {
+          ...eventJson(status: 'draft'),
+          'capabilities': {
+            ...capabilitiesJson('draft', manage: false),
+            'can_publish': true,
+          },
+        },
+      ).openEvent(tester);
+      expect(find.byKey(const Key('publish-event')), findsOneWidget);
+      expect(find.byTooltip(_menu), findsNothing);
     });
 
     testWidgets('cancels after a confirmation', (tester) async {

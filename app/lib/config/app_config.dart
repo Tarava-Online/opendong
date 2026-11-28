@@ -28,6 +28,29 @@ abstract final class AppConfig {
 
   static bool get isMapConfigured => mapTileUrl.isNotEmpty;
 
+  static const String _rawMapSearchUrl = String.fromEnvironment(
+    'MAP_SEARCH_URL',
+  );
+
+  /// The public Nominatim server (see its usage policy before shipping to
+  /// many users).
+  static const String defaultMapSearchUrl =
+      'https://nominatim.openstreetmap.org/search';
+
+  /// The place search of the map picker; HTTPS only. Empty when
+  /// MAP_SEARCH_URL is set but unusable: the search field is then hidden
+  /// rather than sending queries to a server the build did not ask for.
+  static String get mapSearchUrl => usableSearchUrl(_rawMapSearchUrl);
+
+  /// [url] if it is an HTTPS address with a host, the public default when
+  /// nothing was configured, else empty.
+  static String usableSearchUrl(String url) {
+    if (url.isEmpty) return defaultMapSearchUrl;
+    final uri = Uri.tryParse(url);
+    final ok = uri != null && uri.isScheme('https') && uri.host.isNotEmpty;
+    return ok ? url : '';
+  }
+
   /// [url] if it is an HTTPS `{z}/{x}/{y}` template, the public default when
   /// nothing was configured, else empty.
   static String usableTileUrl(String url) {

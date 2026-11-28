@@ -88,13 +88,16 @@ class GroupsFakes {
     List<Map<String, Object?>>? invites,
     List<Map<String, Object?>>? people,
     String? lastGroupId,
+    MemoryKeyValueStore? kv,
   }) : groups = groups ?? [groupJson()],
        invites = invites ?? [],
        people = people ?? twoHouseholds(),
-       kv = MemoryKeyValueStore({
-         SessionStore.refreshTokenKey: 'odr1_stored',
-         SessionStore.lastGroupIdKey: ?lastGroupId,
-       });
+       kv =
+           kv ??
+           MemoryKeyValueStore({
+             SessionStore.refreshTokenKey: 'odr1_stored',
+             SessionStore.lastGroupIdKey: ?lastGroupId,
+           });
 
   /// Answers what [_default] does not; return null to fall back to it.
   final FakeResponse handler;
@@ -152,8 +155,7 @@ Future<void> openSwitcher(WidgetTester tester) async {
 }
 
 Future<void> openGroupScreen(WidgetTester tester) async {
-  await openSwitcher(tester);
-  await tester.tap(find.text('صفحه گروه'));
+  await tester.tap(find.byTooltip('صفحه گروه'));
   await tester.pumpAndSettle();
 }
 

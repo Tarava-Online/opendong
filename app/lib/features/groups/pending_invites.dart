@@ -1,16 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
 import '../../api/api_error.dart';
 import '../../api/group_models.dart';
 import '../../groups/group_providers.dart';
 import '../../l10n/gen/app_localizations.dart';
-import '../../router/app_router.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
 import '../profile/profile_widgets.dart';
 import 'group_widgets.dart';
+import 'open_group.dart';
 
 /// The phone invites waiting for an answer, with accept and decline.
 class PendingInvitesList extends ConsumerStatefulWidget {
@@ -26,11 +25,12 @@ class _PendingInvitesListState extends ConsumerState<PendingInvitesList> {
   Future<void> _answer(PhoneInviteForMe invite, {required bool accept}) async {
     if (_busy) return;
     final controller = ref.read(groupsControllerProvider.notifier);
+    final openGroup = groupPageOpener(context);
     setState(() => _busy = true);
     try {
       if (accept) {
-        await controller.acceptInvite(invite.id);
-        if (mounted) context.go(AppRoutes.events);
+        // Also when the redirect has removed this list meanwhile.
+        openGroup(await controller.acceptInvite(invite.id));
       } else {
         await controller.declineInvite(invite.id);
       }

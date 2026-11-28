@@ -1,9 +1,14 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart';
+import 'package:dongino/api/group_models.dart';
+import 'package:dongino/api/groups_api.dart';
 import 'package:dongino/auth/auth_providers.dart';
 import 'package:dongino/auth/session_store.dart';
+import 'package:dongino/features/groups/group_screen.dart';
 import 'package:dongino/groups/group_providers.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/fakes.dart';
@@ -49,6 +54,23 @@ Future<void> _pick(WidgetTester tester, String picker, String name) async {
   await tester.pumpAndSettle();
 }
 
+/// The page of group [id] is open on top of the events tab, and it is the
+/// current group; Back then leads to the events.
+Future<void> _expectGroupPageThenBack(
+  WidgetTester tester,
+  String id, {
+  required String name,
+}) async {
+  expect(find.byType(GroupScreen), findsOneWidget);
+  expect(containerOf(tester).read(currentGroupProvider)!.id, id);
+  expect(_inside(find.byType(GroupScreen), name), findsOneWidget);
+  await tester.tap(find.byType(BackButton));
+  await tester.pumpAndSettle();
+  expect(find.byType(GroupScreen), findsNothing);
+  expect(find.text(_shell), findsOneWidget);
+  expect(_title(tester), name);
+}
+
 String _title(WidgetTester tester) => tester
     .widget<Text>(
       find.descendant(
@@ -57,6 +79,45 @@ String _title(WidgetTester tester) => tester
       ),
     )
     .data!;
+
+/// Creating a group answers when the test says so.
+class _SlowCreate extends GroupsApi {
+  _SlowCreate(super.dio, this.answer);
+
+  final Future<ResponseBody> answer;
+
+  @override
+  Future<Group> createGroup({
+    required String name,
+    int? myWeightPermille,
+  }) async {
+    await answer;
+    return Group.fromJson(groupJson(id: 'g9'));
+  }
+}
+
+/// Secure storage whose invite code entry cannot be read or written.
+class _NoInviteStorage extends MemoryKeyValueStore {
+  _NoInviteStorage(super.initial);
+
+  void _check(String key) {
+    if (key == SessionStore.inviteCodesKey) {
+      throw PlatformException(code: 'storage');
+    }
+  }
+
+  @override
+  Future<String?> read(String key) async {
+    _check(key);
+    return super.read(key);
+  }
+
+  @override
+  Future<void> write(String key, String value) async {
+    _check(key);
+    await super.write(key, value);
+  }
+}
 
 void main() {
   setUpAll(loadAppFonts);
@@ -90,8 +151,7 @@ void main() {
         'name': 'کوه‌نوردی',
         'my_weight_permille': 750,
       });
-      expect(find.text(_shell), findsOneWidget);
-      expect(_title(tester), 'کوه‌نوردی');
+      await _expectGroupPageThenBack(tester, 'g9', name: 'کوه‌نوردی');
       expect(fakes.kv.data[SessionStore.lastGroupIdKey], 'g9');
     });
 
@@ -135,8 +195,96 @@ void main() {
       await tapVisible(tester, find.text('پیوستن'));
       expect(fakes.writes.last.path, '/v1/invites/accept');
       expect(fakes.writes.last.body, {'code': 'ABCDEFGHJK'});
-      expect(find.text(_shell), findsOneWidget);
-      expect(_title(tester), 'سفر کیش');
+      await _expectGroupPageThenBack(tester, 'g2', name: 'سفر کیش');
+    });
+
+    testWidgets('the invite preview shows a Jalali expiry', (tester) async {
+      final fakes = GroupsFakes(
+        (r) => r.path == '/v1/invites/preview'
+            ? jsonBody(200, {
+                'group_name': 'سفر کیش',
+                'member_count': 4,
+                // Midday: the same day in every timezone.
+                'expires_at': '2026-12-01T12:00:00Z',
+                'already_member': false,
+              })
+            : null,
+        groups: [],
+      );
+      await openApp(tester, fakes);
+      await tapVisible(tester, find.text('پیوستن با کد دعوت'));
+      await tester.enterText(find.byType(TextFormField), 'ABCDEFGHJK');
+      await tapVisible(tester, find.text('بررسی کد'));
+      expect(find.text('اعتبار تا ۱۰ آذر ۱۴۰۵'), findsOneWidget);
+    });
+
+    testWidgets('joining a group one is already in opens its page', (
+      tester,
+    ) async {
+      final two = [groupJson(), groupJson(id: 'g2', name: 'همکاران')];
+      final fakes = GroupsFakes((r) {
+        if (r.path == '/v1/invites/preview') {
+          return jsonBody(200, {
+            'group_name': 'همکاران',
+            'member_count': 2,
+            'expires_at': '2026-12-01T12:00:00Z',
+            'already_member': true,
+          });
+        }
+        if (r.path == '/v1/invites/accept') return jsonBody(200, two[1]);
+        return null;
+      }, groups: two);
+      await openApp(tester, fakes);
+      await openSwitcher(tester);
+      await tester.tap(find.text('پیوستن با کد دعوت'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField), 'ABCDEFGHJK');
+      await tapVisible(tester, find.text('بررسی کد'));
+      await tapVisible(tester, find.widgetWithText(FilledButton, 'صفحه گروه'));
+      await _expectGroupPageThenBack(tester, 'g2', name: 'همکاران');
+    });
+
+    testWidgets('a failed create stays on the form', (tester) async {
+      final fakes = GroupsFakes(
+        (r) => r.method == 'POST' ? errorBody(503, 'unavailable') : null,
+        groups: [],
+      );
+      await openApp(tester, fakes);
+      await tester.enterText(fieldLabelled('نام گروه'), 'کوه');
+      await tapVisible(tester, find.byType(FilledButton));
+      expect(find.text(_start), findsOneWidget);
+      expect(find.byType(GroupScreen), findsNothing);
+    });
+
+    testWidgets('an answer after a logout opens nothing', (tester) async {
+      final answer = Completer<ResponseBody>();
+      final fakes = GroupsFakes((r) {
+        if (r.path == '/v1/auth/logout') return jsonBody(204, null);
+        return null;
+      }, groups: []);
+      await pumpApp(
+        tester,
+        overrides: [
+          ...fakes.overrides,
+          groupsApiProvider.overrideWith(
+            (ref) => _SlowCreate(ref.watch(dioProvider), answer.future),
+          ),
+        ],
+      );
+      await tester.enterText(fieldLabelled('نام گروه'), 'کوه');
+      await tester.ensureVisible(find.byType(FilledButton));
+      await tester.tap(find.byType(FilledButton));
+      await tester.pump();
+
+      unawaited(
+        containerOf(tester).read(authControllerProvider.notifier).logout(),
+      );
+      await tester.pumpAndSettle();
+      answer.complete(jsonBody(201, groupJson(id: 'g9')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('ورود به دونگینو'), findsOneWidget);
+      expect(find.byType(GroupScreen), findsNothing);
     });
 
     for (final (status, code, message) in [
@@ -172,9 +320,25 @@ void main() {
       await tapVisible(tester, find.text('پذیرفتن'));
 
       expect(fakes.writes.single.path, '/v1/me/invites/m1/accept');
-      expect(find.text(_shell), findsOneWidget);
-      expect(_title(tester), 'سفر شمال');
       expect(containerOf(tester).read(groupsControllerProvider).invites, isEmpty);
+      await _expectGroupPageThenBack(tester, 'g3', name: 'سفر شمال');
+    });
+
+    testWidgets('accepting from the invites screen opens that group', (
+      tester,
+    ) async {
+      final fakes = GroupsFakes(
+        (r) => r.path == '/v1/me/invites/m1/accept'
+            ? jsonBody(200, groupJson(id: 'g3', name: 'سفر شمال'))
+            : null,
+        invites: [myInviteJson()],
+      );
+      await openApp(tester, fakes);
+      await openSwitcher(tester);
+      await tester.tap(find.text('دعوت‌نامه‌ها (۱)'));
+      await tester.pumpAndSettle();
+      await tapVisible(tester, find.text('پذیرفتن'));
+      await _expectGroupPageThenBack(tester, 'g3', name: 'سفر شمال');
     });
 
     testWidgets('declining removes the invite and stays', (tester) async {
@@ -211,8 +375,9 @@ void main() {
       expect(_title(tester), 'همکاران');
 
       await openSwitcher(tester);
+      // The group page has its own button in the app bar.
+      expect(find.text('صفحه گروه'), findsNothing);
       for (final entry in [
-        'صفحه گروه',
         'ساخت گروه',
         'پیوستن با کد دعوت',
         'دعوت‌نامه‌ها',
@@ -262,7 +427,19 @@ void main() {
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextFormField), 'همکاران');
       await tapVisible(tester, find.byType(FilledButton));
-      expect(_title(tester), 'همکاران');
+      await _expectGroupPageThenBack(tester, 'g2', name: 'همکاران');
+    });
+
+    testWidgets('a long group name fits beside the group button', (
+      tester,
+    ) async {
+      final long = 'گروه دوستان قدیمی کوه‌نوردی و سفر آخر هفته ' * 3;
+      final fakes = GroupsFakes((r) => null, groups: [groupJson(name: long)]);
+      // 360 dp wide; an overflow would fail the test.
+      await openApp(tester, fakes);
+      expect(find.byTooltip('صفحه گروه'), findsOneWidget);
+      await openSwitcher(tester);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('a failed load offers a retry', (tester) async {
@@ -808,11 +985,111 @@ void main() {
       expect(text, contains('ABCDE-FGHJK'));
       expect(text, isNot(contains('http')));
 
-      // Gone after leaving the screen.
+      // The creation card is gone after leaving the screen.
       await tester.tap(find.byType(BackButton));
       await tester.pumpAndSettle();
       await tapVisible(tester, find.text('دعوت'));
-      expect(find.text('ABCDE-FGHJK'), findsNothing);
+      expect(find.byKey(const Key('invite-code')), findsNothing);
+    });
+
+    /// The invite list holds [list] and creating one adds `i1`.
+    GroupsFakes codes(
+      List<Map<String, Object?>> list, {
+      MemoryKeyValueStore? kv,
+    }) => GroupsFakes(kv: kv, (r) {
+      if (r.path == '/v1/groups/g1/invites') {
+        if (r.method == 'GET') return jsonBody(200, [...list]);
+        list.add(inviteJson());
+        return jsonBody(201, {...inviteJson(), 'code': 'ABCDEFGHJK'});
+      }
+      if (r.method == 'DELETE') {
+        list.removeWhere((i) => r.path.endsWith('/${i['id']}'));
+        return jsonBody(204, null);
+      }
+      return null;
+    });
+
+    Finder inCard(String id, Finder matching) => find.descendant(
+      of: find.byKey(Key('invite-$id')),
+      matching: matching,
+    );
+
+    testWidgets('the creating phone shows an active code again', (
+      tester,
+    ) async {
+      final fakes = codes([inviteJson(id: 'other')]);
+      await openInvites(tester, fakes);
+      await tapVisible(tester, find.text('ساخت کد'));
+      expect(find.textContaining('این گوشی یک نسخه'), findsOneWidget);
+
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      await tapVisible(tester, find.text('دعوت'));
+
+      final code = inCard('i1', find.text('ABCDE-FGHJK'));
+      expect(code, findsOneWidget);
+      final text = tester.widget<Text>(code);
+      expect(text.textDirection, TextDirection.ltr);
+      expect(text.style!.fontFamily, 'monospace');
+      await tapVisible(tester, inCard('i1', find.text('کپی کد')));
+      expect(fakes.copied, ['ABCDE-FGHJK']);
+      await tapVisible(tester, inCard('i1', find.text('هم‌رسانی')));
+      expect(fakes.shared.single, contains('رفقای کوه'));
+      final isolate = String.fromCharCode(0x2066);
+      final end = String.fromCharCode(0x2069);
+      expect(fakes.shared.single, contains('${isolate}ABCDE-FGHJK$end'));
+
+      // Created on another phone.
+      expect(inCard('other', find.textContaining('فقط روی گوشی')), findsOne);
+      expect(inCard('other', find.text('کپی کد')), findsNothing);
+    });
+
+    testWidgets('revoking forgets the code', (tester) async {
+      final fakes = codes([]);
+      await openInvites(tester, fakes);
+      await tapVisible(tester, find.text('ساخت کد'));
+      expect(fakes.kv.data[SessionStore.inviteCodesKey], contains('i1'));
+
+      await tapVisible(tester, inCard('i1', find.text('لغو دعوت')));
+      await tapVisible(tester, find.widgetWithText(FilledButton, 'لغو دعوت'));
+      expect(fakes.kv.data[SessionStore.inviteCodesKey], isNull);
+    });
+
+    testWidgets('a code is shown even when storage fails', (tester) async {
+      final fakes = codes(
+        [],
+        kv: _NoInviteStorage({SessionStore.refreshTokenKey: 'odr1_stored'}),
+      );
+      await openInvites(tester, fakes);
+      await tapVisible(tester, find.text('ساخت کد'));
+      expect(find.byKey(const Key('invite-code')), findsOneWidget);
+      expect(find.textContaining('ذخیره نشد'), findsOneWidget);
+      expect(find.byKey(const Key('invite-i1')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a failed list load keeps the stored codes', (tester) async {
+      final fakes = GroupsFakes(
+        (r) => r.path == '/v1/groups/g1/invites'
+            ? errorBody(503, 'unavailable')
+            : null,
+      );
+      const stored = '{"i1":{"group_id":"g1","code":"ABCDEFGHJK"}}';
+      fakes.kv.data[SessionStore.inviteCodesKey] = stored;
+      await openInvites(tester, fakes);
+      expect(fakes.kv.data[SessionStore.inviteCodesKey], stored);
+    });
+
+    testWidgets('a loaded list prunes only this group', (tester) async {
+      final fakes = codes([]);
+      fakes.kv.data[SessionStore.inviteCodesKey] =
+          '{"gone":{"group_id":"g1","code":"ABCDEFGHJK"},'
+          '"else":{"group_id":"g2","code":"ABCDEFGHJM"}}';
+      await openInvites(tester, fakes);
+      expect(
+        fakes.kv.data[SessionStore.inviteCodesKey],
+        '{"else":{"group_id":"g2","code":"ABCDEFGHJM"}}',
+      );
     });
 
     testWidgets('a phone invite always shows the neutral message', (

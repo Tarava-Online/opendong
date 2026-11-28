@@ -6,8 +6,23 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private var location: LocationFetcher? = null
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        // The "my location" of the map picker (userLocationProvider in Dart).
+        val location = LocationFetcher(this).also { location = it }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dongino/location")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getCurrent" -> location.current(result)
+                    "cancel" -> {
+                        location.cancel()
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
         // FLAG_SECURE for the screens that show account details (SecureWindow in Dart).
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dongino/secure_window")
             .setMethodCallHandler { call, result ->
@@ -23,5 +38,26 @@ class MainActivity : FlutterActivity() {
                 }
                 result.success(null)
             }
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        location?.cancel()
+        location = null
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    override fun onDestroy() {
+        // Does nothing when the engine was already cleaned up.
+        location?.cancel()
+        super.onDestroy()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        location?.onPermissionResult(requestCode, grantResults)
     }
 }

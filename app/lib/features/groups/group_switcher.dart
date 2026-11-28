@@ -8,8 +8,8 @@ import '../../router/app_router.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/app_tokens.dart';
 
-/// The current group's name; its menu switches, opens, creates and joins
-/// groups. A dot marks pending invites.
+/// The current group's name; its menu switches, creates and joins groups. A
+/// dot marks pending invites.
 class GroupSwitcher extends ConsumerWidget {
   const GroupSwitcher({super.key});
 
@@ -50,11 +50,6 @@ class GroupSwitcher extends ConsumerWidget {
             child: Text(group.name, overflow: TextOverflow.ellipsis),
           ),
         const PopupMenuDivider(),
-        item(
-          AppIcons.group,
-          l10n.openGroup,
-          () => context.push(AppRoutes.group),
-        ),
         item(
           AppIcons.add,
           l10n.createGroupTitle,

@@ -1,15 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
 import '../../core/weight.dart';
 import '../../groups/group_providers.dart';
 import '../../l10n/gen/app_localizations.dart';
-import '../../router/app_router.dart';
 import '../auth/auth_widgets.dart';
 import 'group_widgets.dart';
+import 'open_group.dart';
 
-/// Name and own weight; on success the new group is opened.
+/// Name and own weight; on success the new group's page is opened.
 class CreateGroupForm extends ConsumerStatefulWidget {
   const CreateGroupForm({super.key});
 
@@ -29,12 +28,15 @@ class _CreateGroupFormState extends ConsumerState<CreateGroupForm>
   }
 
   Future<void> _create() async {
-    final ok = await submit(
-      () => ref
+    final openGroup = groupPageOpener(context);
+    String? created;
+    // Not gated on `mounted`: the redirect may have removed this form already.
+    await submit(() async {
+      created = await ref
           .read(groupsControllerProvider.notifier)
-          .createGroup(name: _name.text.trim(), myWeightPermille: _weight),
-    );
-    if (ok && mounted) context.go(AppRoutes.events);
+          .createGroup(name: _name.text.trim(), myWeightPermille: _weight);
+    });
+    openGroup(created);
   }
 
   @override

@@ -1,7 +1,9 @@
 # Threat model
 
 Status: Draft v1 (2026-11-24), owner epic E0. Derived from `docs/epic-plan.md` sections 4 and 6.
-Updated 2026-11-27 for expenses and receipts (E4, ADR-0006), 2026-11-28 for payers as editors.
+Updated 2026-11-27 for expenses and receipts (E4, ADR-0006), 2026-11-28 for payers as editors,
+for invite codes kept on the creating phone (ADR-0004), and for the map picker's place search
+and location permission (ADR-0005, section 3.8).
 All mitigations are `planned` until the named epic ships; the status column is updated then.
 
 Method: assets and trust boundaries first, then one STRIDE-style table per actor
@@ -65,6 +67,7 @@ change the ledger, or act as someone else.
 | Read the local cache from storage (I) | Financial data exposed | drift on SQLCipher, key in Android Keystore | App (E0, E1) | planned E0 |
 | Use the open app to act as the owner (S, E) | Account misuse | Optional biometric unlock; refresh token in Keystore-backed storage | App (E1) | planned E1 |
 | Shoulder-surf or screenshot money screens (I) | Disclosure | `FLAG_SECURE` always on expense and receipt screens (E4); setting on other money screens | App (E4, E13) | planned E4, E13 |
+| Read an invite code kept on the creating phone, and join or pass on the invite (I, E) | A stranger joins the group | Keystore-backed storage, one entry, no backup; only the codes created on that phone; deleted on logout, session expiry and revocation, and pruned when the active list shows the invite ended; codes expire after 7 days, have a use limit and can be revoked by any admin; never logged (ADR-0004, amended 2026-11-28). Residual: anyone using the unlocked app of an admin can see them, but that person could also create a new code | App (E2) | planned E2 |
 | Read cached expenses or receipt files from the phone (I) | Financial data exposed | Expenses are online only: no database or disk cache; temporary upload files deleted | App (E4) | planned E4 |
 | Stolen refresh token reused elsewhere (S) | Persistent access | Rotation, device binding, reuse revokes the family, "log out other devices" | API (E1) | planned E1 |
 | Restore app data from a backup onto another device (I) | Data copy | `allowBackup=false` | App manifest (E0) | planned E0 |
@@ -131,6 +134,20 @@ The provider (a UnifiedPush distributor or FCM) sees device tokens, timing and p
 | Infer the social graph from notification timing and volume (I) | Metadata leak | Accepted; `foss` flavor avoids Google services | Flavors (E0, E6) | planned E0, E6 |
 | Spoof a notification to the user (S) | Phishing | Payload carries only an id; app fetches real content and ignores unknown ids | App (E6) | planned E6 |
 | Redirect pushes by registering a rogue token (E) | Notification hijack | Token registration requires authentication and is bound to the device id | API (E6) | planned E6 |
+
+### 3.8 Map services and the location permission
+
+Two third parties see requests from the phone: the map tile server and, since DONG-62, a
+Nominatim geocoder (by default the public OpenStreetMap one). Both are set at build time. The
+app asks for the coarse and fine location permission for the map picker only.
+
+| Threat | Impact | Mitigation | Enforced in | Status |
+| --- | --- | --- | --- | --- |
+| The tile server learns which area a user looks at, with their IP; with "my location" that area is where they are (I) | Rough location disclosed to a third party | Said on the picker; no tile disk cache; the map moves to the user only with the permission | App (E3) | accepted for the pilot |
+| The geocoder receives the search text (addresses, names of places), the app language, the client IP and timing (I) | Where users plan to meet, linked to an IP | Said on the picker; sent only on submit; no position or view box; own HTTP client without our token, headers or API address; HTTPS only, redirects not followed; neither query nor URL logged or cached on disk; operator can set or break `MAP_SEARCH_URL` | App (E3) | accepted for the pilot; own geocoder or privacy notice before going public (DONG-52) |
+| The location permission is used to track the user (I) | Physical safety | No background permission; one fix per request, timeout 12 s, stopped when the picker closes; kept in memory for the open screen only; not stored, logged or sent to our server; no Google Play services | App manifest, app (E3) | shipped with DONG-62 |
+| The user's own position becomes the event's place without them meaning it (I) | Home address shown to attendees | The pin is never placed automatically: the user taps the map or picks a result, then confirms | App (E3) | shipped with DONG-62 |
+| A hostile or broken geocoder returns crafted results (T, S) | Misleading names, bad points | Parsed defensively: coordinate range checks, at most 5 results, names capped and stripped of control and bidirectional characters, shown as plain text; the user confirms the point on the map | App (E3) | shipped with DONG-62 |
 
 ## 4. Residual and accepted risks
 

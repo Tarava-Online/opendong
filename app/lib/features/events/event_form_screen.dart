@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../api/event_models.dart';
 import '../../config/app_config.dart';
+import '../../core/jalali_format.dart';
 import '../../events/event_logic.dart';
 import '../../events/event_providers.dart';
 import '../../groups/group_providers.dart';
@@ -14,7 +15,6 @@ import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
 import '../auth/auth_widgets.dart';
 import 'attendee_picker_screen.dart';
-import 'event_format.dart';
 import 'event_services.dart';
 import 'jalali_date_picker.dart';
 

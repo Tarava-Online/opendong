@@ -95,6 +95,12 @@ abstract final class AppIcons {
   /// `map`
   static const IconData map = IconData(0xe55b, fontFamily: _family);
 
+  /// `search`
+  static const IconData search = IconData(0xe8b6, fontFamily: _family);
+
+  /// `my_location`
+  static const IconData myLocation = IconData(0xe55c, fontFamily: _family);
+
   /// `receipt_long`
   static const IconData expenses = IconData(0xef6e, fontFamily: _family);
 

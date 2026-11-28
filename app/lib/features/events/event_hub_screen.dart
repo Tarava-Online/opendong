@@ -6,6 +6,7 @@ import '../../api/api_error.dart';
 import '../../api/event_models.dart';
 import '../../api/events_api.dart';
 import '../../api/group_models.dart';
+import '../../core/jalali_format.dart';
 import '../../events/event_logic.dart';
 import '../../events/event_providers.dart';
 import '../../expenses/receipt_services.dart';
@@ -323,9 +324,12 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
     final tokens = Theme.of(context).extension<AppTokens>()!;
     final event = _event;
     final error = _loadError;
-    final actions = event == null
-        ? const <EventAction>[]
-        : eventActions(event.capabilities);
+    // Publishing has its own button in the header card.
+    final actions = [
+      if (event != null)
+        for (final action in eventActions(event.capabilities))
+          if (action != EventAction.publish) action,
+    ];
     return Scaffold(
       appBar: AppBar(
         title: Text(l10n.eventTitle),
@@ -342,6 +346,7 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
                     value: action,
                     child: Text(switch (action) {
                       EventAction.edit => l10n.editEvent,
+                      // Filtered out above.
                       EventAction.publish => l10n.publishEvent,
                       EventAction.cancel => l10n.cancelEvent,
                       EventAction.finalize => l10n.finalizeEvent,
@@ -482,6 +487,18 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
                 style: AppTypography.bodySm.copyWith(
                   color: scheme.onSurfaceVariant,
                 ),
+              ),
+            ],
+            if (eventActions(
+              event.capabilities,
+            ).contains(EventAction.publish)) ...[
+              SizedBox(height: tokens.spaceMd),
+              FilledButton(
+                key: const Key('publish-event'),
+                onPressed: _busy
+                    ? null
+                    : () => _onAction(EventAction.publish, event),
+                child: Text(l10n.publishEvent),
               ),
             ],
           ],

@@ -34,6 +34,14 @@ class EventsScreen extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(
         title: hasGroup ? const GroupSwitcher() : Text(l10n.navEvents),
+        actions: [
+          if (hasGroup)
+            IconButton(
+              tooltip: l10n.openGroup,
+              icon: const Icon(AppIcons.group),
+              onPressed: () => context.push(AppRoutes.group),
+            ),
+        ],
       ),
       body: hasGroup
           ? const _EventList()
