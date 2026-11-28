@@ -24,6 +24,7 @@ from app.groups import routes as group_routes
 from app.groups.codes import build_invite_codes
 from app.groups.service import GroupService
 from app.ledger import routes as ledger_routes
+from app.ledger.fund import FundService
 from app.ledger.service import LedgerService
 from app.mail import Mailer
 from app.me import routes as me_routes
@@ -72,6 +73,7 @@ def create_app(
             app.state.groups = GroupService(app.state.auth, build_invite_codes(settings))
             app.state.events = EventService(app.state.auth, clock)
             app.state.ledger = LedgerService(app.state.auth)
+            app.state.fund = FundService(app.state.auth)
             deletes = ObjectDeleteQueue(sessionmaker, app.state.auth.store)
             decoder = ImageDecoder()  # one bound for avatars and receipts together
             app.state.expenses = ExpenseService(app.state.auth, deletes, decoder)

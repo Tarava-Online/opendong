@@ -1,4 +1,5 @@
-"""The ledger operations: the dong of an event, reopen, guest dues and the own ledger.
+"""The ledger operations: the dong of an event, reopen, guest dues, the own ledger, the fund
+and its transfers.
 
 ``Member`` runs first: a non-member always gets the same 404.
 """
@@ -6,12 +7,23 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Body, Depends, Query, Request, Response
 
 from app.events.routes import Service as Events
 from app.events.schemas import EventDetailOut
 from app.groups.routes import Member
-from app.ledger.schemas import EventDongOut, GuestDueOut, MyBalanceOut, MyLedgerLineOut
+from app.ledger.fund import FundService
+from app.ledger.schemas import (
+    CustodianOfferIn,
+    EventDongOut,
+    FundOut,
+    GuestDueOut,
+    LedgerStatus,
+    MyBalanceOut,
+    MyLedgerLineOut,
+    TransferCreateIn,
+    TransferOut,
+)
 from app.ledger.service import LedgerService
 
 router = APIRouter(prefix="/v1/groups/{group_id}", tags=["ledger"])
@@ -73,3 +85,84 @@ async def ledger_my_entries(
     if next_cursor is not None:
         response.headers["Next-Cursor"] = next_cursor
     return lines
+
+
+# ---------------------------------------------------------------- the fund
+def fund_service(request: Request) -> FundService:
+    return request.app.state.fund
+
+
+Funds = Annotated[FundService, Depends(fund_service)]
+
+
+@router.get("/fund", operation_id="fundGet", response_model=FundOut)
+async def fund_get(svc: Funds, member: Member) -> dict:
+    return await svc.fund(member)
+
+
+@router.put("/fund/custodian-offer", operation_id="custodianOfferPut", response_model=FundOut)
+async def custodian_offer_put(
+    body: Annotated[CustodianOfferIn, Body()], svc: Funds, member: Member
+) -> dict:
+    return await svc.offer(member, body.person_id)
+
+
+@router.delete("/fund/custodian-offer", operation_id="custodianOfferDelete", status_code=204)
+async def custodian_offer_delete(svc: Funds, member: Member) -> Response:
+    await svc.withdraw_offer(member)
+    return Response(status_code=204)
+
+
+@router.post(
+    "/fund/custodian-offer/accept", operation_id="custodianOfferAccept", response_model=FundOut
+)
+async def custodian_offer_accept(svc: Funds, member: Member) -> dict:
+    return await svc.accept_offer(member)
+
+
+@router.get("/transfers", operation_id="transfersList", response_model=list[TransferOut])
+async def transfers_list(
+    response: Response,
+    svc: Funds,
+    member: Member,
+    status: LedgerStatus | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 30,
+    cursor: Annotated[str | None, Query(max_length=200)] = None,
+) -> list[dict]:
+    page, next_cursor = await svc.transfers(member, status, limit, cursor)
+    if next_cursor is not None:
+        response.headers["Next-Cursor"] = next_cursor
+    return page
+
+
+@router.post(
+    "/transfers", operation_id="transferCreate", status_code=201, response_model=TransferOut
+)
+async def transfer_create(
+    body: Annotated[TransferCreateIn, Body()], response: Response, svc: Funds, member: Member
+) -> dict:
+    transfer, created = await svc.create_transfer(member, body)
+    if not created:
+        response.status_code = 200
+    return transfer
+
+
+@router.post(
+    "/transfers/{transfer_id}/confirm", operation_id="transferConfirm", response_model=TransferOut
+)
+async def transfer_confirm(transfer_id: uuid.UUID, svc: Funds, member: Member) -> dict:
+    return await svc.decide(member, transfer_id, "confirm")
+
+
+@router.post(
+    "/transfers/{transfer_id}/reject", operation_id="transferReject", response_model=TransferOut
+)
+async def transfer_reject(transfer_id: uuid.UUID, svc: Funds, member: Member) -> dict:
+    return await svc.decide(member, transfer_id, "reject")
+
+
+@router.post(
+    "/transfers/{transfer_id}/cancel", operation_id="transferCancel", response_model=TransferOut
+)
+async def transfer_cancel(transfer_id: uuid.UUID, svc: Funds, member: Member) -> dict:
+    return await svc.decide(member, transfer_id, "cancel")
