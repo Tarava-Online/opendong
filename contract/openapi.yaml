@@ -2235,7 +2235,6 @@ paths:
     get:
       operationId: debtsList
       tags: [ledger]
-      x-opendong-status: planned
       x-opendong-since: "0.4.0"
       summary: Personal debts where the caller is debtor or creditor, newest first
       security: [{ bearerAuth: [] }]
@@ -2270,7 +2269,6 @@ paths:
     post:
       operationId: debtCreate
       tags: [ledger]
-      x-opendong-status: planned
       x-opendong-since: "0.4.0"
       summary: Record a personal debt (idempotent by the client's id)
       description: |
@@ -2307,7 +2305,6 @@ paths:
     post:
       operationId: debtAccept
       tags: [ledger]
-      x-opendong-status: planned
       x-opendong-since: "0.4.0"
       summary: The debtor accepts a pending debt
       security: [{ bearerAuth: [] }]
@@ -2328,7 +2325,6 @@ paths:
     post:
       operationId: debtReject
       tags: [ledger]
-      x-opendong-status: planned
       x-opendong-since: "0.4.0"
       summary: The debtor rejects a pending debt
       security: [{ bearerAuth: [] }]
@@ -2349,7 +2345,6 @@ paths:
     post:
       operationId: debtCancel
       tags: [ledger]
-      x-opendong-status: planned
       x-opendong-since: "0.4.0"
       summary: The creditor withdraws a pending debt
       security: [{ bearerAuth: [] }]

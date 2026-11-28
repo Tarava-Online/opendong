@@ -1,5 +1,5 @@
-"""The ledger operations: the dong of an event, reopen, guest dues, the own ledger, the fund
-and its transfers.
+"""The ledger operations: the dong of an event, reopen, guest dues, the own ledger, the fund,
+the transfers and the personal debts.
 
 ``Member`` runs first: a non-member always gets the same 404.
 """
@@ -12,9 +12,12 @@ from fastapi import APIRouter, Body, Depends, Query, Request, Response
 from app.events.routes import Service as Events
 from app.events.schemas import EventDetailOut
 from app.groups.routes import Member
+from app.ledger.debts import DebtService
 from app.ledger.fund import FundService
 from app.ledger.schemas import (
     CustodianOfferIn,
+    DebtCreateIn,
+    DebtOut,
     EventDongOut,
     FundOut,
     GuestDueOut,
@@ -166,3 +169,51 @@ async def transfer_reject(transfer_id: uuid.UUID, svc: Funds, member: Member) ->
 )
 async def transfer_cancel(transfer_id: uuid.UUID, svc: Funds, member: Member) -> dict:
     return await svc.decide(member, transfer_id, "cancel")
+
+
+# ---------------------------------------------------------------- personal debts
+def debt_service(request: Request) -> DebtService:
+    return request.app.state.debts
+
+
+Debts = Annotated[DebtService, Depends(debt_service)]
+
+
+@router.get("/debts", operation_id="debtsList", response_model=list[DebtOut])
+async def debts_list(
+    response: Response,
+    svc: Debts,
+    member: Member,
+    status: LedgerStatus | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 30,
+    cursor: Annotated[str | None, Query(max_length=200)] = None,
+) -> list[dict]:
+    page, next_cursor = await svc.debts(member, status, limit, cursor)
+    if next_cursor is not None:
+        response.headers["Next-Cursor"] = next_cursor
+    return page
+
+
+@router.post("/debts", operation_id="debtCreate", status_code=201, response_model=DebtOut)
+async def debt_create(
+    body: Annotated[DebtCreateIn, Body()], response: Response, svc: Debts, member: Member
+) -> dict:
+    debt, created = await svc.create_debt(member, body)
+    if not created:
+        response.status_code = 200
+    return debt
+
+
+@router.post("/debts/{debt_id}/accept", operation_id="debtAccept", response_model=DebtOut)
+async def debt_accept(debt_id: uuid.UUID, svc: Debts, member: Member) -> dict:
+    return await svc.decide(member, debt_id, "accept")
+
+
+@router.post("/debts/{debt_id}/reject", operation_id="debtReject", response_model=DebtOut)
+async def debt_reject(debt_id: uuid.UUID, svc: Debts, member: Member) -> dict:
+    return await svc.decide(member, debt_id, "reject")
+
+
+@router.post("/debts/{debt_id}/cancel", operation_id="debtCancel", response_model=DebtOut)
+async def debt_cancel(debt_id: uuid.UUID, svc: Debts, member: Member) -> dict:
+    return await svc.decide(member, debt_id, "cancel")

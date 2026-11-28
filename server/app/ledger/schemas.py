@@ -112,6 +112,29 @@ class TransferOut(BaseModel):
     can_cancel: bool
 
 
+class DebtCreateIn(Strict):
+    id: uuid.UUID
+    debtor_person_id: uuid.UUID
+    creditor_person_id: uuid.UUID
+    amount: Money
+    # The characters, and the length after trimming, are judged by the service.
+    note: Annotated[str, Field(min_length=1, max_length=120)] | None = None
+
+
+class DebtOut(BaseModel):
+    id: uuid.UUID
+    debtor_person_id: uuid.UUID
+    creditor_person_id: uuid.UUID
+    amount: int
+    note: str | None
+    status: LedgerStatus
+    created_by_person_id: uuid.UUID
+    created_at: datetime
+    decided_at: datetime | None
+    can_accept: bool
+    can_cancel: bool
+
+
 class PaymentAccountOut(BaseModel):
     payment_card: str | None
     iban: str | None
