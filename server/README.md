@@ -62,6 +62,8 @@ Every value comes from an environment variable, or from a file named by `<VARIAB
 | `OPENDONG_JWT_ISSUER` | no | `iss` claim (default `opendong`) |
 | `OPENDONG_REDIS_URL` | yes | e.g. `redis://:<password>@<redis-host>:6379/0`; rate limits and lockout (see below) |
 | `OPENDONG_TRUSTED_PROXY_HOPS` | no | number of reverse proxies in front of the API (default `0`) |
+| `OPENDONG_CLIENT_IP_HEADER` | no | CDN header that carries the client address (see Client address) |
+| `OPENDONG_CLIENT_IP_HEADER_SOURCES` | with the header | comma-separated CIDRs of the CDN |
 | `OPENDONG_MAIL_BACKEND` | yes | `smtp`, or `console` (only with `OPENDONG_DEBUG=true`, see Mail) |
 | `OPENDONG_SMTP_HOST` | with `smtp` | e.g. `smtp.example.org` |
 | `OPENDONG_SMTP_PORT` | no | default `587` |
@@ -130,6 +132,13 @@ attempts per client IP in 5 minutes.
 number of proxies; the entry that many positions from the **right** of `X-Forwarded-For` is
 used (the left-most entry is client-controlled and never trusted). Make sure the proxy appends
 to, or overwrites, the header and that the API is reachable only through it.
+
+If a CDN sits in front of a proxy that discards the CDN's `X-Forwarded-For`, set
+`OPENDONG_TRUSTED_PROXY_HOPS` so that the address found is the CDN's, and set
+`OPENDONG_CLIENT_IP_HEADER` to the CDN's client-address header with
+`OPENDONG_CLIENT_IP_HEADER_SOURCES` to the CDN's ranges. The header counts only for requests
+from those ranges, and only when it appears once with one IP address. Check that the CDN
+overwrites a value the client sends, and keep the ranges up to date.
 
 The migration `0002_auth` creates `users`, `sessions`, `refresh_tokens` (RLS enabled and forced)
 and four `SECURITY DEFINER` functions used before a user is known. Every request after that

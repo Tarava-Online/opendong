@@ -49,6 +49,10 @@ class Settings(BaseSettings):
     redis_url: SecretStr | None = None
     # Number of reverse proxies in front of the API; 0 ignores X-Forwarded-For.
     trusted_proxy_hops: int = Field(default=0, ge=0, le=8)
+    # Optional: a CDN header with the client address, and the CDN's address ranges (comma-
+    # separated CIDRs) it is accepted from. Both or neither; validated in app.auth.setup.
+    client_ip_header: str | None = None
+    client_ip_header_sources: str | None = None
     # Mail (ADR-0003). `mail_backend` is required at startup: "smtp" or "console" (needs `debug`).
     # Kept as plain strings and validated in app.mail.setup so errors never echo values.
     mail_backend: str | None = None
