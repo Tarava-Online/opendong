@@ -116,12 +116,12 @@ verifies each APK with `apksigner`, rejects the Android debug certificate and wr
 
 **CI.** `.github/workflows/release.yml` runs on a `v*` tag push (builds, then creates a
 GitHub release with the APKs and `SHA256SUMS`) and on manual dispatch (builds and
-uploads the `dongino-release` artifact only). It needs the repository secrets
+uploads the `dongino-release` artifact only). It needs these secrets in the protected
+`release` environment (a maintainer approves each run; only `main` and `v*` tags may use it):
 `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
 `ANDROID_KEY_PASSWORD` and `APP_API_BASE_URL`; `tool/make_release_key.sh` prints the exact
-`gh secret set` commands that load them from the generated files. The build fails early
-if one is empty. When the repository goes public the secrets will move into a protected
-`release` environment (environments need a public repository on the Free plan).
+`gh secret set` commands that load them from the generated files (add `--env release`).
+The build fails early if one is empty.
 
 **Check the fingerprint.** Compare the signer of a downloaded APK with the fingerprint
 published by the maintainers:
