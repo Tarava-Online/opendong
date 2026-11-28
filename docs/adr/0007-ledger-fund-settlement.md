@@ -1,0 +1,469 @@
+# 0007. Ledger, fund, dong engine and settlement
+
+- Status: Accepted (product rules approved 2026-11-28; revised after an independent design
+  review the same day)
+- Date: 2026-11-28
+- Amends: ADR-0005 (reopen, guest accounts, `settled`), ADR-0006 (finalize is no longer final)
+
+## Context
+
+Epic E5 turns the expenses of ADR-0006 into debts: each person's share of an event (the
+"dong"), one running balance per member and group, an optional shared fund held by one member
+(the custodian), debts between two members outside events, payments, and a list of suggested
+transfers that settles everything.
+
+Two shipped rules limit the design. A member who may not see an event (ADR-0005) learns nothing
+about it, admins included. And the service is not the only writer: a service bug or an injected
+statement runs as `opendong_app`, so money rules live in the database (ADR-0006).
+
+A group-wide balance mixes money of events and of people that a given member may not know
+about. Netting must therefore see everything while each caller sees only their own part.
+
+## Decision
+
+### Words and signs
+
+- **Balance** of a member is what the group owes them: positive means they receive, negative
+  means they owe. It excludes their deposit.
+- **Deposit** of a member is their unused money in the fund (never negative).
+- **Cash** is the money the custodian holds (never negative).
+- In the database every journal line has a signed `amount`: debit positive, credit negative.
+  So `balance(u) = -sum(member lines of u)`, `deposit(u) = -sum(deposit lines of u)` and
+  `cash = sum(fund lines)`.
+- Every entry sums to zero, so for a group always `cash = sum(deposit) + sum(balance)`.
+- **Free cash** is `cash - sum(deposit)`, equal to `sum(balance)`: what the fund still owes to
+  creditors. It is never negative.
+
+### Dong engine
+
+A pure function in `server/app/ledger/engine.py`: no database, clock or float. Its behaviour is
+fixed by shared vectors in `contract/test-vectors/dong.json`.
+
+Input: attendances `(person_id, weight, bearer_person_id)` with effective values (ADR-0005),
+guests `(guest_id, weight, mode, sponsor_person_id)`, and the summed payments per payer
+`(person_id, amount)` over the live expenses. At least one attendance; otherwise it is an error.
+
+1. `C` is the sum of the payments.
+2. **Split** (used twice): to split an integer `T >= 0` over participants with weights `w`,
+   `W = sum(w)`, each gets `floor(T * w / W)`; the `T - sum(floors)` units that remain go one
+   each to the largest `(T * w) mod W`, ties by id ascending (the lowercase canonical UUID
+   string).
+3. Split `C` over all attendances and all guests.
+4. The sum of the shares of `shared` guests is split again, once, over the attendances only.
+   `self` and `sponsor` guests take no part of it.
+5. A bearer's **charge** is the final shares of the attendances they bear plus the shares of
+   the guests they sponsor.
+6. A person's event **net** is `paid - charged`, over all payers and bearers.
+7. **Guest dues.** The share of a `self` guest stays inside the event. Guests are taken by id
+   ascending; each guest's share is assigned to the creditor (positive net) with the largest
+   remaining net, ties by id, `min(guest remainder, creditor remainder)` at a time. The
+   positive nets always cover the guest shares. `guest_held(c)` is the total assigned to `c`.
+
+The group ledger receives, per person, `paid`, `charged` and `guest_held`. Their effect on the
+balance is `paid - charged - guest_held`, and these effects sum to zero over the event.
+
+Largest inputs: `C <= 3 * 10^14` and `w <= 1000`, so `C * w` fits a signed 64-bit integer.
+
+There is no second implementation in the app. The app reads the numbers from
+`GET .../events/{event_id}/dong`, which computes them for a `scheduled` event from the live
+values (a preview) and for a `finalized` one from the snapshot.
+
+### Guest dues are not ledger accounts
+
+A `self` guest has no account and nobody could confirm their payments in the group. Putting
+them into netting could also tell a creditor of another event the guest's name. So a guest due
+is a row of `event_guest_dues(id, group_id, event_id, guest_id, creditor_person_id, amount,
+received_at)`. Everyone who sees the event sees the dues. Only the creditor marks one as
+received, or removes the mark. A due is paid in full or not at all in v1. It changes no
+balance and never blocks leaving. This replaces the "event-scoped account" of ADR-0005.
+
+### Journal
+
+- `ledger_entries(id, group_id, kind, event_id, transfer_id, debt_id, reverses_entry_id,
+  actor_person_id, change_txid, created_at)`; `kind` in `event`, `event_reversal`, `cover`,
+  `cover_reversal`, `deposit`, `refund`, `payout`, `payment`, `debt`. `created_at` and
+  `change_txid` (`pg_current_xact_id()`) come from the database; "by this transaction" means
+  the id matches and `created_at = now()`, as for expenses (ADR-0006). `reverses_entry_id` is unique: an entry is reversed at most once.
+- `ledger_lines(id, entry_id, group_id, account, person_id, component, amount)`; `account` in
+  `member`, `deposit`, `fund`, `event`. `member` and `deposit` lines have a `person_id`, the
+  others do not. `component` is `paid`, `charged` or `guest_held` on lines of an event entry
+  and NULL otherwise. `amount <> 0`: a zero share or amount writes no line.
+- **Balanced:** a deferred constraint trigger requires at least two lines per entry and a sum
+  of zero.
+- **Append-only:** triggers refuse `UPDATE` and `DELETE` on both tables for every role, and
+  lines may only be added by the transaction that created the entry. A correction is a new
+  entry.
+- An event entry has, per payer, a `member` credit (`paid`); per bearer a `member` debit
+  (`charged`); per creditor with guest dues a `member` debit (`guest_held`); and for each of
+  these the opposite `event` line, so the `event` account is zero.
+
+### One write door
+
+`opendong_app` gets **no** `INSERT`, `UPDATE` or `DELETE` on any table of this ADR. Every
+write is a `SECURITY DEFINER` function that:
+
+1. reads the caller only from `app_current_user_id()` and `app_current_group_id()` (both
+   empty-safe through `NULLIF`) and requires an active member (`app_current_person_id()`);
+2. locks the group row `FOR NO KEY UPDATE` first, and the event row after it where there is
+   one (the order of ADR-0006), so all ledger writes of a group are serial;
+3. reads balances and states **in later statements**, after the lock, so it judges committed
+   data;
+4. raises `check_violation` with a constant message and an `opendong_` constraint name, which
+   the single handler of ADR-0006 maps to an API error;
+5. has `SET search_path = pg_catalog, public, pg_temp` and `REVOKE ALL ... FROM PUBLIC`.
+
+Internal writers (the event posting without caller checks, used by the backfill; the cover
+step) are never granted to the application.
+
+### Finalize and posting
+
+The service keeps the steps of ADR-0005 (checks, snapshot, status), computes the engine result
+and calls `ledger_post_event(event_id, charges, guest_dues)` in the same transaction. The
+function does not trust its arguments with anything it can derive:
+
+- the event is `finalized` and has no entry that is not reversed; the caller is its organizer
+  or an admin, and `app_can_see_event()` is true;
+- the `paid` lines come from `expense_payers` of the live expenses, never from the caller;
+- each charged person is a snapshot bearer of an attendance or the sponsor of a `sponsor`
+  guest of this event, appears once, with a charge of at least 0;
+- each guest due names a `self` guest of this event and a payer, with a positive amount; the
+  dues of a creditor do not exceed `max(0, paid - charged)`;
+- charges plus guest dues equal the total of the live expenses.
+
+The database does not recompute the weighted split. So a compromised service could distribute
+a total wrongly **among the people already in the event**, but could not invent a payer, a
+total or an outsider. A deferred check on `events` requires that a `finalized` event with live
+expenses has such an entry at commit. An event with no live expense posts nothing.
+
+Finalize needs no acceptance from the people charged (owner decision). They see the result,
+and a mistake is fixed by reopening.
+
+**Events finalized before `0010`** (self-hosted instances on 0.3.0) are posted by the
+migration with a copy of the version 1 engine that lives in the migration (later engine
+changes never alter a replay; a test runs the shared vectors against the copy) and the same
+internal writer, without fund cover. A payer or
+bearer who has left since then keeps that balance. An upgrade test starts from a database with
+a finalized event that has expenses.
+
+### Fund
+
+**Custodian.** `groups.custodian_person_id` (ADR-0004). While cash is not zero or a fund
+transfer is pending, the application cannot change it directly (409 `custodian_has_cash` or
+`pending_fund_transfers`). The guard is a deferred `SECURITY DEFINER` constraint trigger (an
+invoker trigger would see only the caller's own journal lines and so no cash). At commit it
+allows a change only when cash is zero and nothing is pending, or inside the offer-accept
+function (the statement runs as the owner), or when the old custodian's `users.deleted_at` is
+set. With cash and nothing pending, an admin creates an **offer** (`fund_custodian_offers`,
+one per group), and only the offered member accepts it, which moves the role. Accepting
+checks again, after the group lock, that no fund transfer is pending (409
+`pending_fund_transfers`). The old custodian keeps the right to read the fund
+transfers recorded under their name. A custodian with cash cannot leave or be removed. Without
+a custodian no deposit, refund or payout can be recorded (409 `no_custodian`).
+
+**Fund first.** A member's deposit pays their debt from events automatically:
+
+```
+personal(u) = the effect of accepted personal debts on balance(u)
+paid_net(u) = confirmed payments sent by u minus confirmed payments received by u
+open_pd(u)  = min(0, personal(u) + max(0, paid_net(u)))      -- personal debt not yet paid
+due(u)      = max(0, -(balance(u) - open_pd(u)))
+cover(u)    = min(deposit(u) - pending refunds of u, due(u))
+```
+
+Example: u owes 100 personally and 50 from an event and pays 100 directly. The payment goes
+against the personal debt first, so 50 of event debt remains and can be covered.
+
+A positive `cover(u)` posts a `cover` entry: debit `deposit` of u, credit `member` of u. It
+runs (a) at finalize, for every person in the event entry, and the entry records the event;
+(b) when a deposit of u is confirmed, and (c) when a pending refund of u is rejected or
+cancelled; (b) and (c) record no event. `due` is never larger than the net debt and never
+includes an unpaid personal debt. A direct payment counts against personal debts first,
+because it is not allocated.
+
+The result is free cash: the fund now owes it to creditors, and the settlement plan lists
+"fund to creditor" transfers first.
+
+### Transfers
+
+One table, `ledger_transfers(id, group_id, kind, from_person_id, to_person_id,
+custodian_person_id, amount, note, status, created_by_person_id, create_hash, created_at,
+decided_at)`. The primary key is `(group_id, id)`.
+
+| kind | money moves | confirmer | entry when confirmed (debit / credit) |
+| --- | --- | --- | --- |
+| `payment` | member to member | the receiver | `member` receiver / `member` sender |
+| `deposit` | member to fund | the custodian | `fund` / `deposit` of the member |
+| `refund` | fund to member, from their deposit | the member | `deposit` of the member / `fund` |
+| `payout` | fund to member, from their balance | the member | `member` receiver / `fund` |
+
+Note the signs: a payment of `X` from a to b raises `balance(a)` by `X` and lowers
+`balance(b)` by `X`, so the receiver's line is the debit.
+
+- The creator is one of the two sides. A fund side is the current custodian. A `refund` and a
+  `payout` are created by the custodian only. If the creator is the confirmer, the transfer is
+  confirmed at once; otherwise it is `pending`.
+- The confirmer of a `deposit` is the recorded `custodian_person_id`, and only while that
+  person still holds the role.
+- `pending` goes to `confirmed` or `rejected` (by the confirmer) or `cancelled` (by the
+  creator). The three are final. There is no reversal: a wrong confirmation is corrected by a
+  debt that the receiver enters as debtor, a wrong deposit by a refund, a wrong refund by a
+  new deposit.
+- Both sides of a `payment` are members with an account, and different people; the creator is
+  always active. Any amount in range is allowed (see the plan for how pending ones count).
+- **A side that is no longer active** (it left, or deleted the account) can confirm nothing.
+  So (owner decision 2026-11-28) a transfer recorded by the active side with such a person is
+  `confirmed` at once: the receiver records "I received", the payer records "I paid", and the
+  custodian records a refund of that person's deposit or a payout of their credit (the only
+  way to move money to them). `created_by_person_id` shows who stated it. The usual amount
+  limits of fund kinds apply. Nothing is written off. A side can only become inactive with
+  pending items through account deletion, which cancels them (below).
+- **Reservations.** A pending refund reserves part of the deposit (cover cannot use it); a
+  new refund needs `amount <= deposit - pending refunds`. A pending payout reserves free
+  cash and the receiver's credit; a new payout needs `amount <= balance(receiver) - pending
+  payouts to the receiver` and `amount <= free cash - pending payouts`. At confirmation only the invariants are checked again (`deposit >= 0`, `free cash
+  >= 0`, `cash >= 0`; 409 `fund_insufficient`), because the money has already changed hands.
+- If the custodian is also the member of a fund transfer, they are creator and confirmer.
+
+### Personal debts
+
+`ledger_debts(id, group_id, debtor_person_id, creditor_person_id, amount, note, status,
+created_by_person_id, create_hash, created_at, decided_at)`, primary key `(group_id, id)`.
+Both people are active when it is created. Entered by the debtor it is `accepted` at once. Entered by the creditor it is `pending` until
+the debtor accepts or rejects it; the creditor may cancel it while pending. An accepted debt
+posts `member` debtor / `member` creditor. It is never edited or deleted; the opposite debt,
+entered by the former creditor as debtor, undoes it. Only the two people can read it.
+
+### Reopen
+
+The organizer, or an admin who can see the event, may return a `finalized` event to
+`scheduled` (`ledger_reopen_event`). In one transaction it writes reversals of the event entry
+and of the `cover` entries made at that finalize, deletes the guest dues, clears
+`finalized_at` and the attendance snapshot, and sets the status. Expenses become editable
+again, and a later finalize posts anew. Order inside the function: checks on people and
+guest dues; reversal entries; status to `scheduled`; then the snapshot is cleared (the child
+guard refuses attendee updates while finalized); then the cover step runs for every person in
+the reversed entries; the fund condition is checked **last**. So if a payout already used the
+covered money, the members who now owe it can first pay it back as a deposit; the cover step
+of the reopen takes it and the reopen goes through. It is refused when:
+
+| condition | error |
+| --- | --- |
+| the organizer, an attendee, a bearer override, a sponsor, or anyone with a line in a reversed entry is no longer an active member or person of the group, or their account is deleted | 409 `member_left` |
+| a guest due is marked received (the creditor removes the mark first) | 409 `guest_due_received` |
+| after the reversal, free cash minus pending payouts would be negative, or cash would not cover the restored deposits | 409 `fund_insufficient` |
+| the group already has 500 draft or scheduled events | 409 `limit_reached` |
+
+Covers made by later deposits stay. If they paid a debt that the reversal removes, that member
+becomes a creditor and the fund pays them back.
+
+`events_guard()` allows `finalized -> scheduled` only when the statement runs as the owner
+and an `event_reversal` entry for that event was written by this transaction. The application
+role cannot do it with a plain `UPDATE`, which a test proves. `finalized -> settled` stays
+removed, and `settled` is not used in v1 (owner decision): "paid" is something the app shows
+from balances, not a stored state.
+
+`0010` also closes two gaps left by `0007`: on `INSERT` the database refuses lifecycle
+timestamps of the caller, and `cancelled_at` comes from the database clock.
+
+### Settlement plan
+
+A pure function with vectors in `contract/test-vectors/settlement.json`. Input: the balance of
+each member and the free cash `F` (what the fund pays out), with `sum(balances) = F`.
+
+Before the call, pending items are applied so that nobody is told to pay twice, but a pending
+item can only **shrink** what is open and never creates new debt or credit. Oldest first
+(`created_at`, id):
+
+- a pending `payment` counts as `min(amount, remaining debt of the sender, remaining credit
+  of the receiver)`, never below 0. So an unconfirmed claim cannot make its sender a creditor,
+  redirect other people's payments or reveal cards;
+- a pending `payout` counts as `min(amount, remaining credit of the receiver, remaining F)`;
+- a pending `deposit` counts as the cover it would cause: `min(amount, due)` raises the
+  member's balance and `F`. The plan may then list a fund payment that the custodian can
+  record only after confirming the deposit.
+
+The same adjusted balances are used by `app_settlement_inputs()` and the payee check. People
+with a non-zero balance are included whether or not they are still active. In step 1 the fund
+pays active creditors first, then inactive ones. Output: transfers `(from, to, amount)`.
+
+1. The fund pays creditors, active ones first, then largest first (ties by id), until `F` is
+   used.
+2. **Exact pairs:** debtors by debt descending (ties by id); each is matched with the
+   lowest-id creditor of exactly that amount, if there is one.
+3. **Greedy:** the largest debtor pays the largest creditor (ties by id) the smaller of the
+   two amounts, until all are zero.
+
+Each step settles at least one party and the last settles two, so there are at most `n - 1`
+transfers for `n` parties with a non-zero amount, the fund included. The fund never receives,
+nobody pays someone on the same side, and the same input gives the same output. A suggestion
+is not binding: any payment moves the balances and the plan is computed again.
+
+A person who left or deleted their account with an open balance stays in the netting (a
+deleted account is shown as "deleted member"). The active side settles with them by the rule
+for inactive sides above.
+
+### Who sees what
+
+| data | the member | custodian | admin | other members |
+| --- | --- | --- | --- | --- |
+| own balance, deposit, journal lines | yes | own | own | no |
+| plan transfers they pay or receive | yes | own, and all fund payouts | own | no |
+| cash, free cash, each member's deposit, pending fund transfers | no | yes | no | no |
+| balances of other members, the whole plan | no | no | no | no |
+| a payment (transfer) | its two sides | its two sides; fund transfers as custodian | no extra | no |
+| a personal debt | its two sides | no extra | no extra | no |
+| dong table and guest dues of an event | whoever sees the event (ADR-0005) | no extra | no extra | no |
+| who the custodian is | all active members | | | |
+
+**Enforcement.** Row-level security is the narrow rule "own rows": `ledger_lines` where
+`person_id = app_current_person_id()`; `ledger_entries` where such a line exists (the lines
+policy never reads entries, so there is no recursion); `ledger_transfers` where the caller is
+`from`, `to` or `custodian_person_id`, or is the current custodian and the kind is a fund
+kind; `ledger_debts` where the caller is debtor or creditor; `event_guest_dues` where
+`app_can_see_event(event_id)`. Every policy also has `group_id = app_current_group_id()` and
+the membership test. All tables have `FORCE ROW LEVEL SECURITY` and the owner policy.
+
+Everything that crosses people goes through definer functions with a fixed column list:
+
+| function | returns | limit enforced inside |
+| --- | --- | --- |
+| `app_settlement_inputs()` | per person: balance with pending transfers applied; free cash | active member of the bound group |
+| `app_fund_overview()` | cash, free cash, deposits per person | caller is the current custodian, else nothing |
+| `app_payee_account(person_id)` | card and IBAN | see below |
+| `app_member_open_state(person_id)` | one boolean: balance, deposit, pending item or custodian cash | the person themself, or an admin |
+
+The fund overview carries totals and deposits only: no movement list and no event id or name. A journal line returned to its owner carries the event's name only when
+`app_can_see_event()` is true for them (after a reopen a former bearer may have lost sight).
+
+`app_settlement_inputs()` returns all balances of the group to the application role, because
+the plan is computed in the service. The row filter that gives a caller only their own
+transfers is therefore **in the service**; this is the one place where privacy does not rest
+on the database, and it gets its own tests. Computing the plan in SQL was rejected (below).
+
+### Payment accounts (DONG-37)
+
+A member's card and IBAN are shown (a) to a member whom the **current plan** tells to pay
+them, inside that plan transfer (this includes the custodian for a fund-to-member transfer
+of the plan), and (b) for the custodian's own account, to every active member of the group,
+for deposits. The service applies the plan rule. `app_payee_account()` additionally
+requires, in the database, one of: the target is the custodian; the caller's balance is
+negative and the target's is positive; or the caller is the current custodian, the target's
+balance is positive and free cash minus pending payouts is positive (all with pending items
+applied). Both are active members of the bound group. It never returns a deleted account's data.
+
+### Leaving, removal, account deletion
+
+A member has an **open state** when their balance or deposit is not zero, they are a side of a
+pending transfer or debt, they are offered the custodian role, or they are the custodian and
+cash is not zero. Leaving or removal with an open state is 409 `open_balance` (409
+`custodian_has_cash` for the custodian's cash), enforced by a trigger on `group_people`. A
+removing admin learns only that something is open. The trigger is a deferred `SECURITY
+DEFINER` constraint trigger, so it judges all rows at commit.
+
+Account deletion with an open state in any group is 409 `balance_not_zero` unless
+`confirm_balance` is true (the field of 0.1.0; the service decides). Today the service leaves
+all groups first and sets `users.deleted_at` afterwards, and clears the custodian before
+`left_at`; because both guards are deferred, they see `deleted_at` at commit and let this
+path through. Before `left_at` is set (afterwards the person can call nothing), a deletion
+calls `ledger_release_deleted_member()`, which cancels the pending transfers (also those the
+person holds as custodian), debts and offers of the person; the deferred guard makes sure it
+is only effective in a transaction that also deletes the account. A leave or removal needs no
+such step, because a pending item is part of the open state and blocks it. Their journal lines stay and
+are shown as "deleted member". If they held the fund, the group is left without a custodian
+and cash stays in the journal until an admin offers the role and it is accepted (until then
+no fund transfer can be recorded). The payer
+rules of ADR-0006 are unchanged and still come first.
+
+### Limits and errors
+
+Amounts are 1..1,000,000,000,000 toman. Notes are optional, 1..120 characters, cleaned like
+display names. A user creates at most 100 transfers and debts per hour (429, replays count)
+and has at most 50 pending items created by them in a group (409 `limit_reached`). Creates are
+idempotent by a client UUID as for expenses (200 on an exact replay by the same creator, else
+409 `id_conflict`).
+
+| status | code | meaning |
+| --- | --- | --- |
+| 400 | `invalid_party` | wrong sides for the kind, same person, not an eligible member, or the caller is not a side |
+| 403 | `not_confirmer`, `not_creator`, `not_creditor`, `not_debtor` | the action belongs to someone else |
+| 403 | `not_custodian` | refund or payout by someone other than the custodian |
+| 403 | `not_offered` | accepting an offer made to someone else |
+| 409 | `invalid_transition` | an offer while the fund holds no cash |
+| 403 | `not_admin` | reopen or custodian offer without the right |
+| 404 | `not_found` | unknown or not visible |
+| 409 | `not_pending` | the transfer, debt or offer is already decided |
+| 409 | `id_conflict` | a used id and not an exact replay |
+| 409 | `no_custodian`, `custodian_has_cash`, `pending_fund_transfers`, `fund_insufficient` | fund rules |
+| 409 | `member_left`, `guest_due_received`, `not_finalized` | reopen |
+| 409 | `open_balance`, `balance_not_zero` | leave, removal, account deletion |
+| 409 | `limit_reached` | a count limit |
+
+### Export
+
+`GET /v1/me/export` gains `ledger_lines`, `transfers` and `debts`: the caller's own side
+(group, kind, amount, direction, status, times, and the note when the caller wrote it), for
+all their memberships, without any other person's id or name.
+
+### Migrations
+
+| Migration | Content |
+| --- | --- |
+| `0010_ledger` | journal, guest dues, event posting, reopen, guard changes, lifecycle timestamps, backfill |
+| `0011_fund` | transfers (fund kinds), cover, custodian offer and guard, fund overview, fund checks in reopen |
+| `0012_debts_payments` | personal debts, `payment` transfers |
+| `0013_settlement_access` | settlement inputs, payee account, open-state guards, export functions |
+
+Every downgrade refuses while the data it would drop exists. They are rolled out together.
+The server version and contract become 0.4.0 with the change that serves the last route.
+
+### Tests
+
+Property tests: every split sums to its total; every event entry and the whole journal sum to
+zero; `cash = sum(deposit) + sum(balance)` and free cash `>= 0` after any sequence of
+operations; applying the whole plan zeroes all balances and free cash; at most `n - 1`
+transfers. Golden vectors are synthetic for now. Vectors that reproduce the owner's
+spreadsheet are required before the epic is done.
+
+Database tests run as `opendong_app`: no direct write on any ledger table; empty session
+settings return nothing; a second group, a non-attending member, an admin and the custodian
+each see exactly the matrix above; an IDOR test for every route; concurrent confirmations and
+a reopen racing a payout.
+
+## Consequences
+
+- Balances are always derived from an append-only journal; any number can be explained line
+  by line to its owner.
+- A member may be told to pay someone they never shared an event with, and learns from it that
+  this person is owed at least that much. Over time the changing plan of a member reveals
+  something about others' balances. Accepted (owner decision, group-wide netting).
+- The custodian sees every deposit and every amount the fund owes. A deposit that drops
+  through cover tells them an event was probably finalized with that person in it.
+- Fund errors reveal a little: `custodian_has_cash` and `pending_fund_transfers` tell an admin
+  that the fund is in use, and a reopen refused with `fund_insufficient` tells the organizer
+  that the fund cannot restore the deposits. Only the custodian creates refunds and payouts, so
+  other members cannot probe the amounts.
+- An admin can offer the custodian role to themself while another member holds cash, and so
+  gain the fund view, without the old custodian agreeing. Accepted: the handover of real money
+  happens outside the app, and the offer is visible to members.
+- Naming a member as payer or bearer still needs no consent; now it also moves balances at
+  finalize. Reopen is the remedy.
+- Leaving a group now needs a zero balance, so one member's open item can delay another's
+  leaving until it is confirmed, rejected or cancelled.
+
+## Alternatives considered
+
+- **Netting per event:** nothing crosses events, but friends would make many more transfers
+  and the fund could not be shared.
+- **Every member sees all balances** (common in similar apps): simplest, and it breaks
+  ADR-0005 and the privacy of personal debts.
+- **Ledger accounts for `self` guests:** would let netting name a guest to people outside the
+  event, and nobody could confirm for the guest.
+- **Settlement in SQL, returning only the caller's rows:** keeps the filter in the database,
+  but puts the algorithm in `plpgsql` where its vectors and property tests are much harder.
+- **The application inserts journal rows under RLS:** a policy cannot check that a set of
+  rows is balanced and correct; one write door per operation can.
+- **Reversal of confirmed transfers:** another state and its abuse cases; the opposite debt
+  already corrects a mistake with the right person's consent.
+- **No reopen, corrections by personal debts:** one wrong weight would need many manual debts.
+- **A Dart copy of the engine:** two implementations of money rules, while the app is online
+  only for expenses.

@@ -209,10 +209,12 @@ MVP = E0–E6 + E13 subset (usable for a real gathering). Then E8, E9, E7, E10, 
 
 ## 8. Open decisions (recommended answer first)
 
-- D4 Settlement scope: net across the whole group ledger, per-event dong shown as breakdown. (alt: settle each event separately)
-- D5 Payment confirmation: recipient confirms; creditor-entered personal debts need debtor acceptance.
 - D9 Chat encryption: TLS + encryption at rest in v1; end-to-end encryption later.
 - D10 Distribution: GitHub Releases + F-Droid (`foss`) + Bazaar/Myket; Google Play later (SMS policy).
 
 Decided: repo and GitHub org `opendong`; product name دونگینو / Dongino; CI on GitHub Actions.
+Decided 2026-11-28 (ADR-0007): D4 netting across the whole group ledger, each member sees only
+their own part; D5 the receiver confirms a payment, and a creditor-entered personal debt needs
+the debtor's acceptance. Where section 5 and ADR-0007 differ, the ADR wins.
+
 Decided 2026-11-24: D1 applicationId `io.github.opendong.dongino` for both flavors (debug builds add the `.debug` suffix); D2 licence AGPL-3.0-or-later for the whole monorepo; D6 flavors `foss` + `play`, push per flavor: UnifiedPush (ntfy) in `foss`, FCM in `play`.

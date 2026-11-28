@@ -20,7 +20,8 @@ info:
     Auth design: docs/adr/0002-auth-without-sms.md, password reset by email:
     docs/adr/0003-email-recovery.md. Groups: docs/adr/0004-groups-households-invites.md.
     Events, attendance and lifecycle: docs/adr/0005-events-attendance-lifecycle.md.
-    Expenses and receipts: docs/adr/0006-expenses-receipts.md.
+    Expenses and receipts: docs/adr/0006-expenses-receipts.md. Ledger, fund and settlement:
+    docs/adr/0007-ledger-fund-settlement.md.
 servers:
   - url: https://api.example.org
 tags:
@@ -35,6 +36,8 @@ tags:
     description: Events, attendees, guests and the lifecycle draft, scheduled, finalized, cancelled (ADR-0005).
   - name: expenses
     description: Expenses of an event, their payers, line items, receipts and history (ADR-0006). Since 0.3.0.
+  - name: ledger
+    description: Dong shares, balances, fund, payments, personal debts and settlement (ADR-0007). Since 0.4.0.
 paths:
   /healthz:
     get:
@@ -543,6 +546,8 @@ paths:
         who is a payer of a live (not deleted) expense in a draft or scheduled event of any
         group gets 409 `member_is_payer` and nothing is changed; `confirm_balance` does not
         override it.
+        Since 0.4.0 an open state in any group (ADR-0007) answers 409 `balance_not_zero` unless
+        `confirm_balance` is true.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -679,6 +684,8 @@ paths:
       description: |
         Only the fields present change. `custodian_person_id` must be an active member
         (not a dependent) of this group, or null.
+        Since 0.4.0: while the fund holds cash or a fund transfer is pending, the custodian cannot be
+        changed here (409 `custodian_has_cash` or `pending_fund_transfers`; use the offer, ADR-0007).
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -718,6 +725,8 @@ paths:
         answers 409 `balance_not_zero`. Since 0.3.0 a payer of a live (not deleted) expense
         in a draft or scheduled event gets 409 `member_is_payer`; the expense must be edited
         or deleted, or the event finalized, first.
+        Since 0.4.0: 409 `open_balance` while the caller has a balance, a deposit, a pending transfer
+        or debt or a custodian offer, and 409 `custodian_has_cash` while they hold the fund.
       security: [{ bearerAuth: [] }]
       responses:
         "204": { description: Left. }
@@ -881,6 +890,8 @@ paths:
         `balance_not_zero`. Since 0.3.0 removing a member who is a payer of a live expense in
         a draft or scheduled event answers 409 `member_is_payer`, also when the admin cannot
         see that event. Dependents are never payers.
+        Since 0.4.0: removing a member with an open state answers 409 `open_balance` or
+        `custodian_has_cash` (ADR-0007).
       security: [{ bearerAuth: [] }]
       responses:
         "204": { description: Removed. }
@@ -1293,8 +1304,9 @@ paths:
         `no_attendees` without at least one attendee; 409 `invalid_bearer` or `invalid_sponsor`
         when an effective bearer or a sponsor is no longer an eligible active member (fix it,
         then retry). Since 0.3.0 finalizing locks the event's expenses and receipts (they
-        become read-only) and the database checks these preconditions too. From E5 on the same
-        transaction posts to the ledger. Irreversible in v1.
+        become read-only) and the database checks these preconditions too. Since 0.4.0 the same
+        transaction posts the shares to the ledger and uses deposits to cover them; `eventReopen`
+        reverses it (ADR-0007).
       security: [{ bearerAuth: [] }]
       responses:
         "200":
@@ -1834,8 +1846,553 @@ paths:
         "409": { $ref: "#/components/responses/NotEditable" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
+  /v1/groups/{group_id}/events/{event_id}/dong:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/EventId"
+    get:
+      operationId: eventDong
+      tags: [ledger]
+      x-opendong-status: planned
+      x-opendong-since: "0.4.0"
+      summary: Each person's share of the event (any viewer)
+      description: |
+        For a `scheduled` event a preview from the live weights, bearers and expenses
+        (`preview` true); for a `finalized` event the result from the snapshot. Computed by the
+        server only (ADR-0007). 409 `no_attendees` without an attendee; 409 `invalid_transition`
+        for a draft or cancelled event.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Shares, bearer totals and guest dues.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EventDong" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/EventNotFound" }
+        "409": { $ref: "#/components/responses/LedgerConflict" }
+  /v1/groups/{group_id}/events/{event_id}/reopen:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/EventId"
+    post:
+      operationId: eventReopen
+      tags: [ledger]
+      x-opendong-status: planned
+      x-opendong-since: "0.4.0"
+      summary: Return a finalized event to scheduled and reverse its ledger entries
+      description: |
+        Organizer or admin who can see the event. Reverses the event entry and the fund cover
+        made at that finalize, removes the guest dues and the snapshot. 409 `not_finalized`,
+        `member_left`, `guest_due_received`, `fund_insufficient` or `limit_reached`.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: The event, `scheduled` again.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EventDetail" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/NotAdmin" }
+        "404": { $ref: "#/components/responses/EventNotFound" }
+        "409": { $ref: "#/components/responses/LedgerConflict" }
+  /v1/groups/{group_id}/events/{event_id}/guest-dues/{due_id}/received:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/EventId"
+      - $ref: "#/components/parameters/DueId"
+    put:
+      operationId: guestDueMarkReceived
+      tags: [ledger]
+      x-opendong-status: planned
+      x-opendong-since: "0.4.0"
+      summary: The creditor marks a guest due as received (idempotent)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: The due.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GuestDue" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/LedgerForbidden" }
+        "404": { $ref: "#/components/responses/EventNotFound" }
+    delete:
+      operationId: guestDueUnmarkReceived
+      tags: [ledger]
+      x-opendong-status: planned
+      x-opendong-since: "0.4.0"
+      summary: The creditor removes the received mark (idempotent)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: The due.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GuestDue" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/LedgerForbidden" }
+        "404": { $ref: "#/components/responses/EventNotFound" }
+  /v1/groups/{group_id}/ledger/me:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+    get:
+      operationId: ledgerMine
+      tags: [ledger]
+      x-opendong-status: planned
+      x-opendong-since: "0.4.0"
+      summary: The caller's own balance and deposit
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Own totals.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MyBalance" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
+  /v1/groups/{group_id}/ledger/me/entries:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+    get:
+      operationId: ledgerMyEntries
+      tags: [ledger]
+      x-opendong-status: planned
+      x-opendong-since: "0.4.0"
+      summary: The caller's own journal lines, newest first
+      description: |
+        Paged with the opaque `Next-Cursor` header, as the event list. `event` is null when the
+        line has no event or the caller may no longer see it.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: cursor
+          in: query
+          required: false
+          schema: { type: string, maxLength: 200 }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 30 }
+      responses:
+        "200":
+          description: A page of lines.
+          headers:
+            Next-Cursor:
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/MyLedgerLine" }
+        "400": { $ref: "#/components/responses/BadInput" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /v1/groups/{group_id}/settlement:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+    get:
+      operationId: settlementMine
+      tags: [ledger]
+      x-opendong-status: planned
+      x-opendong-since: "0.4.0"
+      summary: The suggested transfers that concern the caller
+      description: |
+        Only transfers the caller pays or receives; the current custodian also gets all
+        transfers paid by the fund. Pending payments and payouts count as done. A transfer the
+        caller pays to a member carries that member's card and IBAN in `payee_account`.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Own balance and transfers.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MySettlement" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
+  /v1/groups/{group_id}/fund:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+    get:
+      operationId: fundGet
+      tags: [ledger]
+      x-opendong-status: planned
+      x-opendong-since: "0.4.0"
+      summary: The group's fund as the caller may see it
+      description: |
+        Every active member gets the custodian, their card and IBAN, the caller's own deposit
+        and any custodian offer. `overview` (cash, free cash, deposits) is set for the current
+        custodian only and null for everyone else, admins included.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: The fund.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Fund" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
+  /v1/groups/{group_id}/fund/custodian-offer:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+    put:
+      operationId: custodianOfferPut
+      tags: [ledger]
+      x-opendong-status: planned
+      x-opendong-since: "0.4.0"
+      summary: Offer the custodian role while the fund holds money (admins only)
+      description: |
+        Replaces an earlier offer. 409 `pending_fund_transfers` while a fund transfer is
+        pending. Without cash set the custodian with `groupUpdate` instead (409 `invalid_transition`).
+        An offer is visible to every active member (`offered_person_id`).
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [person_id]
+              additionalProperties: false
+              properties:
+                person_id: { type: string, format: uuid }
+      responses:
+        "200":
+          description: The fund with the offer.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Fund" }
+        "400": { $ref: "#/components/responses/BadInput" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/NotAdmin" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
+        "409": { $ref: "#/components/responses/LedgerConflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    delete:
+      operationId: custodianOfferDelete
+      tags: [ledger]
+      x-opendong-status: planned
+      x-opendong-since: "0.4.0"
+      summary: Withdraw (admin) or decline (offered member) the offer
+      security: [{ bearerAuth: [] }]
+      responses:
+        "204": { description: No offer remains. }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/NotAdmin" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
+  /v1/groups/{group_id}/fund/custodian-offer/accept:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+    post:
+      operationId: custodianOfferAccept
+      tags: [ledger]
+      x-opendong-status: planned
+      x-opendong-since: "0.4.0"
+      summary: The offered member takes over the fund
+      description: |
+        403 `not_offered` for anyone else; 404 without an offer; 409 `pending_fund_transfers`.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: The fund, with the caller as custodian.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Fund" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/LedgerForbidden" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
+        "409": { $ref: "#/components/responses/LedgerConflict" }
+  /v1/groups/{group_id}/transfers:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+    get:
+      operationId: transfersList
+      tags: [ledger]
+      x-opendong-status: planned
+      x-opendong-since: "0.4.0"
+      summary: Payments and fund transfers the caller may see, newest first
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/LedgerStatus" }
+        - name: cursor
+          in: query
+          required: false
+          schema: { type: string, maxLength: 200 }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 30 }
+      responses:
+        "200":
+          description: A page of transfers.
+          headers:
+            Next-Cursor:
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Transfer" }
+        "400": { $ref: "#/components/responses/BadInput" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    post:
+      operationId: transferCreate
+      tags: [ledger]
+      x-opendong-status: planned
+      x-opendong-since: "0.4.0"
+      summary: Record a payment, deposit, refund or payout (idempotent by the client's id)
+      description: |
+        The caller must be one of the two sides; for fund kinds the fund side is the current
+        custodian. `payment`: `from_person_id` and `to_person_id`. `deposit`:
+        `from_person_id` only. `refund` and `payout`: `to_person_id` only, by the custodian only
+        (403 `not_custodian`). When the other side is no longer an active member, or the caller is
+        the confirmer (receiver of a payment, custodian of a deposit, receiving member of a
+        refund or payout) the transfer is `confirmed` at once. An exact replay by the creator
+        answers 200; another use of the id answers 409 `id_conflict`.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TransferCreate" }
+      responses:
+        "200":
+          description: Replay.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Transfer" }
+        "201":
+          description: Recorded.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Transfer" }
+        "400": { $ref: "#/components/responses/BadInput" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
+        "409": { $ref: "#/components/responses/LedgerConflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/groups/{group_id}/transfers/{transfer_id}/confirm:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/TransferId"
+    post:
+      operationId: transferConfirm
+      tags: [ledger]
+      x-opendong-status: planned
+      x-opendong-since: "0.4.0"
+      summary: The confirmer confirms a pending transfer
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Confirmed (also when it already was).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Transfer" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/LedgerForbidden" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
+        "409": { $ref: "#/components/responses/LedgerConflict" }
+  /v1/groups/{group_id}/transfers/{transfer_id}/reject:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/TransferId"
+    post:
+      operationId: transferReject
+      tags: [ledger]
+      x-opendong-status: planned
+      x-opendong-since: "0.4.0"
+      summary: The confirmer rejects a pending transfer
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Rejected (also when it already was).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Transfer" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/LedgerForbidden" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
+        "409": { $ref: "#/components/responses/LedgerConflict" }
+  /v1/groups/{group_id}/transfers/{transfer_id}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/TransferId"
+    post:
+      operationId: transferCancel
+      tags: [ledger]
+      x-opendong-status: planned
+      x-opendong-since: "0.4.0"
+      summary: The creator withdraws a pending transfer
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Cancelled (also when it already was).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Transfer" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/LedgerForbidden" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
+        "409": { $ref: "#/components/responses/LedgerConflict" }
+  /v1/groups/{group_id}/debts:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+    get:
+      operationId: debtsList
+      tags: [ledger]
+      x-opendong-status: planned
+      x-opendong-since: "0.4.0"
+      summary: Personal debts where the caller is debtor or creditor, newest first
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/LedgerStatus" }
+        - name: cursor
+          in: query
+          required: false
+          schema: { type: string, maxLength: 200 }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 30 }
+      responses:
+        "200":
+          description: A page of debts. An accepted debt has status `confirmed`.
+          headers:
+            Next-Cursor:
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Debt" }
+        "400": { $ref: "#/components/responses/BadInput" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    post:
+      operationId: debtCreate
+      tags: [ledger]
+      x-opendong-status: planned
+      x-opendong-since: "0.4.0"
+      summary: Record a personal debt (idempotent by the client's id)
+      description: |
+        The caller is the debtor (confirmed at once) or the creditor (pending until the debtor
+        accepts).
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DebtCreate" }
+      responses:
+        "200":
+          description: Replay.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Debt" }
+        "201":
+          description: Recorded.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Debt" }
+        "400": { $ref: "#/components/responses/BadInput" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
+        "409": { $ref: "#/components/responses/LedgerConflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/groups/{group_id}/debts/{debt_id}/accept:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/DebtId"
+    post:
+      operationId: debtAccept
+      tags: [ledger]
+      x-opendong-status: planned
+      x-opendong-since: "0.4.0"
+      summary: The debtor accepts a pending debt
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Confirmed (also when it already was).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Debt" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/LedgerForbidden" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
+        "409": { $ref: "#/components/responses/LedgerConflict" }
+  /v1/groups/{group_id}/debts/{debt_id}/reject:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/DebtId"
+    post:
+      operationId: debtReject
+      tags: [ledger]
+      x-opendong-status: planned
+      x-opendong-since: "0.4.0"
+      summary: The debtor rejects a pending debt
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Rejected (also when it already was).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Debt" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/LedgerForbidden" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
+        "409": { $ref: "#/components/responses/LedgerConflict" }
+  /v1/groups/{group_id}/debts/{debt_id}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/DebtId"
+    post:
+      operationId: debtCancel
+      tags: [ledger]
+      x-opendong-status: planned
+      x-opendong-since: "0.4.0"
+      summary: The creditor withdraws a pending debt
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Cancelled (also when it already was).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Debt" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/LedgerForbidden" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
+        "409": { $ref: "#/components/responses/LedgerConflict" }
+
 components:
   parameters:
+    DueId:
+      name: due_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    TransferId:
+      name: transfer_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    DebtId:
+      name: debt_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     GroupId:
       name: group_id
       in: path
@@ -2217,6 +2774,7 @@ components:
       description: What the caller may do now, so the app need not repeat the rules. Never a security check; the server enforces every rule again.
       required: [can_manage, can_edit, can_publish, can_cancel, can_finalize, can_delete]
       properties:
+        can_reopen: { type: boolean, description: "Since 0.4.0 (optional until served)." }
         can_manage:
           type: boolean
           description: The caller is the organizer or an admin (who can see the event); status not considered.
@@ -2657,8 +3215,295 @@ components:
           description: Since 0.3.0. One entry per expense change the user made.
           type: array
           items: { $ref: "#/components/schemas/ExportExpenseEntry" }
+        ledger_lines:
+          description: Since 0.4.0. The user's own journal lines in every membership.
+          type: array
+          items: { $ref: "#/components/schemas/ExportLedgerLine" }
+        transfers:
+          description: Since 0.4.0. Transfers the user was a side of, without the other side.
+          type: array
+          items: { $ref: "#/components/schemas/ExportTransfer" }
+        debts:
+          description: Since 0.4.0. Personal debts of the user, without the other person.
+          type: array
+          items: { $ref: "#/components/schemas/ExportDebt" }
+
+    # ---- ledger (ADR-0007). Balance: positive = the group owes this person. ----
+    SignedToman:
+      type: integer
+      format: int64
+      description: Whole toman; the sign is explained where it is used.
+    Toman:
+      type: integer
+      format: int64
+      minimum: 0
+    LedgerNote:
+      type: [string, "null"]
+      minLength: 1
+      maxLength: 120
+    LedgerStatus:
+      type: string
+      enum: [pending, confirmed, rejected, cancelled]
+    TransferKind:
+      type: string
+      enum: [payment, deposit, refund, payout]
+    PaymentAccount:
+      type: object
+      required: [payment_card, iban]
+      properties:
+        payment_card: { type: [string, "null"] }
+        iban: { type: [string, "null"] }
+    DongParticipant:
+      type: object
+      required: [kind, id, weight_permille, bearer_person_id, guest_mode, share]
+      properties:
+        kind: { type: string, enum: [attendee, guest] }
+        id:
+          type: string
+          format: uuid
+          description: The person id of an attendance, or the guest id. Names come from the event.
+        weight_permille: { $ref: "#/components/schemas/WeightPermille" }
+        bearer_person_id:
+          type: [string, "null"]
+          format: uuid
+          description: Who pays this share; null for a `self` or `shared` guest.
+        guest_mode: { type: [string, "null"], enum: [self, sponsor, shared, null] }
+        share:
+          allOf: [{ $ref: "#/components/schemas/Toman" }]
+          description: Final share; 0 for a `shared` guest, whose part is spread over the attendees.
+    DongBearer:
+      type: object
+      required: [person_id, paid, charged, guest_held, net]
+      properties:
+        person_id: { type: string, format: uuid }
+        paid: { $ref: "#/components/schemas/Toman" }
+        charged: { $ref: "#/components/schemas/Toman" }
+        guest_held: { $ref: "#/components/schemas/Toman" }
+        net:
+          allOf: [{ $ref: "#/components/schemas/SignedToman" }]
+          description: "`paid - charged`; positive = is owed for this event."
+    GuestDue:
+      type: object
+      required: [id, guest_id, creditor_person_id, amount, received_at, can_mark]
+      properties:
+        id:
+          type: [string, "null"]
+          format: uuid
+          description: Null in a preview.
+        guest_id: { type: string, format: uuid }
+        creditor_person_id: { type: string, format: uuid }
+        amount: { $ref: "#/components/schemas/Toman" }
+        received_at: { type: [string, "null"], format: date-time }
+        can_mark: { type: boolean }
+    EventDong:
+      type: object
+      required: [preview, total, participants, bearers, guest_dues]
+      properties:
+        preview: { type: boolean }
+        total: { $ref: "#/components/schemas/Toman" }
+        participants:
+          type: array
+          items: { $ref: "#/components/schemas/DongParticipant" }
+        bearers:
+          type: array
+          items: { $ref: "#/components/schemas/DongBearer" }
+        guest_dues:
+          type: array
+          items: { $ref: "#/components/schemas/GuestDue" }
+    MyBalance:
+      type: object
+      required: [balance, deposit, waiting_for_me]
+      properties:
+        balance: { $ref: "#/components/schemas/SignedToman" }
+        deposit: { $ref: "#/components/schemas/Toman" }
+        waiting_for_me:
+          type: integer
+          minimum: 0
+          description: Pending transfers and debts the caller must confirm.
+    MyLedgerLine:
+      type: object
+      required: [id, kind, account, component, amount, event, transfer_id, debt_id, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        kind:
+          type: string
+          enum: [event, event_reversal, cover, cover_reversal, deposit, refund, payout, payment, debt]
+        account: { type: string, enum: [member, deposit] }
+        component: { type: [string, "null"], enum: [paid, charged, guest_held, null] }
+        amount:
+          allOf: [{ $ref: "#/components/schemas/SignedToman" }]
+          description: The change of the caller's balance (`member`) or deposit (`deposit`).
+        event:
+          type: [object, "null"]
+          required: [id, name]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+        transfer_id: { type: [string, "null"], format: uuid }
+        debt_id: { type: [string, "null"], format: uuid }
+        created_at: { type: string, format: date-time }
+    Party:
+      type: object
+      required: [kind, person_id]
+      properties:
+        kind: { type: string, enum: [member, fund] }
+        person_id:
+          type: [string, "null"]
+          format: uuid
+          description: The member, or for `fund` the current custodian (null without one).
+    SettlementTransfer:
+      type: object
+      required: [from, to, amount, payee_account]
+      properties:
+        from: { $ref: "#/components/schemas/Party" }
+        to: { $ref: "#/components/schemas/Party" }
+        amount: { $ref: "#/components/schemas/Toman" }
+        payee_account:
+          anyOf:
+            - $ref: "#/components/schemas/PaymentAccount"
+            - type: "null"
+          description: Set on a transfer the caller pays to a member, and for the custodian on a fund payment to a member.
+    MySettlement:
+      type: object
+      required: [balance, deposit, transfers]
+      properties:
+        balance:
+          allOf: [{ $ref: "#/components/schemas/SignedToman" }]
+          description: Confirmed balance. `transfers` also count pending items (ADR-0007).
+        deposit: { $ref: "#/components/schemas/Toman" }
+        transfers:
+          type: array
+          items: { $ref: "#/components/schemas/SettlementTransfer" }
+    FundOverview:
+      type: object
+      required: [cash, free_cash, deposits]
+      properties:
+        cash: { $ref: "#/components/schemas/Toman" }
+        free_cash: { $ref: "#/components/schemas/Toman" }
+        deposits:
+          type: array
+          items:
+            type: object
+            required: [person_id, deposit]
+            properties:
+              person_id: { type: string, format: uuid }
+              deposit: { $ref: "#/components/schemas/Toman" }
+    Fund:
+      type: object
+      required: [custodian_person_id, custodian_account, my_deposit, offered_person_id, overview]
+      properties:
+        custodian_person_id: { type: [string, "null"], format: uuid }
+        custodian_account:
+          anyOf:
+            - $ref: "#/components/schemas/PaymentAccount"
+            - type: "null"
+        my_deposit: { $ref: "#/components/schemas/Toman" }
+        offered_person_id: { type: [string, "null"], format: uuid }
+        overview:
+          anyOf:
+            - $ref: "#/components/schemas/FundOverview"
+            - type: "null"
+    TransferCreate:
+      type: object
+      required: [id, kind, amount]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        kind: { $ref: "#/components/schemas/TransferKind" }
+        from_person_id: { type: [string, "null"], format: uuid }
+        to_person_id: { type: [string, "null"], format: uuid }
+        amount: { $ref: "#/components/schemas/Money" }
+        note: { $ref: "#/components/schemas/LedgerNote" }
+    Transfer:
+      type: object
+      required: [id, kind, from_person_id, to_person_id, custodian_person_id, amount, note, status, created_by_person_id, created_at, decided_at, can_confirm, can_cancel]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { $ref: "#/components/schemas/TransferKind" }
+        from_person_id: { type: [string, "null"], format: uuid }
+        to_person_id: { type: [string, "null"], format: uuid }
+        custodian_person_id: { type: [string, "null"], format: uuid }
+        amount: { $ref: "#/components/schemas/Money" }
+        note: { $ref: "#/components/schemas/LedgerNote" }
+        status: { $ref: "#/components/schemas/LedgerStatus" }
+        created_by_person_id: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+        decided_at: { type: [string, "null"], format: date-time }
+        can_confirm: { type: boolean, description: The caller may confirm or reject it now. }
+        can_cancel: { type: boolean }
+    DebtCreate:
+      type: object
+      required: [id, debtor_person_id, creditor_person_id, amount]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        debtor_person_id: { type: string, format: uuid }
+        creditor_person_id: { type: string, format: uuid }
+        amount: { $ref: "#/components/schemas/Money" }
+        note: { $ref: "#/components/schemas/LedgerNote" }
+    Debt:
+      type: object
+      required: [id, debtor_person_id, creditor_person_id, amount, note, status, created_by_person_id, created_at, decided_at, can_accept, can_cancel]
+      properties:
+        id: { type: string, format: uuid }
+        debtor_person_id: { type: string, format: uuid }
+        creditor_person_id: { type: string, format: uuid }
+        amount: { $ref: "#/components/schemas/Money" }
+        note: { $ref: "#/components/schemas/LedgerNote" }
+        status: { $ref: "#/components/schemas/LedgerStatus" }
+        created_by_person_id: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+        decided_at: { type: [string, "null"], format: date-time }
+        can_accept: { type: boolean, description: The caller may accept or reject it now. }
+        can_cancel: { type: boolean }
+    ExportLedgerLine:
+      type: object
+      required: [group_id, kind, account, amount, created_at]
+      properties:
+        group_id: { type: string, format: uuid }
+        kind: { type: string }
+        account: { type: string, enum: [member, deposit] }
+        amount: { $ref: "#/components/schemas/SignedToman" }
+        created_at: { type: string, format: date-time }
+    ExportTransfer:
+      type: object
+      required: [group_id, kind, direction, amount, status, note, created_at, decided_at]
+      properties:
+        group_id: { type: string, format: uuid }
+        kind: { $ref: "#/components/schemas/TransferKind" }
+        direction: { type: string, enum: [sent, received, held_as_custodian] }
+        amount: { $ref: "#/components/schemas/Money" }
+        status: { $ref: "#/components/schemas/LedgerStatus" }
+        note:
+          allOf: [{ $ref: "#/components/schemas/LedgerNote" }]
+          description: Only when the user wrote it.
+        created_at: { type: string, format: date-time }
+        decided_at: { type: [string, "null"], format: date-time }
+    ExportDebt:
+      type: object
+      required: [group_id, direction, amount, status, note, created_at, decided_at]
+      properties:
+        group_id: { type: string, format: uuid }
+        direction: { type: string, enum: [i_owe, owed_to_me] }
+        amount: { $ref: "#/components/schemas/Money" }
+        status: { $ref: "#/components/schemas/LedgerStatus" }
+        note:
+          allOf: [{ $ref: "#/components/schemas/LedgerNote" }]
+          description: Only when the user wrote it.
+        created_at: { type: string, format: date-time }
+        decided_at: { type: [string, "null"], format: date-time }
 
   responses:
+    LedgerConflict:
+      description: A ledger rule refused the request; `error` is a code of ADR-0007.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    LedgerForbidden:
+      description: "`not_confirmer`, `not_creator`, `not_creditor`, `not_debtor`, `not_custodian` or `not_offered`: the action belongs to someone else."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
     GroupNotFound:
       description: "`not_found`: no such group or person, or the caller is not an active member (same answer)."
       content:

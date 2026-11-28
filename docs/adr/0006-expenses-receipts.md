@@ -3,6 +3,9 @@
 - Status: Accepted (product rules approved 2026-11-27)
 - Date: 2026-11-27
 
+Amended 2026-11-28 by [ADR-0007](0007-ledger-fund-settlement.md): finalize still locks the
+expenses, but a reopen makes the event `scheduled` and its expenses editable again.
+
 ## Context
 
 Epic E4 records what was bought in an event (ADR-0005): who paid, how much, optionally item by
