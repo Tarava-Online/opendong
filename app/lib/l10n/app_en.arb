@@ -415,6 +415,7 @@
 
   "saveExpense": "Save expense",
   "expenseSaved": "Expense saved",
+  "expenseSavedPhotosDropped": "Expense saved, but the photo changes were not applied: you can no longer edit this expense",
   "savedReceiptsPending": "The expense is saved, but its receipts are not complete",
   "retryReceipts": "Retry receipts",
   "doneButton": "Done",

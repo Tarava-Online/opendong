@@ -483,6 +483,7 @@
 
   "saveExpense": "ذخیره هزینه",
   "expenseSaved": "هزینه ذخیره شد",
+  "expenseSavedPhotosDropped": "هزینه ذخیره شد، ولی تغییر عکس‌ها اعمال نشد؛ دیگر نمی‌توانی این هزینه را ویرایش کنی",
   "savedReceiptsPending": "هزینه ذخیره شد، ولی کار رسیدها کامل نشد",
   "retryReceipts": "تلاش دوباره برای رسیدها",
   "doneButton": "تمام",

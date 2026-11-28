@@ -633,6 +633,68 @@ void main() {
       expect(server.writes.single.path, '$_one/receipts/r1');
     });
 
+    // A payer who is not otherwise an editor removes themself: the answer to
+    // the update says they may no longer edit.
+    const droppedMessage =
+        'هزینه ذخیره شد، ولی تغییر عکس‌ها اعمال نشد؛ '
+        'دیگر نمی‌توانی این هزینه را ویرایش کنی';
+
+    ExpenseServer losingEdit() => itemised(
+      handler: (r) => r.method == 'PUT'
+          ? jsonBody(200, expenseJson(version: 4, canEdit: false))
+          : null,
+    );
+
+    /// Saves a change of payer and checks that the update was the only write
+    /// and that the form closed, leaving the detail.
+    Future<void> saveWithoutSelf(
+      WidgetTester tester,
+      ExpenseServer server,
+    ) async {
+      await tapVisible(tester, find.byKey(const Key('payer-p2')));
+      await save(tester);
+
+      expect(server.writes.single.method, 'PUT');
+      expect(find.byKey(const Key('save-expense')), findsNothing);
+      expect(find.byKey(const Key('delete-expense')), findsOneWidget);
+    }
+
+    testWidgets('losing the right to edit drops a pending upload', (
+      tester,
+    ) async {
+      final server = losingEdit()..photo = XFile('picked.jpg');
+      await openEdit(tester, server);
+      await attachPhoto(tester);
+      await saveWithoutSelf(tester, server);
+
+      expect(find.text(droppedMessage), findsOneWidget);
+      expect(find.text('هزینه ذخیره شد'), findsNothing);
+      expect(server.discarded.single.path, 'picked.jpg');
+    });
+
+    testWidgets('losing the right to edit drops a pending removal', (
+      tester,
+    ) async {
+      final server = losingEdit();
+      await openEdit(tester, server);
+      await tapVisible(tester, find.byTooltip('حذف رسید ۱'));
+      await saveWithoutSelf(tester, server);
+
+      expect(find.text(droppedMessage), findsOneWidget);
+      expect(find.text('هزینه ذخیره شد'), findsNothing);
+    });
+
+    testWidgets('losing the right to edit with nothing pending says saved', (
+      tester,
+    ) async {
+      final server = losingEdit();
+      await openEdit(tester, server);
+      await saveWithoutSelf(tester, server);
+
+      expect(find.text('هزینه ذخیره شد'), findsOneWidget);
+      expect(find.text(droppedMessage), findsNothing);
+    });
+
     testWidgets('stale_version reloads the expense and says so', (tester) async {
       late ExpenseServer server;
       server = itemised(

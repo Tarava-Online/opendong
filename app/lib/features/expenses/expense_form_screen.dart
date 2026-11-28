@@ -399,8 +399,11 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
       _error = null;
       _notice = null;
     });
+    // Someone who may no longer edit (a payer who removed themself) would only
+    // be refused: what is pending is dropped, and the message says so.
+    final dropped = !_save.saved!.canEdit && _save.hasPendingReceipts;
     try {
-      await _save.syncReceipts();
+      if (!dropped) await _save.syncReceipts();
     } on ApiException catch (e) {
       if (!mounted) return;
       if (e.code == ApiErrorCode.notFound ||
@@ -417,7 +420,11 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
     }
     if (!mounted) return;
     _closed = true;
-    showMessage(context, AppLocalizations.of(context).expenseSaved);
+    final l10n = AppLocalizations.of(context);
+    showMessage(
+      context,
+      dropped ? l10n.expenseSavedPhotosDropped : l10n.expenseSaved,
+    );
     Navigator.of(context).pop(true);
   }
 
