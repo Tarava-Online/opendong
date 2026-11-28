@@ -2013,7 +2013,6 @@ paths:
     get:
       operationId: fundGet
       tags: [ledger]
-      x-opendong-status: planned
       x-opendong-since: "0.4.0"
       summary: The group's fund as the caller may see it
       description: |
@@ -2035,7 +2034,6 @@ paths:
     put:
       operationId: custodianOfferPut
       tags: [ledger]
-      x-opendong-status: planned
       x-opendong-since: "0.4.0"
       summary: Offer the custodian role while the fund holds money (admins only)
       description: |
@@ -2068,7 +2066,6 @@ paths:
     delete:
       operationId: custodianOfferDelete
       tags: [ledger]
-      x-opendong-status: planned
       x-opendong-since: "0.4.0"
       summary: Withdraw (admin) or decline (offered member) the offer
       security: [{ bearerAuth: [] }]
@@ -2083,7 +2080,6 @@ paths:
     post:
       operationId: custodianOfferAccept
       tags: [ledger]
-      x-opendong-status: planned
       x-opendong-since: "0.4.0"
       summary: The offered member takes over the fund
       description: |
@@ -2105,7 +2101,6 @@ paths:
     get:
       operationId: transfersList
       tags: [ledger]
-      x-opendong-status: planned
       x-opendong-since: "0.4.0"
       summary: Payments and fund transfers the caller may see, newest first
       security: [{ bearerAuth: [] }]
@@ -2140,7 +2135,6 @@ paths:
     post:
       operationId: transferCreate
       tags: [ledger]
-      x-opendong-status: planned
       x-opendong-since: "0.4.0"
       summary: Record a payment, deposit, refund or payout (idempotent by the client's id)
       description: |
@@ -2182,7 +2176,6 @@ paths:
     post:
       operationId: transferConfirm
       tags: [ledger]
-      x-opendong-status: planned
       x-opendong-since: "0.4.0"
       summary: The confirmer confirms a pending transfer
       security: [{ bearerAuth: [] }]
@@ -2203,7 +2196,6 @@ paths:
     post:
       operationId: transferReject
       tags: [ledger]
-      x-opendong-status: planned
       x-opendong-since: "0.4.0"
       summary: The confirmer rejects a pending transfer
       security: [{ bearerAuth: [] }]
@@ -2224,7 +2216,6 @@ paths:
     post:
       operationId: transferCancel
       tags: [ledger]
-      x-opendong-status: planned
       x-opendong-since: "0.4.0"
       summary: The creator withdraws a pending transfer
       security: [{ bearerAuth: [] }]

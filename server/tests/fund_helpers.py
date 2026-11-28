@@ -17,6 +17,19 @@ CREATE = "SELECT ledger_create_transfer(:id, :kind, :from_, :to_, :amount, :note
 CONFIRM = "SELECT ledger_confirm_transfer(:id)"
 REJECT = "SELECT ledger_reject_transfer(:id)"
 CANCEL = "SELECT ledger_cancel_transfer(:id)"
+# The fund operations of the API: operationId -> (method, path below the group). Their IDOR
+# cases are in test_fund_api.py.
+FUND_ROUTES = {
+    "fundGet": ("GET", "/fund"),
+    "custodianOfferPut": ("PUT", "/fund/custodian-offer"),
+    "custodianOfferDelete": ("DELETE", "/fund/custodian-offer"),
+    "custodianOfferAccept": ("POST", "/fund/custodian-offer/accept"),
+    "transfersList": ("GET", "/transfers"),
+    "transferCreate": ("POST", "/transfers"),
+    "transferConfirm": ("POST", "/transfers/{transfer}/confirm"),
+    "transferReject": ("POST", "/transfers/{transfer}/reject"),
+    "transferCancel": ("POST", "/transfers/{transfer}/cancel"),
+}
 OFFER = "SELECT ledger_offer_custodian(:p)"
 WITHDRAW = "SELECT ledger_withdraw_custodian_offer()"
 ACCEPT = "SELECT ledger_accept_custodian_offer()"
