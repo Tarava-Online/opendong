@@ -23,6 +23,8 @@ from app.expenses.service import ExpenseService
 from app.groups import routes as group_routes
 from app.groups.codes import build_invite_codes
 from app.groups.service import GroupService
+from app.ledger import routes as ledger_routes
+from app.ledger.service import LedgerService
 from app.mail import Mailer
 from app.me import routes as me_routes
 from app.me.balance import BalanceGuard, NoLedgerBalanceGuard
@@ -69,6 +71,7 @@ def create_app(
             )
             app.state.groups = GroupService(app.state.auth, build_invite_codes(settings))
             app.state.events = EventService(app.state.auth, clock)
+            app.state.ledger = LedgerService(app.state.auth)
             deletes = ObjectDeleteQueue(sessionmaker, app.state.auth.store)
             decoder = ImageDecoder()  # one bound for avatars and receipts together
             app.state.expenses = ExpenseService(app.state.auth, deletes, decoder)
@@ -110,6 +113,7 @@ def create_app(
     app.include_router(group_routes.router)
     app.include_router(event_routes.router)
     app.include_router(expense_routes.router)
+    app.include_router(ledger_routes.router)
 
     # Wrap the complete stack so the headers also reach responses that Starlette's
     # ServerErrorMiddleware builds for unhandled exceptions (add_middleware would sit inside it).

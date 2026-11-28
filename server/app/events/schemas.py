@@ -144,6 +144,7 @@ class EventCapabilitiesOut(BaseModel):
     can_cancel: bool
     can_finalize: bool
     can_delete: bool
+    can_reopen: bool
 
 
 class EventSummaryOut(BaseModel):

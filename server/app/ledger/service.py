@@ -1,0 +1,104 @@
+"""The caller's own side of the group ledger (ADR-0007). All SQL is constant text with bound
+parameters.
+
+Row-level security shows a caller their own journal lines only; the queries say so too. Nothing
+here logs amounts or names.
+"""
+
+import base64
+import binascii
+import uuid
+from contextlib import asynccontextmanager
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import text
+
+from app.auth.service import AuthService
+from app.db import tenant_session
+from app.errors import ApiError
+from app.groups.membership import read_roster
+from app.groups.service import Membership
+
+_BALANCE = text(
+    "SELECT COALESCE(-sum(amount) FILTER (WHERE account = 'member'), 0) AS balance, "
+    "COALESCE(-sum(amount) FILTER (WHERE account = 'deposit'), 0) AS deposit "
+    "FROM ledger_lines WHERE group_id = :g AND person_id = :me"
+)
+# The amount is the change of the caller's balance or deposit: the journal line negated. The
+# events policy returns the event only while the caller may see it; the lateral lookup applies
+# it to the events of this page alone.
+_ENTRIES = text(
+    "WITH page AS MATERIALIZED ("
+    "SELECT l.id, t.kind, l.account, l.component, -l.amount AS amount, t.group_id, "
+    "t.event_id, t.transfer_id, t.debt_id, t.created_at "
+    "FROM ledger_lines l "
+    "JOIN ledger_entries t ON t.group_id = l.group_id AND t.id = l.entry_id "
+    "WHERE l.group_id = :g AND l.person_id = :me "
+    "AND (CAST(:after_at AS timestamptz) IS NULL "
+    "OR t.created_at < CAST(:after_at AS timestamptz) "
+    "OR (t.created_at = CAST(:after_at AS timestamptz) AND l.id > CAST(:after_id AS uuid))) "
+    "ORDER BY t.created_at DESC, l.id LIMIT :n) "
+    "SELECT page.*, ev.id AS seen_event_id, ev.name AS event_name FROM page "
+    "LEFT JOIN LATERAL (SELECT e.id, e.name FROM events e "
+    "WHERE e.group_id = page.group_id AND e.id = page.event_id) ev ON true "
+    "ORDER BY page.created_at DESC, page.id"
+)
+
+
+def encode_cursor(at: datetime, line_id: uuid.UUID) -> str:
+    """Only the sort keys of the last line sent: a made-up cursor moves the position and
+    widens nothing, because every page is filtered again."""
+    raw = f"{at.isoformat()}|{line_id}".encode()
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+def decode_cursor(cursor: str) -> tuple[datetime, uuid.UUID]:
+    try:
+        padded = cursor + "=" * (-len(cursor) % 4)
+        raw = base64.b64decode(padded.encode("ascii"), altchars=b"-_", validate=True)
+        at, _, line_id = raw.decode("ascii").partition("|")
+        moment = datetime.fromisoformat(at)
+        if moment.tzinfo is None or not 2000 <= moment.year <= 9000:
+            raise ValueError("not a time of the journal")
+        return moment, uuid.UUID(line_id)
+    except (ValueError, binascii.Error):  # UnicodeError is a ValueError
+        raise ApiError(400, "invalid_cursor") from None
+
+
+class LedgerService:
+    def __init__(self, auth: AuthService) -> None:
+        self.auth = auth
+
+    @asynccontextmanager
+    async def _me(self, member: Membership):
+        """The transaction of a confirmed member and the caller's person id."""
+        async with tenant_session(member.user_id, member.group_id, sessionmaker=self.auth.sm) as s:
+            roster = await read_roster(s, member.group_id, member.user_id)
+            yield s, {"g": member.group_id, "me": roster.me.id}
+
+    async def my_balance(self, member: Membership) -> dict[str, int]:
+        async with self._me(member) as (s, keys):
+            row = (await s.execute(_BALANCE, keys)).one()
+        # Pending transfers and debts come with 0011 and 0012.
+        return {"balance": int(row.balance), "deposit": int(row.deposit), "waiting_for_me": 0}
+
+    async def my_entries(
+        self, member: Membership, limit: int, cursor: str | None
+    ) -> tuple[list[dict[str, Any]], str | None]:
+        async with self._me(member) as (s, keys):
+            after_at, after_id = (None, None) if cursor is None else decode_cursor(cursor)
+            params = {**keys, "after_at": after_at, "after_id": after_id, "n": limit + 1}
+            rows = (await s.execute(_ENTRIES, params)).mappings().all()
+        page = [
+            {
+                **row,
+                "event": None
+                if row["seen_event_id"] is None
+                else {"id": row["seen_event_id"], "name": row["event_name"]},
+            }
+            for row in rows[:limit]
+        ]
+        more = len(rows) > limit
+        next_cursor = encode_cursor(page[-1]["created_at"], page[-1]["id"]) if more else None
+        return page, next_cursor
