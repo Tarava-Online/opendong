@@ -12,6 +12,7 @@ from tests.events_helpers import FixedClock, World, make_world
 from tests.fund_helpers import set_custodian
 from tests.groups_helpers import UNKNOWN, User, Users, error
 from tests.ledger_helpers import balances, broken, new_id, owner_session
+from tests.test_fund_db import _leave
 
 NOT_FOUND = (404, "not_found")
 MAX = 1_000_000_000_000
@@ -489,7 +490,9 @@ async def test_idor_another_group_gets_404(
 async def test_idor_a_member_who_left_gets_404(
     db_env: DbEnv, world: World, waiting: str, operation: str
 ) -> None:
-    assert (await world.bob.leave(world.group)).status_code == 204
+    # The pending claim names Bob, so a real leave is refused.
+    assert error(await world.bob.leave(world.group)) == (409, "open_balance")
+    await _leave(db_env, world, "bob", "left")
     before = await money_state(db_env)
     r = await _call(world.bob, operation, world, world.group["id"], waiting)
     assert error(r) == NOT_FOUND

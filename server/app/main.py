@@ -29,7 +29,7 @@ from app.ledger.fund import FundService
 from app.ledger.service import LedgerService
 from app.mail import Mailer
 from app.me import routes as me_routes
-from app.me.balance import BalanceGuard, NoLedgerBalanceGuard
+from app.me.balance import BalanceGuard, LedgerBalanceGuard
 from app.me.images import ImageDecoder
 from app.me.profile import ProfileService
 from app.security import SecurityHeadersMiddleware
@@ -51,8 +51,8 @@ def create_app(
     balance_guard: BalanceGuard | None = None,
     clock: Clock = system_clock,
 ) -> FastAPI:
-    """The keyword arguments are injection points for tests (``balance_guard`` is also where
-    the ledger of E5 plugs in). ``clock`` decides what "today" is for events."""
+    """The keyword arguments are injection points for tests. ``clock`` decides what "today" is
+    for events."""
     settings = settings or Settings()  # values come from the environment
     engine = make_engine(settings.database_url.get_secret_value())
     sessionmaker = make_sessionmaker(engine)
@@ -82,7 +82,7 @@ def create_app(
             app.state.profile = ProfileService(
                 app.state.auth,
                 app.state.auth.store,
-                balance_guard or NoLedgerBalanceGuard(),
+                balance_guard or LedgerBalanceGuard(),
                 deletes,
                 decoder,
             )

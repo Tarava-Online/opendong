@@ -396,7 +396,14 @@ SNAPSHOT = (
 OTHERS = {
     # name: (who writes, statements, error of the other when the expense is first, error of
     # the expense when the other is first)
-    "leave": ("bob", (MEMBERSHIP["leave"],), "opendong_member_is_payer", "opendong_expense_payer"),
+    # A leave locks the group before the person row, as every path of the service does: the
+    # open-state guard of 0013 takes that lock at commit, so another order can deadlock.
+    "leave": (
+        "bob",
+        ("SELECT id FROM groups WHERE id = :g FOR NO KEY UPDATE", MEMBERSHIP["leave"]),
+        "opendong_member_is_payer",
+        "opendong_expense_payer",
+    ),
     "attendance": (
         "alice",
         (ATTENDANCE["delete"],),

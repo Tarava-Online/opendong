@@ -404,16 +404,19 @@ class _OwesMoney:
     def __init__(self) -> None:
         self.asked: list = []
 
-    async def balance(self, session, user_id) -> int:
-        self.asked.append(user_id)
-        return -500
+    async def is_open(self, session, person_id) -> bool:
+        self.asked.append(person_id)
+        return True
 
 
-async def test_nonzero_balance_is_409_unless_confirmed(make_api) -> None:
+async def test_an_open_state_is_409_unless_confirmed(make_api) -> None:
     guard = _OwesMoney()
     api = await make_api(balance_guard=guard)
     tokens = await _signup(api)
     await _upload(api, tokens)
+    # The guard is asked per group.
+    r = await api.client.post("/v1/groups", json={"name": "A"}, headers=api.bearer(tokens))
+    assert r.status_code == 201, r.text
     r = await _delete(api, tokens)
     assert r.status_code == 409 and r.json() == {"error": "balance_not_zero"}
     assert await api.sql("SELECT deleted_at FROM users") == [(None,)]

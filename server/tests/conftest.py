@@ -78,6 +78,13 @@ async def _setup_roles(admin_url: str, owner_pw: str, app_pw: str) -> None:
 
 
 RESET_STATEMENTS = [
+    # 0013_settlement_access
+    "DROP FUNCTION IF EXISTS ledger_open_state_guard() CASCADE",  # its trigger is on group_people
+    "DROP FUNCTION IF EXISTS ledger_adjusted_state(uuid)",
+    "DROP FUNCTION IF EXISTS ledger_open_state(uuid, uuid)",
+    "DROP FUNCTION IF EXISTS app_settlement_inputs()",
+    "DROP FUNCTION IF EXISTS app_payee_account(uuid)",
+    "DROP FUNCTION IF EXISTS app_member_open_state(uuid)",
     # 0012_debts_payments; the functions it replaces are dropped with those of 0011.
     "DROP TABLE IF EXISTS ledger_debts CASCADE",
     "DROP FUNCTION IF EXISTS ledger_debts_guard()",

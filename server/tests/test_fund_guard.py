@@ -198,7 +198,7 @@ async def test_after_a_deleted_custodian_only_the_offer_names_the_next(
     db_env: DbEnv, world: World, app_sessionmaker: Sm
 ) -> None:
     await deposit(world, app_sessionmaker, "bob", 100)
-    assert (await world.carol.delete_account()).status_code == 204
+    assert (await world.carol.delete_account(confirm_balance=True)).status_code == 204
     assert await custodian_of(db_env, world.group["id"]) is None
     await refused(world, app_sessionmaker, "alice", CHANGE, _to(world, "dan"), HAS_CASH)
     await run(world, app_sessionmaker, "alice", OFFER, _to(world, "dan"))
@@ -633,7 +633,7 @@ async def test_a_custodian_with_cash_deletes_the_account(
 ) -> None:
     await deposit(world, app_sessionmaker, "bob", 100)
     mine = await create(world, app_sessionmaker, "bob", "deposit", "bob", 5)
-    r = await world.carol.delete_account()
+    r = await world.carol.delete_account(confirm_balance=True)
     assert r.status_code == 204, r.text
     assert await custodian_of(db_env, world.group["id"]) is None
     assert (await statuses(db_env))[mine] == "cancelled"
@@ -648,7 +648,7 @@ async def test_a_member_with_pending_transfers_deletes_the_account(
     db_env: DbEnv, world: World, app_sessionmaker: Sm, waiting: dict
 ) -> None:
     await _offer_row(db_env, world, "bob")
-    r = await world.bob.delete_account()
+    r = await world.bob.delete_account(confirm_balance=True)
     assert r.status_code == 204, r.text
     got = await statuses(db_env)
     assert (got[waiting["refund"]], got[waiting["deposit"]], got[waiting["other"]]) == (

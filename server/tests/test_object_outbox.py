@@ -111,12 +111,14 @@ async def test_key_is_queued_in_the_same_transaction(api: AuthApi, operation) ->
 
 async def test_rolled_back_deletion_queues_nothing(make_api) -> None:
     class Owes:
-        async def balance(self, session, user_id) -> int:
-            return 1
+        async def is_open(self, session, person_id) -> bool:
+            return True
 
     api = await make_api(balance_guard=Owes())
     tokens = await _signup(api)
     await _upload(api, tokens)
+    r = await api.client.post("/v1/groups", json={"name": "A"}, headers=api.bearer(tokens))
+    assert r.status_code == 201, r.text
     assert (await _delete_account(api, tokens)).status_code == 409
     assert await _outbox(api) == []
 

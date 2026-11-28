@@ -1,22 +1,26 @@
-"""The balance check before an account is deleted. E5 wires the real ledger (DONG-37)."""
+"""The open-state check before an account is deleted (ADR-0007)."""
 
 import uuid
 from typing import Protocol
 
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+
+_OPEN_STATE = text("SELECT app_member_open_state(:p)")
 
 
 class BalanceGuard(Protocol):
-    async def balance(self, session: AsyncSession, user_id: uuid.UUID) -> int:
-        """The user's open balance; 0 means settled.
+    async def is_open(self, session: AsyncSession, person_id: uuid.UUID) -> bool:
+        """Whether the caller has an open state in the group the session is bound to.
 
-        Called inside the deletion transaction (user row locked, ``app.user_id`` set).
+        ``person_id`` is the caller's. Called inside the deletion transaction, with the group
+        locked and the caller still a member.
         """
         ...
 
 
-class NoLedgerBalanceGuard:
-    """There is no ledger yet, so every user is settled."""
+class LedgerBalanceGuard:
+    """Asks the database. Anything but a clear "no" counts as open."""
 
-    async def balance(self, session: AsyncSession, user_id: uuid.UUID) -> int:
-        return 0
+    async def is_open(self, session: AsyncSession, person_id: uuid.UUID) -> bool:
+        return (await session.execute(_OPEN_STATE, {"p": person_id})).scalar_one() is not False

@@ -7,7 +7,7 @@ from sqlalchemy.exc import DBAPIError
 
 from tests.conftest import DbEnv, admin_query
 from tests.events_helpers import FixedClock, World, make_world
-from tests.expenses_helpers import Sm, constraint, tenant
+from tests.expenses_helpers import Sm, as_replica, constraint, tenant
 from tests.fund_helpers import (
     ACCEPT,
     CANCEL,
@@ -43,12 +43,13 @@ async def world(make_api) -> World:
 
 
 async def _leave(db_env: DbEnv, world: World, name: str, how: str) -> None:
-    """The member is gone, as the superuser states it."""
+    """The member is gone, as the superuser states it. Leaving with something open is refused
+    since 0013, for the superuser too, so "left" is written in replica mode: such a row is
+    left over from before, or from the deletion of an account."""
     if how == "left":
-        await admin_query(
-            db_env.admin_url,
-            "UPDATE group_people SET left_at = now() WHERE id = :p",
-            p=world.pid[name],
+        await as_replica(
+            db_env,
+            ("UPDATE group_people SET left_at = now() WHERE id = :p", {"p": world.pid[name]}),
         )
     else:
         await admin_query(

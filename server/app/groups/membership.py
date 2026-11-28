@@ -5,6 +5,7 @@ Every change in a group first locks the group row, so the rules that span severa
 """
 
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -165,20 +166,29 @@ async def remove_member(s: AsyncSession, roster: Roster, leaver: Person) -> None
     await release_events(s)
 
 
-async def leave_all_groups(s: AsyncSession, user_id: uuid.UUID) -> None:
+async def leave_all_groups(
+    s: AsyncSession,
+    user_id: uuid.UUID,
+    is_open: Callable[[AsyncSession, uuid.UUID], Awaitable[bool]],
+) -> bool:
     """Account deletion: leave every group inside the deletion transaction.
+
+    Returns whether ``is_open`` was true in any group, asked under the group lock and before
+    anything of the caller is released.
 
     The caller holds the lock on the user row, so no group can be joined or created meanwhile.
     Where the user is the last admin, the longest-standing other member becomes admin. Groups
     are locked in id order, so two deletions cannot deadlock.
     """
     memberships = (await s.execute(MY_MEMBERSHIPS)).all()
+    found_open = False
     for group_id in sorted(row.group_id for row in memberships):
         await bind_group(s, group_id)
         try:
             roster = await locked_roster(s, group_id, user_id)
         except ApiError:
             continue  # removed by an admin while this transaction waited for the lock
+        found_open = await is_open(s, roster.me.id) or found_open
         if roster.is_last_admin(roster.me):
             others = [p for p in roster.members() if p.id != roster.me.id]
             if others:
@@ -192,6 +202,7 @@ async def leave_all_groups(s: AsyncSession, user_id: uuid.UUID) -> None:
         await s.execute(text("SELECT ledger_release_deleted_member()"))
         await remove_member(s, roster, roster.me)
     await bind_group(s, None)
+    return found_open
 
 
 async def export_groups(s: AsyncSession) -> list[dict[str, Any]]:
