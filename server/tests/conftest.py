@@ -78,6 +78,14 @@ async def _setup_roles(admin_url: str, owner_pw: str, app_pw: str) -> None:
 
 
 RESET_STATEMENTS = [
+    # 0012_debts_payments; the functions it replaces are dropped with those of 0011.
+    "DROP TABLE IF EXISTS ledger_debts CASCADE",
+    "DROP FUNCTION IF EXISTS ledger_debts_guard()",
+    "DROP FUNCTION IF EXISTS ledger_post_debt(uuid, uuid, uuid)",
+    "DROP FUNCTION IF EXISTS ledger_create_debt(uuid, uuid, uuid, bigint, text, bytea)",
+    "DROP FUNCTION IF EXISTS ledger_accept_debt(uuid)",
+    "DROP FUNCTION IF EXISTS ledger_reject_debt(uuid)",
+    "DROP FUNCTION IF EXISTS ledger_cancel_debt(uuid)",
     # 0011_fund
     "DROP TABLE IF EXISTS fund_custodian_offers, ledger_transfers CASCADE",
     "DROP FUNCTION IF EXISTS ledger_transfers_guard()",
@@ -238,12 +246,13 @@ async def wipe(admin_url: str, statement: str) -> None:
 @pytest.fixture
 def no_receipts(db_env: DbEnv) -> None:
     """For tests that downgrade: 0009 refuses while a receipt exists, 0010 while the ledger
-    has a row and 0011 while the fund has one, and earlier tests leave some."""
+    has a row, 0011 while the fund has one and 0012 while there is a debt, and earlier tests
+    leave some."""
     asyncio.run(
         wipe(
             db_env.admin_url,
             "TRUNCATE expense_receipts, event_guest_dues, ledger_lines, ledger_entries, "
-            "ledger_transfers, fund_custodian_offers",
+            "ledger_transfers, fund_custodian_offers, ledger_debts",
         )
     )
 

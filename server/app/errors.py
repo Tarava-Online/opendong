@@ -53,6 +53,12 @@ CHECK_VIOLATIONS: dict[str, tuple[int, str]] = {
     "opendong_reopen_due_received": (409, "guest_due_received"),
     "opendong_reopen_limit": (409, "limit_reached"),
     "opendong_due_not_creditor": (403, "not_creditor"),
+    # 0012_debts_payments. No API error: opendong_debt_final.
+    "opendong_debt_party": (400, "invalid_party"),
+    "opendong_debt_id_conflict": (409, "id_conflict"),
+    "opendong_debt_not_debtor": (403, "not_debtor"),
+    "opendong_debt_not_creditor": (403, "not_creditor"),
+    "opendong_debt_not_pending": (409, "not_pending"),
     # 0011_fund. No API error: opendong_transfer_final and opendong_release_without_deletion.
     "opendong_transfer_party": (400, "invalid_party"),
     "opendong_transfer_id_conflict": (409, "id_conflict"),

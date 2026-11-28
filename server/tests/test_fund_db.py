@@ -305,7 +305,7 @@ _WRONG = {
     "a payout by an admin": ("alice", {"kind": "payout", "from_": None, "to_": "bob"},
                              "opendong_transfer_not_custodian"),
     "a deposit by a third person": ("alice", {}, "opendong_transfer_party"),
-    "a payment": ("bob", {"kind": "payment", "to_": "alice"}, "opendong_transfer_party"),
+    "a payment to oneself": ("bob", {"kind": "payment", "to_": "bob"}, "opendong_transfer_party"),
     "an unknown kind": ("bob", {"kind": "cover"}, "opendong_transfer_party"),
     "no kind": ("bob", {"kind": None}, "opendong_transfer_party"),
     "a deposit that names the fund side": ("bob", {"to_": "carol"}, "opendong_transfer_party"),
