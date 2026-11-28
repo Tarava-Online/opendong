@@ -8,7 +8,9 @@ import 'package:dongino/auth/auth_providers.dart';
 import 'package:dongino/auth/session_store.dart';
 import 'package:dongino/api/group_models.dart';
 import 'package:dongino/events/event_providers.dart';
+import 'package:dongino/events/map_cache.dart';
 import 'package:dongino/groups/group_providers.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 
 /// In-memory stand-in for the platform secure storage.
@@ -145,6 +147,18 @@ Map<String, Object?> tokensJson({
   'refresh_expires_in': 2592000,
 };
 
+/// Nothing on disk; counts how often it was cleared.
+class FakeMapTileCache extends MapTileCache {
+  int clears = 0;
+
+  @override
+  MapCachingProvider providerFor(String tileUrl) =>
+      const DisabledMapCachingProvider();
+
+  @override
+  Future<void> clear() async => clears++;
+}
+
 /// Provider overrides that route all HTTP to [adapter] and storage to [kv].
 ///
 /// The user is in one group and nothing is asked about it, unless
@@ -153,7 +167,9 @@ List<Override> fakeBackendOverrides(
   FakeAdapter adapter, {
   MemoryKeyValueStore? kv,
   bool liveGroups = false,
+  MapTileCache? mapCache,
 }) => [
+  mapTileCacheProvider.overrideWithValue(mapCache ?? FakeMapTileCache()),
   secureKeyValueStoreProvider.overrideWithValue(kv ?? MemoryKeyValueStore()),
   dioProvider.overrideWithValue(fakeDio(adapter)),
   deviceNameProvider.overrideWithValue(() async => 'Pixel Test'),

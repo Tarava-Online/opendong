@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:device_info_plus/device_info_plus.dart';
@@ -9,6 +10,7 @@ import '../api/api_models.dart';
 import '../api/auth_api.dart';
 import '../api/auth_interceptor.dart';
 import '../config/app_config.dart';
+import '../events/map_cache.dart';
 import 'session_store.dart';
 
 final secureKeyValueStoreProvider = Provider<SecureKeyValueStore>(
@@ -272,7 +274,7 @@ class AuthController extends Notifier<AuthState> {
     );
     if (generation != session.generation) return;
     await session.clearSession();
-    if (ref.mounted) state = const AuthState.signedOut();
+    _endSession();
   }
 
   /// Revokes the session on the server (best effort) and clears it locally.
@@ -288,11 +290,19 @@ class AuthController extends Notifier<AuthState> {
       // The local session is cleared either way.
     }
     await session.clearSession();
-    if (ref.mounted) state = const AuthState.signedOut();
+    _endSession();
+  }
+
+  /// The signed-in session is over: drops what it left on disk outside the
+  /// session store.
+  void _endSession() {
+    if (!ref.mounted) return;
+    unawaited(ref.read(mapTileCacheProvider).clear());
+    state = const AuthState.signedOut();
   }
 
   /// Called by the interceptor when the refresh token was rejected.
   void sessionExpired() {
-    if (ref.mounted) state = const AuthState.signedOut();
+    _endSession();
   }
 }
