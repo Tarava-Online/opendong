@@ -51,8 +51,9 @@ _SELECT = (
     "AS can_cancel "
     "FROM ledger_transfers t JOIN groups g ON g.id = t.group_id WHERE t.group_id = :g "
 )
-_TRANSFER = text(_SELECT + "AND t.id = :id")
-_LIST = text(
+# Constants only: no caller input reaches the text.
+_TRANSFER = text(_SELECT + "AND t.id = :id")  # nosemgrep: avoid-sqlalchemy-text
+_LIST = text(  # nosemgrep: avoid-sqlalchemy-text
     _SELECT + "AND (CAST(:status AS text) IS NULL OR t.status = CAST(:status AS text)) "
     "AND (CAST(:after_at AS timestamptz) IS NULL "
     "OR t.created_at < CAST(:after_at AS timestamptz) "
