@@ -443,6 +443,34 @@ Amended 2026-11-28 (as built in `0010`):
   bearer). The reopen is committed and the answer is 204 without a body, not the event.
 - A bearer whose share is 0 has no journal line; the dong view lists them with zeros.
 
+Amended 2026-11-28 (as built in `0011`):
+
+- **The fund side of a transfer** is NULL in `from_person_id` or `to_person_id`;
+  `custodian_person_id` says who held the fund (the shape of `Transfer` in the contract). A
+  create names the member only.
+- **Offers.** A change of the custodian to another member voids the standing offer, so an old
+  offer cannot take the fund from a custodian who was set directly while it was empty. Clearing
+  the custodian keeps the offer. The current custodian cannot be offered the role. The row
+  does not keep who made the offer.
+- **A repeat of a decision** by the person who may make it succeeds and writes nothing, as in
+  the contract. A custodian who is no longer an active member counts as no custodian.
+- **A decided transfer is final** by a trigger, for every role.
+- **Reopen.** The cover it reverses is every standing `cover` entry that records the event.
+  The two fund conditions are one comparison: free cash is cash minus all deposits, so free
+  cash minus pending payouts of at least 0 also means that cash covers the restored deposits.
+  The cover step of a reopen records no event.
+- **Custodian guard.** A deferred definer trigger cannot see at commit who ran the statement,
+  so the `WHEN` clause of the trigger leaves out statements of the owner; PostgreSQL evaluates
+  it at the `UPDATE`. Every other role is judged, the superuser included, and each change of a
+  transaction by itself. The one statement of the owner that changes the custodian is in
+  `ledger_accept_custodian_offer()`.
+- **Release.** `ledger_release_deleted_member()` sets the new column
+  `group_people.ledger_released_at` of the caller. A deferred trigger on it requires at commit
+  that `users.deleted_at` is the time of this transaction. The application role loses the
+  table-wide `INSERT` and `UPDATE` on `group_people` and gets them on every column of before,
+  so that only the owner writes the new one. A cancelled refund frees deposit, so the release
+  runs the cover step for it too.
+
 ### Tests
 
 Property tests: every split sums to its total; every event entry and the whole journal sum to
@@ -461,6 +489,12 @@ every status change of an event. With an older snapshot, the commit check of a f
 the refusal to cancel an event with live expenses would not see an expense committed
 meanwhile. A reopen that removes the caller's own view of the event is saved and answers 204
 without a body, as an organizer transfer does (ADR-0005).
+
+Amended 2026-11-28 (security review of `0011`): the custodian guard's deletion exception
+covers only clearing the role (new custodian NULL) in the transaction that deletes the old
+custodian's account. A new custodian must be an active member. The application role cannot
+change `users.deleted_at` once it is set, and updates only the `group_people` columns it uses
+(never `id`, `group_id`, `kind`, `user_id` or `joined_at`).
 
 ## Consequences
 

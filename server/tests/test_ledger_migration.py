@@ -192,8 +192,9 @@ async def test_the_upgrade_posts_the_events_that_are_finalized_already(
         assert "cannot downgrade 0010_ledger: the ledger is not empty" in str(excinfo.value)
     assert await journal(db_env) == before
     assert await asyncio.to_thread(_schema, db_env.admin_url) == schema
+    # The head: the refusal also rolls back the downgrade of the later, empty migrations.
     assert await admin_query(db_env.admin_url, "SELECT version_num FROM alembic_version") == [
-        ("0010_ledger",)
+        ("0011_fund",)
     ]
 
 

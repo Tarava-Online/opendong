@@ -78,6 +78,26 @@ async def _setup_roles(admin_url: str, owner_pw: str, app_pw: str) -> None:
 
 
 RESET_STATEMENTS = [
+    # 0011_fund
+    "DROP TABLE IF EXISTS fund_custodian_offers, ledger_transfers CASCADE",
+    "DROP FUNCTION IF EXISTS ledger_transfers_guard()",
+    "DROP FUNCTION IF EXISTS ledger_drop_custodian_offer() CASCADE",  # its trigger is on groups
+    "DROP FUNCTION IF EXISTS ledger_lock_group()",
+    "DROP FUNCTION IF EXISTS ledger_check_fund(uuid, uuid)",
+    "DROP FUNCTION IF EXISTS ledger_cover(uuid, uuid[], uuid, uuid)",
+    "DROP FUNCTION IF EXISTS ledger_post_transfer(uuid, uuid, uuid)",
+    "DROP FUNCTION IF EXISTS ledger_create_transfer(uuid, text, uuid, uuid, bigint, text, bytea)",
+    "DROP FUNCTION IF EXISTS ledger_confirm_transfer(uuid)",
+    "DROP FUNCTION IF EXISTS ledger_reject_transfer(uuid)",
+    "DROP FUNCTION IF EXISTS ledger_cancel_transfer(uuid)",
+    "DROP FUNCTION IF EXISTS ledger_offer_custodian(uuid)",
+    "DROP FUNCTION IF EXISTS ledger_withdraw_custodian_offer()",
+    "DROP FUNCTION IF EXISTS ledger_accept_custodian_offer()",
+    "DROP FUNCTION IF EXISTS ledger_custodian_guard() CASCADE",  # its trigger is on groups
+    "DROP FUNCTION IF EXISTS ledger_release_guard() CASCADE",  # on group_people
+    "DROP FUNCTION IF EXISTS ledger_release_deleted_member()",
+    "DROP FUNCTION IF EXISTS app_fund_overview()",
+    "DROP FUNCTION IF EXISTS users_deletion_final() CASCADE",  # its trigger is on users
     # 0010_ledger
     "DROP TABLE IF EXISTS event_guest_dues, ledger_lines, ledger_entries CASCADE",
     "DROP FUNCTION IF EXISTS ledger_entries_stamp()",
@@ -217,12 +237,13 @@ async def wipe(admin_url: str, statement: str) -> None:
 
 @pytest.fixture
 def no_receipts(db_env: DbEnv) -> None:
-    """For tests that downgrade: 0009 refuses while a receipt exists and 0010 while the
-    ledger has a row, and earlier tests leave some."""
+    """For tests that downgrade: 0009 refuses while a receipt exists, 0010 while the ledger
+    has a row and 0011 while the fund has one, and earlier tests leave some."""
     asyncio.run(
         wipe(
             db_env.admin_url,
-            "TRUNCATE expense_receipts, event_guest_dues, ledger_lines, ledger_entries",
+            "TRUNCATE expense_receipts, event_guest_dues, ledger_lines, ledger_entries, "
+            "ledger_transfers, fund_custodian_offers",
         )
     )
 
