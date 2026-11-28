@@ -32,7 +32,8 @@ jobs:
   server:
     name: server
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # The database suite takes about 30 minutes since the ledger tests (DONG-6).
+    timeout-minutes: 45
     permissions:
       contents: read
     services:
