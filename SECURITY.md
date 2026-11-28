@@ -29,5 +29,4 @@ Do not test against instances you do not own or operate. Do not access other use
 
 ## Supported versions
 
-Only the latest release receives security fixes. Before the first release, only the main
-branch is supported.
+Only the latest release receives security fixes.
