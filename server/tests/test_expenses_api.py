@@ -134,7 +134,7 @@ async def test_money_is_a_strict_integer(
             continue  # a valid adjustment
         r = await world.alice.post(base(world, event), body)
         assert r.status_code == 422, (body, r.text)
-    assert await stored(db_env) == [[], [], [], []]
+    assert await stored(db_env) == [[], [], [], [], []]
 
 
 async def test_a_float_in_the_raw_body_is_refused(world: World, event: dict) -> None:
@@ -244,7 +244,7 @@ async def test_title_and_line_name_rules(world: World, event: dict, title: str) 
 async def test_the_money_rules(db_env: DbEnv, world: World, event: dict, body, code: str) -> None:
     r = await world.alice.post(base(world, event), body(world))
     assert error(r) == (400, code), r.text
-    assert await stored(db_env) == [[], [], [], []]
+    assert await stored(db_env) == [[], [], [], [], []]
 
 
 async def test_a_guest_is_no_payer(world: World, event: dict) -> None:

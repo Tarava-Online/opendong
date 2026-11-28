@@ -1,10 +1,13 @@
 import asyncio
 
+import pytest
 from alembic import command
 from sqlalchemy import text
 
 from app.db import make_engine
 from tests.conftest import DbEnv, admin_query, alembic_config
+
+pytestmark = pytest.mark.usefixtures("no_receipts")
 
 
 async def _probe_exists(admin_url: str) -> bool:
@@ -156,6 +159,9 @@ _SCHEMA = {
     "WHERE n.nspname = 'public' ORDER BY 1, 2, 3, 4",
     "indexes": "SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'public' ORDER BY 1",
     "triggers": "SELECT pg_get_triggerdef(oid) FROM pg_trigger WHERE NOT tgisinternal ORDER BY 1",
+    "constraints": "SELECT c.conrelid::regclass::text, c.conname, pg_get_constraintdef(c.oid) "
+    "FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace "
+    "WHERE n.nspname = 'public' ORDER BY 1, 2, 3",
 }
 
 
@@ -265,6 +271,69 @@ def test_expenses_migration_downgrade_then_upgrade(db_env: DbEnv) -> None:
         command.upgrade(cfg, "0008_expenses")
         assert _schema(db_env.admin_url) == after
         assert _expense_functions(db_env.admin_url) == expected
+    command.upgrade(cfg, "head")
+
+
+_REPLACED_BY_0009 = ("app_expense_list_extras", "expense_commit", "object_delete_pending")
+
+
+def _replaced(admin_url: str) -> dict[str, tuple]:
+    """name: (owner, proconfig, prosrc, the ACL as stored)."""
+    rows = asyncio.run(
+        admin_query(
+            admin_url,
+            "SELECT p.proname, pg_get_userbyid(p.proowner), p.proconfig, p.prosrc, "
+            "p.proacl::text FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
+            "WHERE n.nspname = 'public' AND p.proname = ANY(:names)",
+            names=list(_REPLACED_BY_0009),
+        )
+    )
+    return {name: tuple(rest) for name, *rest in rows}
+
+
+def _outbox_privileges(admin_url: str) -> list[list[tuple]]:
+    """The grants (table and columns) and policies of pending_object_deletes, as stored."""
+    return [
+        asyncio.run(admin_query(admin_url, sql))
+        for sql in (
+            "SELECT relacl::text FROM pg_class WHERE oid = 'pending_object_deletes'::regclass",
+            "SELECT attname, attacl::text FROM pg_attribute "
+            "WHERE attrelid = 'pending_object_deletes'::regclass AND attacl IS NOT NULL",
+            "SELECT policyname, permissive, roles::text, cmd, qual, with_check "
+            "FROM pg_policies WHERE tablename = 'pending_object_deletes' ORDER BY 1",
+        )
+    ]
+
+
+def test_receipts_migration_downgrade_then_upgrade(db_env: DbEnv) -> None:
+    cfg = alembic_config(db_env.owner_url)
+    url = db_env.admin_url
+    # Everything up to 0008 built again: what the downgrade of 0009 has to restore.
+    command.downgrade(cfg, "0003_profile")
+    command.upgrade(cfg, "0008_expenses")
+    before, replaced, outbox = _schema(url), _replaced(url), _outbox_privileges(url)
+    assert set(replaced) == set(_REPLACED_BY_0009)
+    command.upgrade(cfg, "0009_expense_receipts")
+    after, new = _schema(url), _replaced(url)
+    for part in before:
+        # 0009 grants no single column.
+        assert (after[part] != before[part]) is (part != "column_grants"), part
+    assert _outbox_privileges(url) == outbox  # 0009 gives the app nothing more there
+    for name, (owner, config, source, acl) in new.items():
+        old_owner, old_config, old_source, old_acl = replaced[name]
+        assert (owner, config, acl) == (old_owner, old_config, old_acl), name
+        assert owner == "opendong_owner"
+        assert config == ["search_path=pg_catalog, public, pg_temp"], name
+        assert source != old_source, name
+    for _ in range(2):
+        command.downgrade(cfg, "0008_expenses")
+        assert _replaced(url) == replaced
+        assert _outbox_privileges(url) == outbox
+        assert _schema(url) == before
+        command.upgrade(cfg, "0009_expense_receipts")
+        assert _replaced(url) == new
+        assert _outbox_privileges(url) == outbox
+        assert _schema(url) == after
     command.upgrade(cfg, "head")
 
 

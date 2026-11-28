@@ -368,7 +368,7 @@ async def test_a_wrong_expense_fails_at_commit(
             await raw_create(s, world, event, **arguments)
             reached_commit = True
     assert reached_commit and constraint(excinfo) == name
-    assert await stored(db_env) == [[], [], [], []]
+    assert await stored(db_env) == [[], [], [], [], []]
 
 
 @pytest.mark.parametrize("case", BAD)
@@ -381,7 +381,7 @@ async def test_a_wrong_expense_fails_when_made_immediate(
             await raw_create(s, world, event, **arguments)
             await s.execute(text("SET CONSTRAINTS ALL IMMEDIATE"))
     assert constraint(excinfo) == name
-    assert await stored(db_env) == [[], [], [], []]
+    assert await stored(db_env) == [[], [], [], [], []]
 
 
 async def test_immediate_from_the_start_is_only_stricter(
@@ -415,7 +415,7 @@ async def test_a_child_changed_after_the_check_is_checked_again(
             await s.execute(text("SET CONSTRAINTS ALL IMMEDIATE"))  # passes
             await run(s, statement, keys(world, event, expense) | {"p": person} | extra)
     assert constraint(excinfo) == "opendong_expense_sum"
-    assert await stored(db_env) == [[], [], [], []]
+    assert await stored(db_env) == [[], [], [], [], []]
 
 
 @pytest.mark.parametrize("gone", ["attendance", "membership"])
@@ -439,7 +439,7 @@ async def test_a_payer_row_taken_away_for_a_moment_is_judged_again(
             assert await run(s, statement, k) == 1
             await run(s, INSERT_PAYER, k | {"amount": 1000})
     assert constraint(excinfo) == "opendong_expense_payer"
-    assert await stored(db_env) == [[], [], [], []]
+    assert await stored(db_env) == [[], [], [], [], []]
 
 
 @pytest.mark.parametrize(
@@ -669,7 +669,7 @@ async def test_an_expense_is_not_born_deleted(
                 text(statement),
                 keys(world, event, str(uuid.uuid4())) | {"me": world.pid["alice"]},
             )
-    assert await stored(db_env) == [[], [], [], []]
+    assert await stored(db_env) == [[], [], [], [], []]
 
 
 @pytest.mark.parametrize("forged", [_FORGED, "now() + interval '10 years'", "'infinity'"])
@@ -1035,13 +1035,13 @@ async def test_a_delete_makes_room_in_the_same_transaction(
     assert live == 300
 
 
-# ---------------------------------------------------------------- no receipts before 0009
+# ---------------------------------------------------------------- no empty receipt version
 @pytest.mark.parametrize("immediate", [False, True])
 @pytest.mark.parametrize(
     ("action", "version"),
     [("receipt_added", 1), ("receipt_removed", 1), ("receipt_removed", 250)],
 )
-async def test_there_is_no_receipt_version_yet(
+async def test_a_receipt_action_without_a_receipt_change_is_refused(
     db_env: DbEnv,
     world: World,
     event: dict,

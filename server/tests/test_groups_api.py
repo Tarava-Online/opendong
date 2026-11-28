@@ -243,7 +243,8 @@ async def test_deleted_account_shows_as_deleted_member(api: AuthApi, users: User
     """A deletion leaves every group; should a row ever remain active, nothing of it shows."""
     admin, bob, _, group, _, b, _ = await _household(users)
     await api.sql(
-        "UPDATE users SET deleted_at = now(), display_name = 'leftover', avatar_key = 'k' "
+        "UPDATE users SET deleted_at = now(), display_name = 'leftover', "
+        "avatar_key = 'avatars/11111111-1111-4111-8111-111111111111.jpg' "
         "WHERE id = CAST(:u AS uuid)",
         u=bob.id,
     )

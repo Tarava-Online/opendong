@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Open Dong API
-  version: 0.2.0
+  version: 0.3.0
   license:
     name: GNU Affero General Public License v3.0 or later
     identifier: AGPL-3.0-or-later
@@ -1533,7 +1533,7 @@ paths:
         "409": { $ref: "#/components/responses/NotEditable" }
 
   # ---------------------------------------------------------------- expenses (bearer token)
-  # For 0.3.0; the receipt operations are still planned. Design: docs/adr/0006-expenses-receipts.md.
+  # Served since 0.3.0 (E4). Design: docs/adr/0006-expenses-receipts.md.
   # Visibility is that of the event (ADR-0005): a caller who may not see the event gets 404
   # `not_found` on every route, exactly like an id that does not exist. Any viewer of the event
   # reads and adds expenses; changing one needs its creator, a person named as its payer, the
@@ -1758,7 +1758,6 @@ paths:
     post:
       operationId: expenseReceiptCreate
       tags: [expenses]
-      x-opendong-status: planned
       x-opendong-since: "0.3.0"
       summary: Add a receipt photo (creator, payer, organizer or admin who can see the event)
       description: |
@@ -1816,7 +1815,6 @@ paths:
     delete:
       operationId: expenseReceiptDelete
       tags: [expenses]
-      x-opendong-status: planned
       x-opendong-since: "0.3.0"
       summary: Remove a receipt (creator, payer, organizer or admin who can see the event)
       description: |
@@ -1834,6 +1832,7 @@ paths:
         "403": { $ref: "#/components/responses/NotExpenseEditor" }
         "404": { $ref: "#/components/responses/ExpenseNotFound" }
         "409": { $ref: "#/components/responses/NotEditable" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
 
 components:
   parameters:

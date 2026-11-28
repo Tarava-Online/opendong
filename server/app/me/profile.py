@@ -6,7 +6,6 @@ deletion cannot put personal data back on the tombstone row. Nothing here logs n
 card, IBAN, email, object keys or image bytes.
 """
 
-import asyncio
 import logging
 import uuid
 from datetime import UTC, datetime
@@ -16,24 +15,22 @@ from sqlalchemy import text
 
 from app.auth.emailcode import PURPOSE_RESET_PASSWORD, PURPOSE_VERIFY_EMAIL
 from app.auth.service import AuthContext, AuthService, clean_display_name
-from app.errors import ApiError, unauthenticated, unavailable
+from app.errors import ApiError, unauthenticated
 from app.expenses.export import export_expenses
 from app.groups.membership import export_groups, leave_all_groups
 from app.me.balance import BalanceGuard
-from app.me.images import UnsupportedImage, process_avatar
+from app.me.images import ImageDecoder, process_avatar
 from app.me.schemas import AccountDeleteIn, MeUpdateIn
 from app.me.validation import clean_iban, clean_payment_card
-from app.storage import ObjectStore, ObjectStoreError
-from app.storage.outbox import ObjectDeleteQueue, enqueue
+from app.storage import ObjectStore
+from app.storage.outbox import ObjectDeleteQueue, enqueue, own_key
+from app.storage.upload import stored_object
 
 logger = logging.getLogger("opendong.profile")
 
 EXPORT_PER_USER = (5, 3600)
 AVATAR_PER_USER = (10, 3600)
-DECODE_WAIT_SECONDS = 5
-# A PNG or WebP at the pixel limit needs a few hundred MiB while it is decoded and converted;
-# this bounds how many are in memory at once.
-MAX_PARALLEL_DECODES = 2
+AVATAR_PREFIX = "avatars/"  # the form of the key is a CHECK of migration 0009
 
 _LOCK_LIVE_USER = text(
     "SELECT avatar_key FROM users WHERE id = :id AND deleted_at IS NULL FOR NO KEY UPDATE"
@@ -48,12 +45,13 @@ class ProfileService:
         store: ObjectStore,
         guard: BalanceGuard,
         deletes: ObjectDeleteQueue,
+        decoder: ImageDecoder,
     ) -> None:
         self.auth = auth
         self.store = store
         self.deletes = deletes
         self.guard = guard
-        self._decodes = asyncio.Semaphore(MAX_PARALLEL_DECODES)
+        self.decoder = decoder
 
     # ------------------------------------------------------------------ update
     async def update(self, ctx: AuthContext, body: MeUpdateIn) -> dict[str, Any]:
@@ -99,62 +97,13 @@ class ProfileService:
     async def check_upload_rate(self, ctx: AuthContext) -> None:
         await self.auth.limiter.hit("avatar:usr", str(ctx.user_id), *AVATAR_PER_USER)
 
-    async def _discard(self, key: str) -> None:
-        """Delete an already queued object right away. If that fails, the sweeper retries."""
-        try:
-            await self.deletes.delete_now(key)
-        except Exception as exc:  # noqa: BLE001 - the request already succeeded
-            logger.warning("could not clear a queued deletion (%s)", type(exc).__name__)
-
-    async def _abandon_upload(self, key: str, *, certainly_unused: bool) -> None:
-        """Queue the object of an upload that did not complete.
-
-        It is deleted right away only when no row can point to it. After any other failure
-        the commit may have happened although its answer was lost; the sweeper checks that.
-        """
-        try:
-            await self.deletes.add(key)
-        except Exception as exc:  # noqa: BLE001 - the original error must reach the caller
-            logger.warning("could not queue an unused object (%s)", type(exc).__name__)
-            certainly_unused = True  # nothing else will remove it: try now
-        if certainly_unused:
-            await self._discard(key)
-
-    async def _decode(self, upload: bytes) -> bytes:
-        try:
-            async with asyncio.timeout(DECODE_WAIT_SECONDS):
-                await self._decodes.acquire()
-        except TimeoutError:
-            raise unavailable() from None
-        try:
-            return await asyncio.to_thread(process_avatar, upload)
-        except UnsupportedImage:
-            raise ApiError(400, "unsupported_image") from None
-        finally:
-            self._decodes.release()
-
     async def put_avatar(self, ctx: AuthContext, upload: bytes) -> dict[str, Any]:
-        jpeg = await self._decode(upload)
-        key = f"avatars/{uuid.uuid4()}.jpg"
-        try:
-            await self.store.put(key, jpeg, "image/jpeg")
-        except ObjectStoreError:
-            # A timed-out request may still have stored the object.
-            await self._abandon_upload(key, certainly_unused=False)
-            raise unavailable() from None
-        except BaseException:
-            await self._abandon_upload(key, certainly_unused=False)
-            raise
-        try:
+        jpeg = await self.decoder.run(process_avatar, upload)
+        key = f"{AVATAR_PREFIX}{uuid.uuid4()}.jpg"
+        async with stored_object(self.store, self.deletes, key, jpeg):
             old = await self._swap_avatar(ctx.user_id, key)
-        except ApiError:  # raised inside the transaction, so it rolled back
-            await self._abandon_upload(key, certainly_unused=True)
-            raise
-        except BaseException:
-            await self._abandon_upload(key, certainly_unused=False)
-            raise
         if old is not None:
-            await self._discard(old)  # only after the commit
+            await self.deletes.discard(old)  # only after the commit
         return await self.auth.me(ctx)
 
     async def _swap_avatar(self, user_id: uuid.UUID, key: str | None) -> str | None:
@@ -167,14 +116,15 @@ class ProfileService:
             if row is None:
                 raise unauthenticated()
             await s.execute(_SET_AVATAR, {"id": user_id, "key": key})
-            if row[0] is not None:
-                await enqueue(s, row[0])
-        return row[0]
+            old = own_key(row[0], AVATAR_PREFIX)
+            if old is not None:
+                await enqueue(s, old)
+        return old
 
     async def delete_avatar(self, ctx: AuthContext) -> None:
         old = await self._swap_avatar(ctx.user_id, None)
         if old is not None:
-            await self._discard(old)
+            await self.deletes.discard(old)
 
     # ------------------------------------------------------------------ export
     async def export(self, ctx: AuthContext) -> dict[str, Any]:
@@ -249,8 +199,9 @@ class ProfileService:
                 text("UPDATE sessions SET device_name = '' WHERE user_id = :id"),
                 {"id": ctx.user_id},
             )
-            if row[0] is not None:
-                await enqueue(s, row[0])  # the photo: in the outbox when this commits
+            photo = own_key(row[0], AVATAR_PREFIX)
+            if photo is not None:
+                await enqueue(s, photo)  # in the outbox when this commits
         # Committed. What follows is cleanup and must not turn the deletion into an error.
         try:
             for purpose in (PURPOSE_VERIFY_EMAIL, PURPOSE_RESET_PASSWORD):
@@ -258,5 +209,5 @@ class ProfileService:
         except ApiError:
             # They expire within 10 minutes and no lookup returns a deleted account.
             logger.warning("could not revoke email codes after a deletion: store unavailable")
-        if row[0] is not None:
-            await self._discard(row[0])
+        if photo is not None:
+            await self.deletes.discard(photo)

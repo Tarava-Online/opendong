@@ -520,9 +520,10 @@ row. Reads of a single expense use the policies. `app_can_see_event()` and
 points to. It must also drop a key that `expense_receipts.object_key` points to, before it
 returns anything; otherwise a lost commit answer after an upload would let the sweeper delete a
 receipt in use. The owner policy on `expense_receipts` is what lets it see those rows under
-`FORCE RLS`; a test covers this. The 0009 downgrade first queues every receipt key, then drops
-the table and restores the 0003 body. The 0008 downgrade drops the expense tables, their
-triggers and functions (expense data is lost).
+`FORCE RLS`; a test covers this. The 0009 downgrade refuses while a receipt exists; otherwise
+it drops the table and restores the 0003 body (amended 2026-11-28, second note of that day
+below). The 0008 downgrade drops the expense tables, their triggers and functions (expense
+data is lost).
 
 ### Receipts
 
@@ -539,14 +540,16 @@ triggers and functions (expense data is lost).
   under the size limit; re-encode; `put` under a random key `receipts/<uuid4>.jpg`; in a second
   transaction lock, check everything again, bump the version (`receipt_added`) and insert the
   row. Any failure after `put` queues the key (deleted at once only when no row can point to
-  it, as for avatars).
+  it, as for avatars; when a row may point to it and queueing fails too, the object stays).
 - Removing a receipt, or soft-deleting its expense, deletes the row and queues the object in
   the same transaction; the server then deletes it at once, and the sweeper retries failures.
   The history keeps the receipt id.
 - URLs are presigned GET URLs valid at most 300 seconds, created only after the visibility
   check and only inside an expense response (`expenseGet`, create, update, upload, removal).
-  The list returns counts, the history returns ids; neither has URLs. Keys are never returned
-  or logged.
+  The list returns counts, the history returns ids; neither has URLs. No response has a key
+  as a field of its own and the server never logs one, but a client **does** learn a key: it
+  is the path of the presigned URL. So no protection rests on a key being secret; see the
+  checks and unique constraints in the note on the security review below.
 
 ### Error codes
 
@@ -657,6 +660,62 @@ Amended 2026-11-27:
   the creator of one expense cannot use that write for rows of another; a payer removed while
   their own statement waits writes nothing. Through the API and, as the app role, in SQL.
 - A repeated delete of a deleted expense by a viewer who is no editor answers 403.
+
+Amended 2026-11-28 (as built in `0009`):
+
+- **Two more trigger functions**, both invoker, never granted. `expense_receipts_stamp()`
+  (`BEFORE INSERT`) sets `created_at` from the database clock and ignores the caller's value;
+  the list above had no place for that, because `expense_children_guard` is not replaced.
+  `expense_receipts_queue_object()` is item 5 of "Database enforcement".
+- **The outbox gets no new privilege.** The queue trigger needs only the `INSERT` grant and
+  policy that `0003` gave the app role: `ON CONFLICT DO NOTHING` without a conflict target
+  needs no `SELECT` privilege or policy.
+- **`object_delete_pending` filters twice.** Its `DELETE` and its `SELECT` take separate
+  snapshots, so an entry for a live key committed between them would have been returned. The
+  `SELECT` now leaves out referenced keys too. The columns that point to a stored object are
+  `users.avatar_key` and `expense_receipts.object_key`; a migration that adds one must add it
+  to this function.
+- **The receipt rules of `expense_commit`** compare the ids of the receipt rows with those in
+  the revision of `version - 1` (without one, every row counts as new). A deleted expense with
+  a receipt left, or a version whose changes do not fit its action, is refused as
+  `opendong_expense_receipt_action` (no API error); a sixth receipt as
+  `opendong_expense_limit`. With `SET CONSTRAINTS ALL IMMEDIATE` set first, a receipt version
+  is refused as soon as the expense row is written: stricter, and the server does not do it.
+- **Stored size.** An image at 2048 px with much noise can exceed 5 MiB at quality 85. The
+  server then encodes it at 70, 50 or 30, and answers 400 `unsupported_image` if even that
+  is too large.
+- **Removing a receipt** checks in this order: expense (404), editor (403), the receipt on
+  this expense (404), status (409). So a repeated removal answers 404 also after the event
+  was closed.
+- **Uploading** names no `version`: the second transaction takes the current one.
+
+Amended 2026-11-28 (security review of `0009`):
+
+- **A key is not a secret, so each key column is constrained.** The app role may write
+  `users.avatar_key` of its own row. With injected SQL a user could point it at a receipt key
+  or at another user's avatar key, read from a presigned URL: the server would sign that
+  object and, when the avatar was replaced or removed or the account deleted, delete it at
+  once without asking the database whether it is in use. `0009` therefore adds
+  `CHECK (avatar_key IS NULL OR avatar_key ~ '^avatars/<uuid>[.]jpg$')` and makes the index
+  `users_avatar_key` unique. Receipts have had both since the table exists
+  (`receipts/<uuid>.jpg`, `UNIQUE (object_key)`). A violation has no API error (500).
+  Postgres leaves `Failing row contains` and `Key (...) already exists` out of the error when
+  row-level security applies to the writing role, so neither the row nor the key reaches a
+  log; this rests on `users` and `expense_receipts` keeping row-level security (tested). A
+  role that bypasses it, a superuser, does get them.
+- **A second line in the service.** A value read from a key column is deleted, or queued by
+  the service, only with the prefix of its kind (`avatars/`, `receipts/`); anything else is
+  kept and logged as a problem without the value.
+- **An unknown end of an upload keeps the object.** If the connection drops during `COMMIT`,
+  queueing the key usually fails too. Only a caller that knows no row can point to the key
+  then deletes the object at once; otherwise it stays as an orphan.
+- **The downgrade refuses to lose receipts.** While `expense_receipts` has a row, it fails
+  before changing anything. Dropping the table would lose the images, and after a new upgrade
+  `expense_commit` would refuse every change of an expense whose latest revision lists them.
+  With an empty table no live expense is in that state, so there is no second check: every
+  change of a receipt row runs `expense_commit`, which writes the latest revision from the
+  rows there are. Only the owner or a superuser going around the triggers (`TRUNCATE`,
+  disabled triggers) could produce it. An empty table needs no queueing.
 
 ## E5 hooks
 

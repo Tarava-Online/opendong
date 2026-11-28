@@ -78,6 +78,7 @@ async def _setup_roles(admin_url: str, owner_pw: str, app_pw: str) -> None:
 
 
 RESET_STATEMENTS = [
+    "DROP TABLE IF EXISTS expense_receipts CASCADE",
     "DROP TABLE IF EXISTS expense_revisions, expense_lines, expense_payers, expenses CASCADE",
     "DROP TABLE IF EXISTS event_guests, event_attendees, events CASCADE",
     "DROP FUNCTION IF EXISTS app_can_see_event(uuid)",
@@ -119,6 +120,9 @@ RESET_STATEMENTS = [
     "DROP FUNCTION IF EXISTS app_expense_list_extras(uuid)",
     "DROP FUNCTION IF EXISTS my_expense_paid_export()",
     "DROP FUNCTION IF EXISTS my_expense_entry_export()",
+    # 0009_expense_receipts
+    "DROP FUNCTION IF EXISTS expense_receipts_stamp()",
+    "DROP FUNCTION IF EXISTS expense_receipts_queue_object()",
     "DROP TABLE IF EXISTS rls_probe",
     "DROP FUNCTION IF EXISTS app_current_group_id()",
     "DROP FUNCTION IF EXISTS app_current_user_id()",
@@ -185,6 +189,13 @@ def db_env() -> DbEnv:
     )
     command.upgrade(alembic_config(env.owner_url), "head")
     return env
+
+
+@pytest.fixture
+def no_receipts(db_env: DbEnv) -> None:
+    """For tests that downgrade: 0009 refuses while a receipt exists, and earlier tests
+    leave some."""
+    asyncio.run(_admin_run(db_env.admin_url, ["TRUNCATE expense_receipts"]))
 
 
 @pytest.fixture

@@ -7,7 +7,21 @@ import yaml
 
 from tests.conftest import DbEnv
 from tests.events_helpers import FixedClock, World, day, make_world
-from tests.expenses_helpers import add, base, changed, itemised, lump, put, remove, stored, url
+from tests.expenses_helpers import (
+    add,
+    attach,
+    base,
+    changed,
+    drop_receipt,
+    itemised,
+    jpeg,
+    lump,
+    put,
+    remove,
+    stored,
+    upload,
+    url,
+)
 from tests.groups_helpers import UNKNOWN, User, Users, error
 
 CONTRACT = Path(__file__).resolve().parents[2] / "contract" / "openapi.yaml"
@@ -28,11 +42,19 @@ ROUTES: dict[str, tuple[str, str, dict | None]] = {
     "expenseUpdate": ("PUT", "/{expense}", _BODY | {"version": 1}),
     "expenseDelete": ("DELETE", "/{expense}?version=1", None),
     "expenseHistory": ("GET", "/{expense}/history", None),
+    # UPLOAD: a POST whose body is a multipart photo.
+    "expenseReceiptCreate": ("UPLOAD", "/{expense}/receipts", None),
+    "expenseReceiptDelete": ("DELETE", "/{expense}/receipts/{receipt}", None),
 }
 # The routes that name one expense.
-ONE = ("expenseGet", "expenseUpdate", "expenseDelete", "expenseHistory")
-# Of 0009; they come with their own cases.
-RECEIPTS = {"expenseReceiptCreate", "expenseReceiptDelete"}
+ONE = (
+    "expenseGet",
+    "expenseUpdate",
+    "expenseDelete",
+    "expenseHistory",
+    "expenseReceiptCreate",
+    "expenseReceiptDelete",
+)
 NEW_ID = "11111111-1111-4111-8111-111111111111"
 
 
@@ -42,15 +64,35 @@ async def world(make_api) -> World:
 
 
 async def call(
-    user: User, operation: str, group: str, event: str, expense: str, person: str
+    user: User,
+    operation: str,
+    group: str,
+    event: str,
+    expense: str,
+    person: str,
+    receipt: str = UNKNOWN,
 ) -> object:
     method, suffix, body = ROUTES[operation]
     if body is not None:
         body = body | {"payers": [{"person_id": person, "amount": 5}]}
         if body.get("id") == "{new}":
             body["id"] = NEW_ID
-    path = f"/v1/groups/{group}/events/{event}/expenses" + suffix.format(expense=expense)
+    path = f"/v1/groups/{group}/events/{event}/expenses" + suffix.format(
+        expense=expense, receipt=receipt
+    )
+    if method == "UPLOAD":
+        return await user.api.client.post(
+            path,
+            files={"file": ("a.jpg", jpeg(), "image/jpeg")},
+            headers=user.api.bearer(user.tokens),
+        )
     return await user.call(method, path, body)
+
+
+async def _with_receipt(user: User, world: World, event: dict, body: dict) -> tuple[dict, str]:
+    """An expense with one receipt, so the receipt routes have something real to name."""
+    expense = await attach(user, world, event, await add(user, world, event, body))
+    return expense, expense["receipts"][0]["id"]
 
 
 def test_the_route_table_covers_every_expense_operation() -> None:
@@ -61,15 +103,20 @@ def test_the_route_table_covers_every_expense_operation() -> None:
         for op in item.values()
         if isinstance(op, dict) and "expenses" in op.get("tags", [])
     }
-    assert {name for name, status in operations.items() if status is None} == set(ROUTES)
-    assert {name for name, status in operations.items() if status == "planned"} == RECEIPTS
+    assert operations == dict.fromkeys(ROUTES)  # every one, and none still planned
 
 
 async def _same_as_unknown(
-    user: User, operation: str, group: str, event: str, expense: str, person: str
+    user: User,
+    operation: str,
+    group: str,
+    event: str,
+    expense: str,
+    person: str,
+    receipt: str = UNKNOWN,
 ) -> None:
     """404, byte for byte what an id that does not exist gives."""
-    r = await call(user, operation, group, event, expense, person)
+    r = await call(user, operation, group, event, expense, person, receipt)
     assert error(r) == NOT_FOUND, r.text
     unknown = await call(user, operation, group, UNKNOWN, UNKNOWN, person)
     assert (unknown.status_code, unknown.content) == (r.status_code, r.content)
@@ -81,7 +128,7 @@ async def test_1_a_non_attending_member_and_admin_get_404(
     db_env: DbEnv, world: World, intruder: str, operation: str
 ) -> None:
     event = await world.event(world.alice, ("alice", "carol"))
-    expense = await add(world.alice, world, event)
+    expense, receipt = await _with_receipt(world.alice, world, event, lump(world))
     before = await stored(db_env)
     await _same_as_unknown(
         getattr(world, intruder),
@@ -90,6 +137,7 @@ async def test_1_a_non_attending_member_and_admin_get_404(
         event["id"],
         expense["id"],
         world.pid["alice"],
+        receipt,
     )
     assert await stored(db_env) == before
 
@@ -99,11 +147,11 @@ async def test_2_a_user_of_another_group_gets_404(
     db_env: DbEnv, world: World, operation: str
 ) -> None:
     event = await world.event(world.alice, ("alice",))
-    expense = await add(world.alice, world, event)
+    expense, receipt = await _with_receipt(world.alice, world, event, lump(world))
     before = await stored(db_env)
     for group in (world.group["id"], world.other["id"]):
         await _same_as_unknown(
-            world.eve, operation, group, event["id"], expense["id"], world.pid["eve"]
+            world.eve, operation, group, event["id"], expense["id"], world.pid["eve"], receipt
         )
     assert await stored(db_env) == before
 
@@ -115,7 +163,7 @@ async def test_3_ids_of_another_event_or_group_are_404(
     event = await world.event(world.alice, ("alice",))
     await add(world.alice, world, event)
     second = await world.event(world.alice, ("alice",))
-    of_second = await add(world.alice, world, second)
+    of_second, receipt = await _with_receipt(world.alice, world, second, lump(world))
     r = await world.eve.post(
         f"/v1/groups/{world.other['id']}/events",
         {"name": "B", "start_date": day(), "attendees": world.attendees("eve")},
@@ -138,7 +186,13 @@ async def test_3_ids_of_another_event_or_group_are_404(
         (other_event["id"], of_eve["id"]),  # another group's event under this group
     ):
         r = await call(
-            world.alice, operation, world.group["id"], event_id, expense_id, world.pid["alice"]
+            world.alice,
+            operation,
+            world.group["id"],
+            event_id,
+            expense_id,
+            world.pid["alice"],
+            receipt,
         )
         assert error(r) == NOT_FOUND, (event_id, expense_id)
     assert await stored(db_env) == before
@@ -173,7 +227,7 @@ async def test_4_a_draft_is_the_organizers_only(
     else:
         # A draft holds no expense, so there is none to name.
         assert error(r) == NOT_FOUND
-    assert await stored(db_env) == [[], [], [], []]
+    assert await stored(db_env) == [[], [], [], [], []]
 
 
 async def _bob_bears_carol(world: World, attendees: tuple[str, ...] = ()) -> dict:
@@ -213,20 +267,28 @@ async def test_5_the_effective_bearer_reads_and_adds(db_env: DbEnv, world: World
     )
     assert error(r) == (403, "not_expense_editor")
     assert error(await remove(world.bob, world, event, expense)) == (403, "not_expense_editor")
+    r = await upload(world.bob, world, event, expense)
+    assert error(r) == (403, "not_expense_editor")
+    r = await drop_receipt(world.bob, world, event, expense, UNKNOWN)
+    assert error(r) == (403, "not_expense_editor")
     assert await stored(db_env) == before
-    # The creator of an expense edits it.
+    # The creator of an expense edits it, receipts included.
+    own = await attach(world.bob, world, event, own)
     assert (await remove(world.bob, world, event, own)).status_code == 204
 
 
-@pytest.mark.parametrize("operation", ["expenseUpdate", "expenseDelete"])
+@pytest.mark.parametrize(
+    "operation",
+    ["expenseUpdate", "expenseDelete", "expenseReceiptCreate", "expenseReceiptDelete"],
+)
 async def test_6_a_viewer_who_is_no_editor_gets_403(
     db_env: DbEnv, world: World, operation: str
 ) -> None:
     # Carol attends: not the creator, organizer, admin or payer.
     event = await world.event(world.alice, ("alice", "bob", "carol"))
-    expense = await add(world.bob, world, event, lump(world, {"bob": 5}))
+    expense, receipt = await _with_receipt(world.bob, world, event, lump(world, {"bob": 5}))
     before = await stored(db_env)
-    ids = (world.group["id"], event["id"], expense["id"], world.pid["carol"])
+    ids = (world.group["id"], event["id"], expense["id"], world.pid["carol"], receipt)
     assert error(await call(world.carol, operation, *ids)) == (403, "not_expense_editor")
     assert await stored(db_env) == before
 
@@ -236,14 +298,20 @@ async def test_6_a_creator_who_lost_visibility_gets_404(
     db_env: DbEnv, world: World, operation: str
 ) -> None:
     event = await world.event(world.alice, ("alice", "bob"))
-    expense = await add(world.bob, world, event, lump(world, {"alice": 5}))
+    expense, receipt = await _with_receipt(world.bob, world, event, lump(world, {"alice": 5}))
     r = await world.alice.call(
         "PUT", world.url(event, "/attendees"), {"attendees": world.attendees("alice")}
     )
     assert r.status_code == 200, r.text
     before = await stored(db_env)
     await _same_as_unknown(
-        world.bob, operation, world.group["id"], event["id"], expense["id"], world.pid["alice"]
+        world.bob,
+        operation,
+        world.group["id"],
+        event["id"],
+        expense["id"],
+        world.pid["alice"],
+        receipt,
     )
     assert await stored(db_env) == before
 
@@ -260,7 +328,7 @@ async def test_7_the_former_viewer_gets_404(
     else:
         event = await world.event(world.alice, ("alice", "carol"))
         viewer = world.carol
-    expense = await add(viewer, world, event, lump(world, {"alice": 5}))
+    expense, receipt = await _with_receipt(viewer, world, event, lump(world, {"alice": 5}))
     assert (await viewer.get(url(world, event, expense))).status_code == 200
     if how == "organizer_transfer":
         r = await world.bob.call(
@@ -276,7 +344,13 @@ async def test_7_the_former_viewer_gets_404(
         assert (await world.carol.leave(world.group)).status_code == 204
     before = await stored(db_env)
     r = await call(
-        viewer, operation, world.group["id"], event["id"], expense["id"], world.pid["alice"]
+        viewer,
+        operation,
+        world.group["id"],
+        event["id"],
+        expense["id"],
+        world.pid["alice"],
+        receipt,
     )
     assert error(r) == NOT_FOUND
     assert "url" not in r.text

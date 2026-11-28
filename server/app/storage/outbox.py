@@ -25,6 +25,18 @@ async def enqueue(session: AsyncSession, key: str) -> None:
     await session.execute(_ENQUEUE, {"key": key})
 
 
+def own_key(key: str | None, prefix: str) -> str | None:
+    """``key``, read from a row, if it names an object of the kind the caller may delete.
+
+    The constraints of the database allow no other. Should one come back all the same, the
+    object can be somebody else's: it is neither queued nor deleted here.
+    """
+    if key is None or key.startswith(prefix):
+        return key
+    logger.warning("kept a stored object: its key has an unexpected form")
+    return None
+
+
 class ObjectDeleteQueue:
     """Deletes queued objects. Its sessions set no ``app.user_id``."""
 
@@ -36,6 +48,28 @@ class ObjectDeleteQueue:
         """Queue ``key`` in a transaction of its own."""
         async with self.sm() as s, s.begin():
             await enqueue(s, key)
+
+    async def discard(self, key: str) -> None:
+        """Delete an already queued object right away. If that fails, the sweeper retries."""
+        try:
+            await self.delete_now(key)
+        except Exception as exc:  # noqa: BLE001 - the request already succeeded
+            logger.warning("could not clear a queued deletion (%s)", type(exc).__name__)
+
+    async def abandon(self, key: str, *, certainly_unused: bool) -> None:
+        """Queue the object of an upload that did not complete.
+
+        It is deleted right away only when no row can point to it. After any other failure
+        the commit may have happened although its answer was lost; the sweeper checks that.
+        If the key cannot be queued then either (a connection that drops during COMMIT fails
+        both), the object stays: an orphan is better than a row without its object.
+        """
+        try:
+            await self.add(key)
+        except Exception as exc:  # noqa: BLE001 - the original error must reach the caller
+            logger.warning("could not queue an unused object (%s)", type(exc).__name__)
+        if certainly_unused:
+            await self.discard(key)
 
     async def _run(self, query: str, key: str) -> None:
         async with self.sm() as s, s.begin():

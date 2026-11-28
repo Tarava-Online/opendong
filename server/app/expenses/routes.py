@@ -1,4 +1,4 @@
-"""/v1/groups/{group_id}/events/{event_id}/expenses endpoints (receipts come with 0009).
+"""/v1/groups/{group_id}/events/{event_id}/expenses endpoints, receipts included.
 
 ``Member`` runs before the body is judged: a non-member always gets the same 404.
 """
@@ -18,6 +18,7 @@ from app.expenses.schemas import (
 )
 from app.expenses.service import ExpenseService
 from app.groups.routes import Member
+from app.me.upload import UPLOAD_BODY, read_upload
 
 router = APIRouter(prefix="/v1/groups/{group_id}/events/{event_id}/expenses", tags=["expenses"])
 
@@ -78,6 +79,41 @@ async def expense_delete(
 ) -> Response:
     await svc.delete_expense(member, event_id, expense_id, version)
     return Response(status_code=204)
+
+
+@router.post(
+    "/{expense_id}/receipts",
+    operation_id="expenseReceiptCreate",
+    status_code=201,
+    response_model=ExpenseOut,
+    openapi_extra=UPLOAD_BODY,
+)
+async def receipt_create(
+    request: Request,
+    event_id: uuid.UUID,
+    expense_id: uuid.UUID,
+    svc: Service,
+    member: Member,
+    line_id: uuid.UUID | None = None,
+) -> dict:
+    # Rate limit and every check of the expense before any of the body is read.
+    await svc.check_receipt_upload(member, event_id, expense_id, line_id)
+    return await svc.add_receipt(member, event_id, expense_id, line_id, await read_upload(request))
+
+
+@router.delete(
+    "/{expense_id}/receipts/{receipt_id}",
+    operation_id="expenseReceiptDelete",
+    response_model=ExpenseOut,
+)
+async def receipt_delete(
+    event_id: uuid.UUID,
+    expense_id: uuid.UUID,
+    receipt_id: uuid.UUID,
+    svc: Service,
+    member: Member,
+) -> dict:
+    return await svc.delete_receipt(member, event_id, expense_id, receipt_id)
 
 
 @router.get(

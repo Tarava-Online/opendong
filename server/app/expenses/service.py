@@ -7,10 +7,21 @@ checks, in this order: the expense (404), the editor (403), the status (409), th
 (409), the body (400) and the limits (409). Nothing here logs amounts, titles or line names.
 
 A change always writes the expense row first: the UPDATE policy judges the editor against the
-payer rows as they were, and the database refuses to change a payer or a line otherwise. So a
-payer may remove their own payer row in the change that does it.
+payer rows as they were, and the database refuses to change a payer, a line or a receipt
+otherwise. So a payer may remove their own payer row in the change that does it.
+
+A receipt upload holds no lock while the body is read and the image decoded: one short
+transaction checks before that, a second one checks everything again and writes. The object
+of a deleted receipt row is queued by the database in the same transaction and then deleted at
+once; the sweeper retries failures.
+
+An object key is no secret from a client: it is the path of the receipt's presigned URL. No
+response has it as a field of its own and it is never logged, but nothing rests on that. What
+keeps a known key from being signed as something else, or deleted through another row, are the
+constraints: the form of each key column and its uniqueness (migration 0009).
 """
 
+import asyncio
 import logging
 import uuid
 from collections.abc import AsyncIterator, Collection
@@ -36,16 +47,23 @@ from app.expenses.validation import (
 )
 from app.groups.membership import Roster, locked_roster, not_found, read_roster
 from app.groups.service import Membership, limit_reached
+from app.me.images import ImageDecoder, process_receipt
+from app.storage.outbox import ObjectDeleteQueue, own_key
+from app.storage.upload import stored_object
 
 logger = logging.getLogger("opendong.expenses")
 
 # Rate limits: (limit, window in seconds).
 EXPENSE_CREATE_PER_USER = (100, 3600)
 EXPENSE_UPDATE_PER_USER = (200, 3600)
-# The database check has the same limits (migration 0008).
+RECEIPT_UPLOAD_PER_USER = (30, 3600)
+# The database check has the same limits (migrations 0008 and 0009).
 MAX_LIVE_PER_EVENT = 300
 MAX_ROWS_PER_EVENT = 1000
 MAX_VERSIONS = 200
+MAX_RECEIPTS = 5
+RECEIPT_URL_TTL_SECONDS = 300
+RECEIPT_PREFIX = "receipts/"  # the form of the key is a CHECK of migration 0009
 
 _EVENT = text("SELECT id, status, organizer_person_id FROM events WHERE group_id = :g AND id = :e")
 _SHARE_EVENT = text("SELECT id FROM events WHERE group_id = :g AND id = :e FOR SHARE")
@@ -79,6 +97,31 @@ _PAYERS = text(
 _LINES = text(
     "SELECT id, name, amount, quantity, unit_price FROM expense_lines "
     "WHERE group_id = :g AND event_id = :e AND expense_id = :x ORDER BY position"
+)
+_RECEIPTS = text(
+    "SELECT id, line_id, object_key, width, height, byte_size, uploaded_by_person_id, "
+    "created_at FROM expense_receipts "
+    "WHERE group_id = :g AND event_id = :e AND expense_id = :x ORDER BY created_at, id"
+)
+# The database takes created_at from its own clock.
+_ADD_RECEIPT = text(
+    "INSERT INTO expense_receipts (id, group_id, event_id, expense_id, line_id, object_key, "
+    "byte_size, width, height, uploaded_by_person_id) VALUES (:r, :g, :e, :x, :line, :key, "
+    ":size, :width, :height, :me)"
+)
+# The database queues the object of every row that goes.
+_DROP_RECEIPT = text(
+    "DELETE FROM expense_receipts "
+    "WHERE group_id = :g AND event_id = :e AND expense_id = :x AND id = :r RETURNING object_key"
+)
+_DROP_ALL_RECEIPTS = text(
+    "DELETE FROM expense_receipts "
+    "WHERE group_id = :g AND event_id = :e AND expense_id = :x RETURNING object_key"
+)
+# The next version with the content as it is; the receipt rows change after it.
+_RECEIPT_VERSION = text(
+    "UPDATE expenses SET version = version + 1, change_action = :action "
+    "WHERE group_id = :g AND event_id = :e AND id = :x AND version = :version"
 )
 _ATTENDING = text("SELECT person_id FROM event_attendees WHERE group_id = :g AND event_id = :e")
 _REVISIONS = text(
@@ -213,8 +256,13 @@ def _content_params(content: Content) -> dict[str, Any]:
 
 
 class ExpenseService:
-    def __init__(self, auth: AuthService) -> None:
+    def __init__(
+        self, auth: AuthService, deletes: ObjectDeleteQueue, decoder: ImageDecoder
+    ) -> None:
         self.auth = auth
+        self.store = auth.store
+        self.deletes = deletes
+        self.decoder = decoder
 
     # ------------------------------------------------------------------ helpers
     @asynccontextmanager
@@ -289,11 +337,28 @@ class ExpenseService:
         payers = await self._payers(event, expense_id)
         result = await event.s.execute(_LINES, {**event.keys, "x": expense_id})
         lines = [dict(r) for r in result.mappings().all()]
+        receipts = await self._receipts(event, expense_id)
         return {
-            **self._summary(event, row, payers, names, len(lines), 0),
+            **self._summary(event, row, payers, names, len(lines), len(receipts)),
             "lines": lines,
-            "receipts": [],
+            "receipts": receipts,
         }
+
+    async def _receipts(self, event: EventContext, expense_id: uuid.UUID) -> list[dict[str, Any]]:
+        """With fresh URLs. Only for an expense response, after the visibility check."""
+        result = await event.s.execute(_RECEIPTS, {**event.keys, "x": expense_id})
+        receipts = []
+        for row in result.mappings().all():
+            receipt = dict(row)
+            key = receipt.pop("object_key")
+            receipt["url"] = self.store.presigned_get_url(key, RECEIPT_URL_TTL_SECONDS)
+            receipts.append(receipt)
+        return receipts
+
+    async def _discard_all(self, keys: list[str]) -> None:
+        """After the commit that queued them. Together, so a slow store is waited for once."""
+        own = [k for k in keys if own_key(k, RECEIPT_PREFIX) is not None]
+        await asyncio.gather(*(self.deletes.discard(key) for key in own))
 
     async def _check_payers(self, event: EventContext, content: Content) -> None:
         """Attending active members with an account; together they paid the total. The
@@ -473,9 +538,112 @@ class ExpenseService:
             event.require_scheduled()
             if row["version"] != version:
                 raise stale_version()
+            keys = {**event.keys, "x": expense_id}
+            written = await event.s.execute(_DELETE, {**keys, "version": version})
+            if written.rowcount != 1:
+                raise not_expense_editor()
+            objects = list((await event.s.execute(_DROP_ALL_RECEIPTS, keys)).scalars().all())
+        logger.info("expense deleted")
+        await self._discard_all(objects)
+
+    # ------------------------------------------------------------------ receipts
+    async def _receipt_target(
+        self,
+        event: EventContext,
+        expense_id: uuid.UUID,
+        line_id: uuid.UUID | None,
+    ) -> Any:
+        """The expense that may take one more receipt, or the first reason why not."""
+        row = await self._existing(event, expense_id)
+        await self._require_editor(event, row)
+        event.require_scheduled()
+        keys = {**event.keys, "x": expense_id}
+        if line_id is not None:
+            lines = (await event.s.execute(_LINES, keys)).all()
+            if line_id not in {line.id for line in lines}:
+                raise invalid_line()
+        count = len((await event.s.execute(_RECEIPTS, keys)).all())
+        if count >= MAX_RECEIPTS or row["version"] >= MAX_VERSIONS:
+            raise limit_reached()
+        return row
+
+    async def check_receipt_upload(
+        self,
+        member: Membership,
+        event_id: uuid.UUID,
+        expense_id: uuid.UUID,
+        line_id: uuid.UUID | None,
+    ) -> None:
+        """Everything that can refuse an upload before its body is read."""
+        await self.auth.limiter.hit(
+            "receipt-upload:usr", str(member.user_id), *RECEIPT_UPLOAD_PER_USER
+        )
+        async with self._event(member, event_id, write=False) as event:
+            await self._receipt_target(event, expense_id, line_id)
+
+    async def add_receipt(
+        self,
+        member: Membership,
+        event_id: uuid.UUID,
+        expense_id: uuid.UUID,
+        line_id: uuid.UUID | None,
+        upload: bytes,
+    ) -> dict[str, Any]:
+        """Call ``check_receipt_upload`` first."""
+        image = await self.decoder.run(process_receipt, upload)
+        object_key = f"{RECEIPT_PREFIX}{uuid.uuid4()}.jpg"
+        async with stored_object(self.store, self.deletes, object_key, image.data):
+            async with self._event(member, event_id, write=True) as event:
+                row = await self._receipt_target(event, expense_id, line_id)
+                keys = {**event.keys, "x": expense_id}
+                written = await event.s.execute(
+                    _RECEIPT_VERSION,
+                    {**keys, "action": "receipt_added", "version": row["version"]},
+                )
+                if written.rowcount != 1:
+                    raise not_expense_editor()
+                await event.s.execute(
+                    _ADD_RECEIPT,
+                    {
+                        **keys,
+                        "r": uuid.uuid4(),
+                        "line": line_id,
+                        "key": object_key,
+                        "size": len(image.data),
+                        "width": image.width,
+                        "height": image.height,
+                        "me": event.roster.me.id,
+                    },
+                )
+                expense = await self._detail(event, expense_id)
+        logger.info("receipt added")
+        return expense
+
+    async def delete_receipt(
+        self,
+        member: Membership,
+        event_id: uuid.UUID,
+        expense_id: uuid.UUID,
+        receipt_id: uuid.UUID,
+    ) -> dict[str, Any]:
+        """No rate or version limit ever refuses it."""
+        async with self._event(member, event_id, write=True) as event:
+            row = await self._existing(event, expense_id)
+            await self._require_editor(event, row)
+            keys = {**event.keys, "x": expense_id}
+            present = (await event.s.execute(_RECEIPTS, keys)).all()
+            if receipt_id not in {receipt.id for receipt in present}:
+                raise not_found()
+            event.require_scheduled()
             written = await event.s.execute(
-                _DELETE, {**event.keys, "x": expense_id, "version": version}
+                _RECEIPT_VERSION,
+                {**keys, "action": "receipt_removed", "version": row["version"]},
             )
             if written.rowcount != 1:
                 raise not_expense_editor()
-        logger.info("expense deleted")
+            dropped = await event.s.execute(_DROP_RECEIPT, {**keys, "r": receipt_id})
+            objects = list(dropped.scalars().all())
+            expense = await self._detail(event, expense_id)
+        logger.info("receipt removed")
+        await self._discard_all(objects)
+        return expense

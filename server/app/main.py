@@ -26,6 +26,7 @@ from app.groups.service import GroupService
 from app.mail import Mailer
 from app.me import routes as me_routes
 from app.me.balance import BalanceGuard, NoLedgerBalanceGuard
+from app.me.images import ImageDecoder
 from app.me.profile import ProfileService
 from app.security import SecurityHeadersMiddleware
 from app.settings import Settings
@@ -68,13 +69,15 @@ def create_app(
             )
             app.state.groups = GroupService(app.state.auth, build_invite_codes(settings))
             app.state.events = EventService(app.state.auth, clock)
-            app.state.expenses = ExpenseService(app.state.auth)
             deletes = ObjectDeleteQueue(sessionmaker, app.state.auth.store)
+            decoder = ImageDecoder()  # one bound for avatars and receipts together
+            app.state.expenses = ExpenseService(app.state.auth, deletes, decoder)
             app.state.profile = ProfileService(
                 app.state.auth,
                 app.state.auth.store,
                 balance_guard or NoLedgerBalanceGuard(),
                 deletes,
+                decoder,
             )
             sweeper = asyncio.create_task(
                 deletes.run(settings.object_sweep_interval_seconds), name="object-sweeper"
@@ -92,7 +95,7 @@ def create_app(
 
     app = FastAPI(
         title="Open Dong API",
-        version="0.2.0",
+        version="0.3.0",
         lifespan=lifespan,
         docs_url="/docs" if settings.debug else None,
         redoc_url="/redoc" if settings.debug else None,

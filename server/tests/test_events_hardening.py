@@ -142,6 +142,7 @@ async def test_the_counter_follows_writes_below_the_service(
     assert await _open_events(db_env, world.group) == 0
 
 
+@pytest.mark.usefixtures("no_receipts")
 async def test_the_upgrade_recomputes_every_counter(db_env: DbEnv, world: World) -> None:
     await world.event(world.alice, status="draft")
     await world.event(world.alice)
@@ -793,6 +794,7 @@ async def _observe(world: World, sm: Sm, query) -> dict:
     return seen
 
 
+@pytest.mark.usefixtures("no_receipts")
 async def test_the_list_is_the_same_as_before_0007(
     db_env: DbEnv, world: World, app_sessionmaker: Sm
 ) -> None:
@@ -1028,8 +1030,9 @@ async def test_every_function_searches_the_temporary_schema_last(db_env: DbEnv) 
             wrong[name] = (paths, public_may_run)
     assert wrong == {}
     # 22 definer functions up to 0007 and the invoker triggers events_guard and
-    # events_child_guard; 0008 adds 8 definer functions and two invoker triggers.
-    assert len(rows) == 34
+    # events_child_guard; 0008 adds 8 definer functions and two invoker triggers; 0009 adds
+    # two invoker triggers.
+    assert len(rows) == 36
 
 
 async def test_a_temporary_type_runs_no_code_as_the_owner(

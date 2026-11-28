@@ -1,4 +1,5 @@
-"""The cost of the deferred ``expense_commit`` check in its worst case: 20 payers, 100 lines.
+"""The cost of the deferred ``expense_commit`` check in its worst case: 20 payers, 100 lines
+and 5 receipts.
 
 It fires once per changed row and judges the whole expense each time, so its cost grows with
 (rows changed) x (rows of the expense), both bounded. Run with ``-s`` to see the numbers. The
@@ -16,19 +17,24 @@ from tests.expenses_helpers import (
     TOUCH,
     Sm,
     as_replica,
+    attach,
     base,
     changed,
+    drop_receipt,
     itemised,
     keys,
     line,
     put,
+    remove,
     run,
     tenant,
+    url,
     violations,
 )
 from tests.groups_helpers import Users
 
 PAYERS = 20
+RECEIPTS = 5
 BOUND_SECONDS = 10.0
 
 
@@ -74,6 +80,13 @@ async def test_the_cost_of_the_commit_check(
         assert r.status_code == 201, r.text
         expense = r.json()
 
+        # As many receipts as can be, each on a line; every later check reads them.
+        for line_of_receipt in [entry["id"] for entry in expense["lines"][:RECEIPTS]]:
+            started = time.perf_counter()
+            expense = await attach(world.alice, world, event, expense, line_id=line_of_receipt)
+            api_upload = time.perf_counter() - started  # the fifth one is reported
+        assert len(expense["receipts"]) == RECEIPTS
+
         # Every line and every payer changes.
         new_lines = [e | {"name": "other", "amount": 40} for e in expense["lines"]]
         payers = [{"person_id": i, "amount": 2 * lines} for i in ids]
@@ -88,8 +101,8 @@ async def test_the_cost_of_the_commit_check(
         api_update = time.perf_counter() - started
         assert r.status_code == 200, r.text
 
-        # The heaviest write there is: every line is removed and a new one added, and every
-        # payer changes: 1 + 2 x lines + 2 x 20 checks.
+        # The heaviest write there is: every line is removed and a new one added, every
+        # payer changes and every receipt loses its line: 1 + 2 x lines + 2 x 20 + 5 checks.
         replaced = [line(f"new {n}", 20) for n in range(lines)]
         started = time.perf_counter()
         r = await put(
@@ -101,6 +114,7 @@ async def test_the_cost_of_the_commit_check(
         )
         api_replace = time.perf_counter() - started
         assert r.status_code == 200, r.text
+        assert [x["line_id"] for x in r.json()["receipts"]] == [None] * RECEIPTS
         # Back to the amounts the raw writes below expect.
         r = await put(
             world.alice,
@@ -134,13 +148,31 @@ async def test_the_cost_of_the_commit_check(
             await s.execute(text("SET CONSTRAINTS ALL IMMEDIATE"))
             deferred = time.perf_counter() - started
 
+        # With the five receipts still there: removing one, and deleting the expense with
+        # the other four (9 queued checks plus those of the delete).
+        current = (await world.alice.get(url(world, event, expense))).json()
+        started = time.perf_counter()
+        r = await drop_receipt(world.alice, world, event, current, current["receipts"][0]["id"])
+        api_removal = time.perf_counter() - started
+        assert r.status_code == 200, r.text
+        current = await attach(world.alice, world, event, r.json())
+        started = time.perf_counter()
+        r = await remove(world.alice, world, event, current)
+        api_delete = time.perf_counter() - started
+        assert r.status_code == 204, r.text
+
         print(
-            f"\nexpense_commit: {lines} lines, {PAYERS} payers, {rows_before} other rows: "
+            f"\nexpense_commit: {lines} lines, {PAYERS} payers, {RECEIPTS} receipts, "
+            f"{rows_before} other rows: "
             f"API create {api_create * 1000:.0f} ms, API update {api_update * 1000:.0f} ms, "
             f"API replace all lines {api_replace * 1000:.0f} ms, "
             f"{fired} queued checks {deferred * 1000:.0f} ms "
-            f"({deferred * 1000 / fired:.2f} ms each)"
+            f"({deferred * 1000 / fired:.2f} ms each), "
+            f"API fifth receipt {api_upload * 1000:.0f} ms, "
+            f"API receipt removal {api_removal * 1000:.0f} ms, "
+            f"API delete with 5 receipts {api_delete * 1000:.0f} ms"
         )
-        assert max(api_create, api_update, api_replace, deferred) < BOUND_SECONDS
+        times = (api_create, api_update, api_replace, deferred)
+        assert max(*times, api_upload, api_removal, api_delete) < BOUND_SECONDS
         if not rows_before:  # the filler rows have no payers
             assert await violations(db_env) == []

@@ -172,19 +172,6 @@ async def test_failed_put_is_queued_because_it_may_have_stored_the_object(api: A
     assert api.store.objects == {} and await _outbox(api) == []
 
 
-async def test_upload_is_removed_at_once_when_it_cannot_be_queued(api: AuthApi) -> None:
-    tokens = await _signup(api)
-    _break_swap(api, commit_first=False)
-
-    async def cannot_queue(key: str) -> None:
-        raise ConnectionError("database down")
-
-    _queue(api).add = cannot_queue
-    with pytest.raises(ConnectionError):
-        await _upload(api, tokens)
-    assert api.store.objects == {}
-
-
 async def test_background_sweeper_runs_survives_errors_and_stops(api: AuthApi) -> None:
     queue = _queue(api)
     key = f"avatars/{uuid.uuid4()}.jpg"
@@ -333,6 +320,7 @@ def _objects(admin_url: str) -> tuple:
     return table, index, functions
 
 
+@pytest.mark.usefixtures("no_receipts")
 def test_profile_migration_downgrade_then_upgrade(db_env: DbEnv) -> None:
     cfg = alembic_config(db_env.owner_url)
     assert _objects(db_env.admin_url) == (True, True, 3)

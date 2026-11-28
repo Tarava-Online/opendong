@@ -21,6 +21,22 @@ for _name in ("python_multipart", "multipart"):
 MAX_FILE_BYTES = 5 * 1024 * 1024
 MAX_BODY_BYTES = MAX_FILE_BYTES + 16 * 1024  # room for the boundaries and part headers
 
+# The upload is read by hand, so the routes declare its schema themselves.
+UPLOAD_BODY = {
+    "requestBody": {
+        "required": True,
+        "content": {
+            "multipart/form-data": {
+                "schema": {
+                    "type": "object",
+                    "required": ["file"],
+                    "properties": {"file": {"type": "string", "format": "binary"}},
+                }
+            }
+        },
+    }
+}
+
 
 class _MemoryOnlyParser(MultiPartParser):
     # Larger than any accepted body: a photo (with its EXIF location) never touches the disk.

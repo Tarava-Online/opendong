@@ -8,7 +8,7 @@ import zlib
 import pytest
 from PIL import Image, ImageCms, PngImagePlugin
 
-from app.me import profile
+from app.me import images
 from app.me.images import MAX_PIXELS, UnsupportedImage, process_avatar
 from app.me.upload import MAX_BODY_BYTES, MAX_FILE_BYTES
 from tests.conftest import AuthApi
@@ -415,16 +415,16 @@ async def test_upload_is_503_when_redis_is_down(api: AuthApi) -> None:
 async def test_busy_decoder_is_503_after_a_short_wait(
     api: AuthApi, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert profile.DECODE_WAIT_SECONDS == 5
-    monkeypatch.setattr(profile, "DECODE_WAIT_SECONDS", 0.05)
+    assert images.DECODE_WAIT_SECONDS == 5
+    monkeypatch.setattr(images, "DECODE_WAIT_SECONDS", 0.05)
     tokens = await _signup(api)
-    decodes = api.app.state.profile._decodes
-    for _ in range(profile.MAX_PARALLEL_DECODES):
+    decodes = api.app.state.profile.decoder.slots
+    for _ in range(images.MAX_PARALLEL_DECODES):
         await decodes.acquire()
     r = await _upload(api, tokens, png_with_metadata((32, 32)))
     assert r.status_code == 503 and r.json() == {"error": "unavailable"}
     assert api.store.objects == {}
-    for _ in range(profile.MAX_PARALLEL_DECODES):
+    for _ in range(images.MAX_PARALLEL_DECODES):
         decodes.release()
     # No slot was lost, whether the decode succeeds or fails.
     for data, status in [(b"x", 400)] * 3 + [(png_with_metadata((32, 32)), 200)] * 3:

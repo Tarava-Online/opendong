@@ -1,6 +1,6 @@
 [project]
 name = "opendong-server"
-version = "0.1.0"
+version = "0.3.0"
 description = "Open Dong API server"
 readme = "README.md"
 license = "AGPL-3.0-or-later"

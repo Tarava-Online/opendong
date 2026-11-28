@@ -5,9 +5,12 @@ The superuser only prepares data and reads (it bypasses RLS and would prove noth
 """
 
 import asyncio
+import io
 import uuid
 from contextlib import asynccontextmanager
 
+import httpx
+from PIL import Image
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -102,11 +105,83 @@ async def remove(user: User, world: World, event: dict, expense: dict, version: 
 
 
 async def stored(db_env: DbEnv) -> list:
-    """Every expense row of every table, as the superuser sees it."""
+    """Every expense row of every table, receipts last, as the superuser sees it."""
     return [
         await admin_query(db_env.admin_url, f"SELECT t::text FROM {t} t ORDER BY 1")  # noqa: S608
-        for t in TABLES
+        for t in (*TABLES, "expense_receipts")
     ]
+
+
+def jpeg(size: tuple[int, int] = (40, 30), color: tuple[int, int, int] = (10, 120, 200)) -> bytes:
+    out = io.BytesIO()
+    Image.new("RGB", size, color).save(out, "JPEG")
+    return out.getvalue()
+
+
+async def upload(
+    user: User,
+    world: World,
+    event: dict,
+    expense: dict | str,
+    data: bytes | None = None,
+    line_id: str | None = None,
+) -> httpx.Response:
+    expense_id = expense if isinstance(expense, str) else expense["id"]
+    suffix = "" if line_id is None else f"?line_id={line_id}"
+    return await user.api.client.post(
+        base(world, event, f"/{expense_id}/receipts{suffix}"),
+        files={"file": ("photo.jpg", jpeg() if data is None else data, "image/jpeg")},
+        headers=user.api.bearer(user.tokens),
+    )
+
+
+async def attach(
+    user: User, world: World, event: dict, expense: dict, line_id: str | None = None
+) -> dict:
+    """The expense after a receipt was added through the API."""
+    r = await upload(user, world, event, expense, line_id=line_id)
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+async def drop_receipt(
+    user: User, world: World, event: dict, expense: dict, receipt_id: str
+) -> httpx.Response:
+    return await user.delete(url(world, event, expense, f"/receipts/{receipt_id}"))
+
+
+async def object_keys(db_env: DbEnv) -> list[str]:
+    rows = await admin_query(db_env.admin_url, "SELECT object_key FROM expense_receipts ORDER BY 1")
+    return [key for (key,) in rows]
+
+
+async def queued(db_env: DbEnv) -> list[str]:
+    rows = await admin_query(db_env.admin_url, "SELECT key FROM pending_object_deletes ORDER BY 1")
+    return [key for (key,) in rows]
+
+
+INSERT_RECEIPT = (
+    "INSERT INTO expense_receipts (id, group_id, event_id, expense_id, line_id, object_key, "
+    "byte_size, width, height, uploaded_by_person_id) "
+    "VALUES (:r, :g, :e, :x, :line, :key, :size, :width, :height, :me)"
+)
+DELETE_RECEIPT = "DELETE FROM expense_receipts WHERE event_id = :e AND expense_id = :x AND id = :r"
+# The next version with another action and the content as it is.
+NEXT_VERSION = (
+    "UPDATE expenses SET version = version + 1, change_action = :a WHERE event_id = :e AND id = :x"
+)
+
+
+def receipt_values(world: World, uploader: str = "alice", **fields: object) -> dict:
+    return {
+        "r": str(uuid.uuid4()),
+        "line": None,
+        "key": f"receipts/{uuid.uuid4()}.jpg",
+        "size": 10,
+        "width": 1,
+        "height": 1,
+        "me": world.pid[uploader],
+    } | fields
 
 
 async def as_replica(db_env: DbEnv, *statements: tuple[str, dict]) -> None:

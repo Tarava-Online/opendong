@@ -16,7 +16,7 @@ from app.auth.schemas import (
 from app.auth.service import AuthContext, AuthService
 from app.me.profile import ProfileService
 from app.me.schemas import AccountDeleteIn, ExportOut, MeUpdateIn
-from app.me.upload import read_upload
+from app.me.upload import UPLOAD_BODY, read_upload
 
 router = APIRouter(prefix="/v1/me", tags=["me"])
 Service = Annotated[AuthService, Depends(auth_service)]
@@ -29,22 +29,6 @@ def profile_service(request: Request) -> ProfileService:
 
 Profile = Annotated[ProfileService, Depends(profile_service)]
 
-# The upload is read by hand (see app.me.upload), so its schema is declared here.
-_UPLOAD_BODY = {
-    "requestBody": {
-        "required": True,
-        "content": {
-            "multipart/form-data": {
-                "schema": {
-                    "type": "object",
-                    "required": ["file"],
-                    "properties": {"file": {"type": "string", "format": "binary"}},
-                }
-            }
-        },
-    }
-}
-
 
 @router.get("", operation_id="meGet", response_model=MeOut)
 async def me_get(svc: Service, ctx: Auth) -> dict:
@@ -56,7 +40,7 @@ async def me_update(body: MeUpdateIn, svc: Profile, ctx: Auth) -> dict:
     return await svc.update(ctx, body)
 
 
-@router.put("/avatar", operation_id="meAvatarPut", response_model=MeOut, openapi_extra=_UPLOAD_BODY)
+@router.put("/avatar", operation_id="meAvatarPut", response_model=MeOut, openapi_extra=UPLOAD_BODY)
 async def avatar_put(request: Request, svc: Profile, ctx: Auth) -> dict:
     await svc.check_upload_rate(ctx)  # before any of the body is read
     return await svc.put_avatar(ctx, await read_upload(request))
