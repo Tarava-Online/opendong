@@ -1,0 +1,404 @@
+{
+  "description": "Golden vectors of the settlement plan, the pending items and fund cover (ADR-0007). Synthetic data; expected values are worked out by hand. A null 'from' is the fund.",
+  "plan": [
+    {
+      "name": "fund-first",
+      "why": "The fund holds 400: all 300 of the largest creditor, then 100 of the next. The 100 still open is paid by the debtor.",
+      "input": {
+        "balances": {
+          "00000000-0000-0000-0000-00000000000a": 300,
+          "00000000-0000-0000-0000-00000000000b": 200,
+          "00000000-0000-0000-0000-00000000000c": -100
+        },
+        "free_cash": 400,
+        "inactive": []
+      },
+      "expected": [
+        {"from": null, "to": "00000000-0000-0000-0000-00000000000a", "amount": 300},
+        {"from": null, "to": "00000000-0000-0000-0000-00000000000b", "amount": 100},
+        {"from": "00000000-0000-0000-0000-00000000000c", "to": "00000000-0000-0000-0000-00000000000b", "amount": 100}
+      ]
+    },
+    {
+      "name": "fund-pays-inactive-creditor-last",
+      "why": "0a is the largest creditor but inactive, so the fund pays the active 0c (80) and 0b (50) first and 0a gets the remaining 70.",
+      "input": {
+        "balances": {
+          "00000000-0000-0000-0000-00000000000a": 100,
+          "00000000-0000-0000-0000-00000000000b": 50,
+          "00000000-0000-0000-0000-00000000000c": 80,
+          "00000000-0000-0000-0000-00000000000d": -30
+        },
+        "free_cash": 200,
+        "inactive": ["00000000-0000-0000-0000-00000000000a"]
+      },
+      "expected": [
+        {"from": null, "to": "00000000-0000-0000-0000-00000000000c", "amount": 80},
+        {"from": null, "to": "00000000-0000-0000-0000-00000000000b", "amount": 50},
+        {"from": null, "to": "00000000-0000-0000-0000-00000000000a", "amount": 70},
+        {"from": "00000000-0000-0000-0000-00000000000d", "to": "00000000-0000-0000-0000-00000000000a", "amount": 30}
+      ]
+    },
+    {
+      "name": "fund-tie-by-id",
+      "why": "Two creditors of 70 and 100 in the fund: the lower id is paid in full first. The 40 left is then an exact pair.",
+      "input": {
+        "balances": {
+          "00000000-0000-0000-0000-00000000000b": 70,
+          "00000000-0000-0000-0000-00000000000a": 70,
+          "00000000-0000-0000-0000-00000000000c": -40
+        },
+        "free_cash": 100,
+        "inactive": []
+      },
+      "expected": [
+        {"from": null, "to": "00000000-0000-0000-0000-00000000000a", "amount": 70},
+        {"from": null, "to": "00000000-0000-0000-0000-00000000000b", "amount": 30},
+        {"from": "00000000-0000-0000-0000-00000000000c", "to": "00000000-0000-0000-0000-00000000000b", "amount": 40}
+      ]
+    },
+    {
+      "name": "exact-pairs-before-greedy",
+      "why": "0b owes exactly what 0c is owed, so they are paired and 0a pays 0d and 0e (three transfers). Greedy alone would send 0a to 0c first and need four.",
+      "input": {
+        "balances": {
+          "00000000-0000-0000-0000-00000000000a": -100,
+          "00000000-0000-0000-0000-00000000000b": -60,
+          "00000000-0000-0000-0000-00000000000c": 60,
+          "00000000-0000-0000-0000-00000000000d": 50,
+          "00000000-0000-0000-0000-00000000000e": 50
+        },
+        "free_cash": 0,
+        "inactive": []
+      },
+      "expected": [
+        {"from": "00000000-0000-0000-0000-00000000000b", "to": "00000000-0000-0000-0000-00000000000c", "amount": 60},
+        {"from": "00000000-0000-0000-0000-00000000000a", "to": "00000000-0000-0000-0000-00000000000d", "amount": 50},
+        {"from": "00000000-0000-0000-0000-00000000000a", "to": "00000000-0000-0000-0000-00000000000e", "amount": 50}
+      ]
+    },
+    {
+      "name": "exact-pairs-ties-by-id-ignore-inactive",
+      "why": "Equal debts are taken by id and each gets the lowest-id creditor of that amount. 0c is inactive, which matters only in the fund step.",
+      "input": {
+        "balances": {
+          "00000000-0000-0000-0000-00000000000d": 30,
+          "00000000-0000-0000-0000-00000000000c": 30,
+          "00000000-0000-0000-0000-00000000000b": -30,
+          "00000000-0000-0000-0000-00000000000a": -30
+        },
+        "free_cash": 0,
+        "inactive": ["00000000-0000-0000-0000-00000000000c"]
+      },
+      "expected": [
+        {"from": "00000000-0000-0000-0000-00000000000a", "to": "00000000-0000-0000-0000-00000000000c", "amount": 30},
+        {"from": "00000000-0000-0000-0000-00000000000b", "to": "00000000-0000-0000-0000-00000000000d", "amount": 30}
+      ]
+    },
+    {
+      "name": "greedy-largest-with-largest",
+      "why": "No exact pair. 0a(70) pays 0c 60; then 0b(40) is the largest debtor and pays 0d 35; then 0a(10) pays 0e 10 and 0b pays 0e the last 5.",
+      "input": {
+        "balances": {
+          "00000000-0000-0000-0000-00000000000a": -70,
+          "00000000-0000-0000-0000-00000000000b": -40,
+          "00000000-0000-0000-0000-00000000000c": 60,
+          "00000000-0000-0000-0000-00000000000d": 35,
+          "00000000-0000-0000-0000-00000000000e": 15
+        },
+        "free_cash": 0,
+        "inactive": []
+      },
+      "expected": [
+        {"from": "00000000-0000-0000-0000-00000000000a", "to": "00000000-0000-0000-0000-00000000000c", "amount": 60},
+        {"from": "00000000-0000-0000-0000-00000000000b", "to": "00000000-0000-0000-0000-00000000000d", "amount": 35},
+        {"from": "00000000-0000-0000-0000-00000000000a", "to": "00000000-0000-0000-0000-00000000000e", "amount": 10},
+        {"from": "00000000-0000-0000-0000-00000000000b", "to": "00000000-0000-0000-0000-00000000000e", "amount": 5}
+      ]
+    },
+    {
+      "name": "fund-reaches-n-minus-1",
+      "why": "Five members and the fund are six non-zero parties. The fund pays 60 to 0a and 40 to 0b; the equal debts 0d, 0e then pay 0c 25, 0c 15 and 0b 10: five transfers.",
+      "input": {
+        "balances": {
+          "00000000-0000-0000-0000-00000000000a": 60,
+          "00000000-0000-0000-0000-00000000000b": 50,
+          "00000000-0000-0000-0000-00000000000c": 40,
+          "00000000-0000-0000-0000-00000000000d": -25,
+          "00000000-0000-0000-0000-00000000000e": -25
+        },
+        "free_cash": 100,
+        "inactive": []
+      },
+      "expected": [
+        {"from": null, "to": "00000000-0000-0000-0000-00000000000a", "amount": 60},
+        {"from": null, "to": "00000000-0000-0000-0000-00000000000b", "amount": 40},
+        {"from": "00000000-0000-0000-0000-00000000000d", "to": "00000000-0000-0000-0000-00000000000c", "amount": 25},
+        {"from": "00000000-0000-0000-0000-00000000000e", "to": "00000000-0000-0000-0000-00000000000c", "amount": 15},
+        {"from": "00000000-0000-0000-0000-00000000000e", "to": "00000000-0000-0000-0000-00000000000b", "amount": 10}
+      ]
+    },
+    {
+      "name": "everything-zero",
+      "why": "Nothing is open, so there is nothing to transfer.",
+      "input": {
+        "balances": {
+          "00000000-0000-0000-0000-00000000000a": 0,
+          "00000000-0000-0000-0000-00000000000b": 0
+        },
+        "free_cash": 0,
+        "inactive": []
+      },
+      "expected": []
+    }
+  ],
+  "apply_pending": [
+    {
+      "name": "payment-capped-by-sender-debt",
+      "why": "A pending 50 counts only as the 30 that the sender owes.",
+      "input": {
+        "balances": {
+          "00000000-0000-0000-0000-00000000000a": -30,
+          "00000000-0000-0000-0000-00000000000b": 100,
+          "00000000-0000-0000-0000-00000000000c": -70
+        },
+        "free_cash": 0,
+        "due": {},
+        "pending": [
+          {"id": "00000000-0000-0000-0000-000000000201", "kind": "payment", "created_at": "2026-01-01T10:00:00+00:00", "from": "00000000-0000-0000-0000-00000000000a", "to": "00000000-0000-0000-0000-00000000000b", "amount": 50}
+        ]
+      },
+      "expected": {
+        "balances": {
+          "00000000-0000-0000-0000-00000000000a": 0,
+          "00000000-0000-0000-0000-00000000000b": 70,
+          "00000000-0000-0000-0000-00000000000c": -70
+        },
+        "free_cash": 0
+      }
+    },
+    {
+      "name": "payment-claims-that-count-as-nothing",
+      "why": "A creditor who claims to have paid, and a debtor who claims to have paid another debtor, change nothing.",
+      "input": {
+        "balances": {
+          "00000000-0000-0000-0000-00000000000a": 40,
+          "00000000-0000-0000-0000-00000000000b": -15,
+          "00000000-0000-0000-0000-00000000000c": -25
+        },
+        "free_cash": 0,
+        "due": {},
+        "pending": [
+          {"id": "00000000-0000-0000-0000-000000000201", "kind": "payment", "created_at": "2026-01-01T10:00:00+00:00", "from": "00000000-0000-0000-0000-00000000000a", "to": "00000000-0000-0000-0000-00000000000b", "amount": 1000},
+          {"id": "00000000-0000-0000-0000-000000000202", "kind": "payment", "created_at": "2026-01-01T10:00:01+00:00", "from": "00000000-0000-0000-0000-00000000000b", "to": "00000000-0000-0000-0000-00000000000c", "amount": 10}
+        ]
+      },
+      "expected": {
+        "balances": {
+          "00000000-0000-0000-0000-00000000000a": 40,
+          "00000000-0000-0000-0000-00000000000b": -15,
+          "00000000-0000-0000-0000-00000000000c": -25
+        },
+        "free_cash": 0
+      }
+    },
+    {
+      "name": "oldest-first-before-id",
+      "why": "The payment with the higher id is older, so it takes 50 of the receiver's 60 and the later one counts only 10.",
+      "input": {
+        "balances": {
+          "00000000-0000-0000-0000-00000000000a": -50,
+          "00000000-0000-0000-0000-00000000000b": -50,
+          "00000000-0000-0000-0000-00000000000c": 60,
+          "00000000-0000-0000-0000-00000000000d": 40
+        },
+        "free_cash": 0,
+        "due": {},
+        "pending": [
+          {"id": "00000000-0000-0000-0000-000000000201", "kind": "payment", "created_at": "2026-01-01T11:00:00+00:00", "from": "00000000-0000-0000-0000-00000000000b", "to": "00000000-0000-0000-0000-00000000000c", "amount": 50},
+          {"id": "00000000-0000-0000-0000-000000000202", "kind": "payment", "created_at": "2026-01-01T10:00:00+00:00", "from": "00000000-0000-0000-0000-00000000000a", "to": "00000000-0000-0000-0000-00000000000c", "amount": 50}
+        ]
+      },
+      "expected": {
+        "balances": {
+          "00000000-0000-0000-0000-00000000000a": 0,
+          "00000000-0000-0000-0000-00000000000b": -40,
+          "00000000-0000-0000-0000-00000000000c": 0,
+          "00000000-0000-0000-0000-00000000000d": 40
+        },
+        "free_cash": 0
+      }
+    },
+    {
+      "name": "same-time-ordered-by-id",
+      "why": "Same created_at: the lower id counts first in full, the other only for the 10 left.",
+      "input": {
+        "balances": {
+          "00000000-0000-0000-0000-00000000000a": -50,
+          "00000000-0000-0000-0000-00000000000b": -50,
+          "00000000-0000-0000-0000-00000000000c": 60,
+          "00000000-0000-0000-0000-00000000000d": 40
+        },
+        "free_cash": 0,
+        "due": {},
+        "pending": [
+          {"id": "00000000-0000-0000-0000-000000000202", "kind": "payment", "created_at": "2026-01-01T10:00:00+00:00", "from": "00000000-0000-0000-0000-00000000000a", "to": "00000000-0000-0000-0000-00000000000c", "amount": 50},
+          {"id": "00000000-0000-0000-0000-000000000201", "kind": "payment", "created_at": "2026-01-01T10:00:00+00:00", "from": "00000000-0000-0000-0000-00000000000b", "to": "00000000-0000-0000-0000-00000000000c", "amount": 50}
+        ]
+      },
+      "expected": {
+        "balances": {
+          "00000000-0000-0000-0000-00000000000a": -40,
+          "00000000-0000-0000-0000-00000000000b": 0,
+          "00000000-0000-0000-0000-00000000000c": 0,
+          "00000000-0000-0000-0000-00000000000d": 40
+        },
+        "free_cash": 0
+      }
+    },
+    {
+      "name": "payout-capped-by-free-cash",
+      "why": "A payout of 100 to a creditor of 80 with 50 free cash counts 50; a second one finds no free cash.",
+      "input": {
+        "balances": {
+          "00000000-0000-0000-0000-00000000000a": 80,
+          "00000000-0000-0000-0000-00000000000b": -30
+        },
+        "free_cash": 50,
+        "due": {},
+        "pending": [
+          {"id": "00000000-0000-0000-0000-000000000201", "kind": "payout", "created_at": "2026-01-01T10:00:00+00:00", "from": null, "to": "00000000-0000-0000-0000-00000000000a", "amount": 100},
+          {"id": "00000000-0000-0000-0000-000000000202", "kind": "payout", "created_at": "2026-01-01T10:00:01+00:00", "from": null, "to": "00000000-0000-0000-0000-00000000000a", "amount": 10}
+        ]
+      },
+      "expected": {
+        "balances": {
+          "00000000-0000-0000-0000-00000000000a": 30,
+          "00000000-0000-0000-0000-00000000000b": -30
+        },
+        "free_cash": 0
+      }
+    },
+    {
+      "name": "deposits-use-up-due-together",
+      "why": "The member owes 100, of which only 60 can be covered. Two deposits of 50 count 50 and 10.",
+      "input": {
+        "balances": {
+          "00000000-0000-0000-0000-00000000000a": -100,
+          "00000000-0000-0000-0000-00000000000b": 100
+        },
+        "free_cash": 0,
+        "due": {"00000000-0000-0000-0000-00000000000a": 60},
+        "pending": [
+          {"id": "00000000-0000-0000-0000-000000000201", "kind": "deposit", "created_at": "2026-01-01T10:00:00+00:00", "from": "00000000-0000-0000-0000-00000000000a", "to": null, "amount": 50},
+          {"id": "00000000-0000-0000-0000-000000000202", "kind": "deposit", "created_at": "2026-01-01T10:00:01+00:00", "from": "00000000-0000-0000-0000-00000000000a", "to": null, "amount": 50}
+        ]
+      },
+      "expected": {
+        "balances": {
+          "00000000-0000-0000-0000-00000000000a": -40,
+          "00000000-0000-0000-0000-00000000000b": 100
+        },
+        "free_cash": 60
+      }
+    },
+    {
+      "name": "deposit-after-payment-never-creates-credit",
+      "why": "The older payment already clears the debt. A pending item never creates credit, so the deposit counts 0 although due was 50 before the payment.",
+      "input": {
+        "balances": {
+          "00000000-0000-0000-0000-00000000000a": -50,
+          "00000000-0000-0000-0000-00000000000b": 50
+        },
+        "free_cash": 0,
+        "due": {"00000000-0000-0000-0000-00000000000a": 50},
+        "pending": [
+          {"id": "00000000-0000-0000-0000-000000000201", "kind": "payment", "created_at": "2026-01-01T10:00:00+00:00", "from": "00000000-0000-0000-0000-00000000000a", "to": "00000000-0000-0000-0000-00000000000b", "amount": 50},
+          {"id": "00000000-0000-0000-0000-000000000202", "kind": "deposit", "created_at": "2026-01-01T10:00:01+00:00", "from": "00000000-0000-0000-0000-00000000000a", "to": null, "amount": 50}
+        ]
+      },
+      "expected": {
+        "balances": {
+          "00000000-0000-0000-0000-00000000000a": 0,
+          "00000000-0000-0000-0000-00000000000b": 0
+        },
+        "free_cash": 0
+      }
+    },
+    {
+      "name": "deposit-feeds-a-later-payout",
+      "why": "The deposit raises free cash to 40, which the later payout then uses. The earlier payout found no free cash.",
+      "input": {
+        "balances": {
+          "00000000-0000-0000-0000-00000000000a": -40,
+          "00000000-0000-0000-0000-00000000000b": 40
+        },
+        "free_cash": 0,
+        "due": {"00000000-0000-0000-0000-00000000000a": 40},
+        "pending": [
+          {"id": "00000000-0000-0000-0000-000000000201", "kind": "payout", "created_at": "2026-01-01T09:00:00+00:00", "from": null, "to": "00000000-0000-0000-0000-00000000000b", "amount": 7},
+          {"id": "00000000-0000-0000-0000-000000000202", "kind": "deposit", "created_at": "2026-01-01T10:00:00+00:00", "from": "00000000-0000-0000-0000-00000000000a", "to": null, "amount": 90},
+          {"id": "00000000-0000-0000-0000-000000000203", "kind": "payout", "created_at": "2026-01-01T11:00:00+00:00", "from": null, "to": "00000000-0000-0000-0000-00000000000b", "amount": 25}
+        ]
+      },
+      "expected": {
+        "balances": {
+          "00000000-0000-0000-0000-00000000000a": 0,
+          "00000000-0000-0000-0000-00000000000b": 15
+        },
+        "free_cash": 15
+      }
+    }
+  ],
+  "due": [
+    {
+      "name": "adr-example-direct-payment-goes-to-personal-debt",
+      "why": "Owed 100 personally and 50 from an event, paid 100 directly: the 50 of event debt can be covered.",
+      "input": {"balance": -50, "personal": -100, "paid_net": 100},
+      "expected": 50
+    },
+    {
+      "name": "unpaid-personal-debt-is-excluded",
+      "why": "Before any payment only the 50 of event debt of the 150 owed is due.",
+      "input": {"balance": -150, "personal": -100, "paid_net": 0},
+      "expected": 50
+    },
+    {
+      "name": "personal-debt-partly-paid",
+      "why": "70 of the personal debt is still open, so 120 - 70 = 50 is due.",
+      "input": {"balance": -120, "personal": -100, "paid_net": 30},
+      "expected": 50
+    },
+    {
+      "name": "received-payments-do-not-reopen-personal-debt",
+      "why": "A negative paid_net counts as 0: open personal debt stays 100 and 170 - 100 = 70 is due.",
+      "input": {"balance": -170, "personal": -100, "paid_net": -20},
+      "expected": 70
+    },
+    {
+      "name": "only-personal-debt",
+      "why": "The whole debt is an unpaid personal debt.",
+      "input": {"balance": -100, "personal": -100, "paid_net": 0},
+      "expected": 0
+    },
+    {
+      "name": "personal-credit-lowers-due-through-the-balance",
+      "why": "A personal credit leaves no open personal debt; due is the net debt of 30.",
+      "input": {"balance": -30, "personal": 20, "paid_net": 0},
+      "expected": 30
+    },
+    {
+      "name": "creditor",
+      "why": "A creditor has nothing to cover.",
+      "input": {"balance": 80, "personal": -20, "paid_net": 0},
+      "expected": 0
+    }
+  ],
+  "cover": [
+    {"name": "limited-by-due", "why": "The deposit is larger than the debt.", "input": {"deposit": 100, "pending_refunds": 0, "due": 50}, "expected": 50},
+    {"name": "limited-by-deposit", "why": "The debt is larger than the deposit.", "input": {"deposit": 30, "pending_refunds": 0, "due": 50}, "expected": 30},
+    {"name": "pending-refund-reserves", "why": "70 of 100 is reserved, 30 can cover.", "input": {"deposit": 100, "pending_refunds": 70, "due": 50}, "expected": 30},
+    {"name": "never-negative", "why": "More is reserved than is held: nothing is covered.", "input": {"deposit": 50, "pending_refunds": 60, "due": 40}, "expected": 0},
+    {"name": "no-deposit", "why": "Nothing to cover with.", "input": {"deposit": 0, "pending_refunds": 0, "due": 10}, "expected": 0}
+  ]
+}
