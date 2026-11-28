@@ -459,6 +459,17 @@ Amended 2026-11-28 (as built in `0011`):
   The two fund conditions are one comparison: free cash is cash minus all deposits, so free
   cash minus pending payouts of at least 0 also means that cash covers the restored deposits.
   The cover step of a reopen records no event.
+- **Custodian guard.** A deferred definer trigger cannot see at commit who ran the statement,
+  so the `WHEN` clause of the trigger leaves out statements of the owner; PostgreSQL evaluates
+  it at the `UPDATE`. Every other role is judged, the superuser included, and each change of a
+  transaction by itself. The one statement of the owner that changes the custodian is in
+  `ledger_accept_custodian_offer()`.
+- **Release.** `ledger_release_deleted_member()` sets the new column
+  `group_people.ledger_released_at` of the caller. A deferred trigger on it requires at commit
+  that `users.deleted_at` is the time of this transaction. The application role loses the
+  table-wide `INSERT` and `UPDATE` on `group_people` and gets them on every column of before,
+  so that only the owner writes the new one. A cancelled refund frees deposit, so the release
+  runs the cover step for it too.
 
 ### Tests
 

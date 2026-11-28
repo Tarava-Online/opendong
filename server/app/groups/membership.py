@@ -187,6 +187,9 @@ async def leave_all_groups(s: AsyncSession, user_id: uuid.UUID) -> None:
                     text("UPDATE group_people SET role = 'admin' WHERE group_id = :g AND id = :p"),
                     {"g": group_id, "p": heir.id},
                 )
+        # While the caller is still a member: after left_at they can call nothing. It takes
+        # effect only because this transaction also deletes the account (ADR-0007).
+        await s.execute(text("SELECT ledger_release_deleted_member()"))
         await remove_member(s, roster, roster.me)
     await bind_group(s, None)
 

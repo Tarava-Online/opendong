@@ -58,6 +58,15 @@ async def _leave(db_env: DbEnv, world: World, name: str, how: str) -> None:
         )
 
 
+async def _as_owner(db_env: DbEnv, world: World, name: str | None) -> None:
+    """Set the custodian as the owner, whom the custodian guard does not judge."""
+    async with owner_session(db_env) as s:
+        await s.execute(
+            text("UPDATE groups SET custodian_person_id = CAST(:p AS uuid) WHERE id = :g"),
+            {"p": None if name is None else world.pid[name], "g": world.group["id"]},
+        )
+
+
 # ---------------------------------------------------------------- the write door only
 @pytest.mark.parametrize("table", TABLES)
 async def test_the_app_may_only_read_the_fund_tables(db_env: DbEnv, table: str) -> None:
@@ -124,6 +133,10 @@ _FUNCTIONS = [
     ("ledger_offer_custodian(uuid)", True, True),
     ("ledger_withdraw_custodian_offer()", True, True),
     ("ledger_accept_custodian_offer()", True, True),
+    ("ledger_custodian_guard()", True, False),
+    ("ledger_release_guard()", True, False),
+    ("ledger_release_deleted_member()", True, True),
+    ("app_fund_overview()", True, True),
 ]
 
 
@@ -344,7 +357,8 @@ async def test_a_create_is_idempotent_for_its_creator(
     # Another caller, also with the same body.
     await refused(world, app_sessionmaker, "bob", CREATE, params, "opendong_transfer_id_conflict")
     assert await fund_state(db_env) == before
-    await set_custodian(world, None)
+    await decide(world, app_sessionmaker, "bob", CONFIRM, params["id"])
+    await set_custodian(world, None)  # the fund is empty now
     assert await run(world, app_sessionmaker, "carol", CREATE, params) is False
 
 
@@ -447,13 +461,8 @@ async def test_a_deposit_is_confirmed_only_while_the_custodian_holds_the_fund(
     db_env: DbEnv, world: World, app_sessionmaker: Sm
 ) -> None:
     transfer = await create(world, app_sessionmaker, "bob", "deposit", "bob", 100)
-    # The superuser: no path of the application changes the custodian past a pending deposit.
-    await admin_query(
-        db_env.admin_url,
-        "UPDATE groups SET custodian_person_id = :p WHERE id = :g",
-        p=world.pid["dan"],
-        g=world.group["id"],
-    )
+    # The owner: no path of the application changes the custodian past a pending deposit.
+    await _as_owner(db_env, world, "dan")
     for who, statement in (("carol", CONFIRM), ("carol", REJECT), ("dan", CONFIRM)):
         await refused(
             world, app_sessionmaker, who, statement, {"id": transfer},
@@ -548,11 +557,9 @@ async def test_a_new_custodian_voids_the_offer_and_clearing_keeps_it(
 ) -> None:
     await deposit(world, app_sessionmaker, "bob", 100)
     await run(world, app_sessionmaker, "alice", OFFER, {"p": world.pid["bob"]})
-    change = "UPDATE groups SET custodian_person_id = :p WHERE id = :g"
-    keys = {"g": world.group["id"]}
-    await admin_query(db_env.admin_url, change, p=None, **keys)
+    await _as_owner(db_env, world, None)
     assert await offered(db_env) == [world.pid["bob"]]
-    await admin_query(db_env.admin_url, change, p=world.pid["dan"], **keys)
+    await _as_owner(db_env, world, "dan")
     assert await offered(db_env) == []
     await refused(world, app_sessionmaker, "bob", ACCEPT, None, "opendong_ledger_not_found")
 

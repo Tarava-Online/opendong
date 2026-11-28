@@ -16,9 +16,15 @@ payments (0012) and settlement access (0013) come later.
 - ``ledger_post_event`` and ``ledger_reopen_event`` of 0010 are replaced: the reopen also
   reverses the cover of that finalize and checks the fund last. The backfill writer of 0010
   gets no cover.
+- The custodian guard (deferred, definer) judges every custodian change that is not a
+  statement of the owner. ``ledger_release_deleted_member`` cancels what waits for a member
+  whose account is deleted in the same transaction. ``app_fund_overview`` is for the current
+  custodian. The application may no longer insert or update every column of ``group_people``:
+  ``ledger_released_at`` is for the owner.
 
 The downgrade refuses, and changes nothing, while a transfer, an offer or a cover entry exists.
-Otherwise it restores the two functions of 0010 and drops what this migration added.
+Otherwise it restores the two functions of 0010 and the grants on ``group_people`` and drops
+what this migration added.
 
 Revision ID: 0011_fund
 Revises: 0010_ledger
@@ -50,6 +56,10 @@ NEW_FUNCTIONS = (
     ("ledger_offer_custodian(uuid)", True),
     ("ledger_withdraw_custodian_offer()", True),
     ("ledger_accept_custodian_offer()", True),
+    ("ledger_custodian_guard()", False),
+    ("ledger_release_guard()", False),
+    ("ledger_release_deleted_member()", True),
+    ("app_fund_overview()", True),
 )
 
 _PATH = "SET search_path = pg_catalog, public, pg_temp"
@@ -735,6 +745,138 @@ END""",
     )
 
 
+# ---------------------------------------------------------------- the custodian guard
+# The columns of group_people up to 0010. 0011 narrows the table grant of 0004 to them, so
+# that only the owner writes ledger_released_at.
+_PEOPLE_COLUMNS = (
+    "id, group_id, kind, user_id, display_name, role, weight_permille, bearer_person_id, "
+    "guardian_person_id, joined_at, left_at"
+)
+
+
+def _create_deletion_guards() -> None:
+    # Definer: an invoker would see only the caller's own journal lines, and so no cash.
+    # Every change of a transaction is queued and judged by itself, with the facts of the
+    # commit. Which statements are queued at all is the WHEN clause of the trigger.
+    _create_function(
+        "ledger_custodian_guard()",
+        "trigger",
+        _DEFINER,
+        f"""
+BEGIN
+{_READ_COMMITTED}
+  -- The account deletion of the old custodian: the fund stays in the journal.
+  IF EXISTS (SELECT 1 FROM public.group_people p JOIN public.users u ON u.id = p.user_id
+      WHERE p.group_id = NEW.id AND p.id = OLD.custodian_person_id
+      AND u.deleted_at IS NOT NULL) THEN
+    RETURN NULL;
+  END IF;
+  IF {_cash("NEW.id")} <> 0 THEN
+    {_refuse("the custodian holds cash", "opendong_custodian_has_cash")}
+  END IF;
+  IF {_pending_fund("NEW.id")} THEN
+    {_refuse("a fund transfer is pending", "opendong_custodian_pending")}
+  END IF;
+  RETURN NULL;
+END""",
+    )
+    # The release takes effect only together with the deletion of the account. deleted_at is
+    # the time of this transaction, so an earlier or a later deletion does not count.
+    _create_function(
+        "ledger_release_guard()",
+        "trigger",
+        _DEFINER,
+        f"""
+BEGIN
+{_READ_COMMITTED}
+  IF NOT EXISTS (SELECT 1 FROM public.users u
+      WHERE u.id = NEW.user_id AND u.deleted_at = now()) THEN
+    {_refuse("released without an account deletion", "opendong_release_without_deletion")}
+  END IF;
+  RETURN NULL;
+END""",
+    )
+    # The caller is the active member of the bound group; there is no argument.
+    mine = """t.group_id = v_group AND t.status = 'pending'
+      AND (v_me IS NOT DISTINCT FROM t.from_person_id
+        OR v_me IS NOT DISTINCT FROM t.to_person_id
+        OR v_me IS NOT DISTINCT FROM t.custodian_person_id
+        OR t.created_by_person_id = v_me)"""
+    # 0012 replaces this body: it also cancels the pending debts.
+    _create_function(
+        "ledger_release_deleted_member()",
+        "void",
+        _DEFINER,
+        f"""
+DECLARE
+  v_group uuid := public.app_current_group_id();
+  v_me uuid;
+  v_refunded uuid[];
+BEGIN
+  v_me := public.ledger_lock_group();
+  -- Always, also with nothing to cancel: it queues ledger_release_guard().
+  UPDATE public.group_people p SET ledger_released_at = now()
+    WHERE p.group_id = v_group AND p.id = v_me;
+  v_refunded := ARRAY(SELECT t.to_person_id FROM public.ledger_transfers t
+    WHERE {mine} AND t.kind = 'refund');
+  UPDATE public.ledger_transfers t SET status = 'cancelled' WHERE {mine};
+  DELETE FROM public.fund_custodian_offers o
+    WHERE o.group_id = v_group AND o.offered_person_id = v_me;
+  PERFORM public.ledger_cover(v_group, v_refunded, v_me, NULL);
+END""",
+    )
+    # What the custodian alone sees: totals and deposits, no movement and no event.
+    op.execute(
+        "CREATE FUNCTION public.app_fund_overview() "
+        "RETURNS TABLE (cash bigint, free_cash bigint, deposits jsonb) "
+        f"LANGUAGE sql STABLE {_DEFINER} AS $$ "
+        f"SELECT {_cash('g.id')}::bigint, {_free_cash('g.id')}::bigint, "
+        "(SELECT COALESCE(jsonb_agg(jsonb_build_object('person_id', d.person_id, "
+        "'deposit', d.deposit) ORDER BY d.person_id), '[]'::jsonb) "
+        "FROM (SELECT l.person_id, -sum(l.amount) AS deposit FROM public.ledger_lines l "
+        "WHERE l.group_id = g.id AND l.account = 'deposit' "
+        "GROUP BY l.person_id HAVING sum(l.amount) <> 0) d) "
+        "FROM public.groups g WHERE g.id = public.app_current_group_id() "
+        "AND g.custodian_person_id = public.app_current_person_id() $$"
+    )
+
+
+def _attach_deletion_guards() -> None:
+    # PostgreSQL evaluates the WHEN of a deferred trigger at the UPDATE, so current_user is
+    # that of the statement: only the owner (ledger_accept_custodian_offer) is not judged.
+    # No column list: a change by any means is a change.
+    op.execute(
+        "CREATE CONSTRAINT TRIGGER groups_custodian_guard AFTER UPDATE ON groups "
+        "DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN "
+        "(NEW.custodian_person_id IS DISTINCT FROM OLD.custodian_person_id "
+        "AND current_user <> 'opendong_owner') EXECUTE FUNCTION ledger_custodian_guard()"
+    )
+    op.execute(
+        "CREATE CONSTRAINT TRIGGER group_people_release_guard AFTER UPDATE ON group_people "
+        "DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN "
+        "(NEW.ledger_released_at IS DISTINCT FROM OLD.ledger_released_at) "
+        "EXECUTE FUNCTION ledger_release_guard()"
+    )
+
+
+def _narrow_people_grants() -> None:
+    op.execute("ALTER TABLE group_people ADD COLUMN ledger_released_at timestamptz")
+    op.execute("REVOKE INSERT, UPDATE ON group_people FROM opendong_app")
+    op.execute(
+        f"GRANT INSERT ({_PEOPLE_COLUMNS}), UPDATE ({_PEOPLE_COLUMNS}) "
+        "ON group_people TO opendong_app"
+    )
+
+
+def _restore_people_grants() -> None:
+    op.execute(
+        f"REVOKE INSERT ({_PEOPLE_COLUMNS}), UPDATE ({_PEOPLE_COLUMNS}) "
+        "ON group_people FROM opendong_app"
+    )
+    op.execute("GRANT INSERT, UPDATE ON group_people TO opendong_app")
+    op.execute("ALTER TABLE group_people DROP COLUMN ledger_released_at")
+
+
 # ---------------------------------------------------------------- policies and grants
 def _create_policies() -> None:
     member = "group_id = app_current_group_id() AND (SELECT app_is_group_member())"
@@ -767,12 +909,15 @@ def upgrade() -> None:
     _create_internal_writers()
     _create_transfer_writers()
     _create_offer_writers()
+    _narrow_people_grants()
+    _create_deletion_guards()
     # A trigger fires without EXECUTE; the internal writers are for the owner alone.
     for signature, for_app in NEW_FUNCTIONS:
         op.execute(f"REVOKE ALL ON FUNCTION public.{signature} FROM PUBLIC")
         if for_app:
             op.execute(f"GRANT EXECUTE ON FUNCTION public.{signature} TO opendong_app")
     _attach_triggers()
+    _attach_deletion_guards()
     _create_policies()
     _replace_post(fund=True)
     _replace_reopen(fund=True)
@@ -794,13 +939,16 @@ END $$"""
 def downgrade() -> None:
     # Nothing may be recorded between the check and the end of the transaction.
     op.execute(
-        "LOCK TABLE groups, ledger_entries, ledger_transfers, fund_custodian_offers "
-        "IN ACCESS EXCLUSIVE MODE"
+        "LOCK TABLE groups, group_people, ledger_entries, ledger_transfers, "
+        "fund_custodian_offers IN ACCESS EXCLUSIVE MODE"
     )
     op.execute(_REFUSE_WITH_FUND)
     _replace_post(fund=False)
     _replace_reopen(fund=False)
     op.execute("DROP TRIGGER groups_drop_custodian_offer ON groups")
+    op.execute("DROP TRIGGER groups_custodian_guard ON groups")
+    op.execute("DROP TRIGGER group_people_release_guard ON group_people")
+    _restore_people_grants()
     op.execute("ALTER TABLE ledger_entries DROP CONSTRAINT ledger_entries_transfer")
     # With the tables go their policies, which are the last to use the functions they call.
     op.execute(f"DROP TABLE {', '.join(TABLES)}")

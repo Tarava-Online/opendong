@@ -137,7 +137,7 @@ def test_fund_migration_downgrade_then_upgrade(db_env: DbEnv) -> None:
     command.upgrade(cfg, "0011_fund")
     after = _schema(url)
     for part in before:
-        assert (after[part] != before[part]) is (part != "column_grants"), part
+        assert after[part] != before[part], part
     for _ in range(2):
         command.downgrade(cfg, BEFORE)
         assert _schema(url) == before

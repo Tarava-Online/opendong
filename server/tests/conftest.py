@@ -93,6 +93,10 @@ RESET_STATEMENTS = [
     "DROP FUNCTION IF EXISTS ledger_offer_custodian(uuid)",
     "DROP FUNCTION IF EXISTS ledger_withdraw_custodian_offer()",
     "DROP FUNCTION IF EXISTS ledger_accept_custodian_offer()",
+    "DROP FUNCTION IF EXISTS ledger_custodian_guard() CASCADE",  # its trigger is on groups
+    "DROP FUNCTION IF EXISTS ledger_release_guard() CASCADE",  # on group_people
+    "DROP FUNCTION IF EXISTS ledger_release_deleted_member()",
+    "DROP FUNCTION IF EXISTS app_fund_overview()",
     # 0010_ledger
     "DROP TABLE IF EXISTS event_guest_dues, ledger_lines, ledger_entries CASCADE",
     "DROP FUNCTION IF EXISTS ledger_entries_stamp()",

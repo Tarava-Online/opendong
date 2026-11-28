@@ -57,7 +57,8 @@ def request(
 async def run(world: World, sm: Sm, who: str, statement: str, params: dict | None = None):
     """One statement in its own transaction of the application role."""
     async with tenant(world, sm, who) as s:
-        return (await s.execute(text(statement), params or {})).scalar_one_or_none()
+        result = await s.execute(text(statement), params or {})
+        return result.scalar_one_or_none() if result.returns_rows else None
 
 
 async def create(

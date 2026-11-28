@@ -53,6 +53,22 @@ CHECK_VIOLATIONS: dict[str, tuple[int, str]] = {
     "opendong_reopen_due_received": (409, "guest_due_received"),
     "opendong_reopen_limit": (409, "limit_reached"),
     "opendong_due_not_creditor": (403, "not_creditor"),
+    # 0011_fund. No API error: opendong_transfer_final and opendong_release_without_deletion.
+    "opendong_transfer_party": (400, "invalid_party"),
+    "opendong_transfer_id_conflict": (409, "id_conflict"),
+    "opendong_transfer_not_custodian": (403, "not_custodian"),
+    "opendong_transfer_not_confirmer": (403, "not_confirmer"),
+    "opendong_transfer_not_creator": (403, "not_creator"),
+    "opendong_transfer_not_pending": (409, "not_pending"),
+    "opendong_no_custodian": (409, "no_custodian"),
+    "opendong_fund_insufficient": (409, "fund_insufficient"),
+    "opendong_pending_limit": (409, "limit_reached"),
+    "opendong_offer_not_admin": (403, "not_admin"),
+    "opendong_offer_no_cash": (409, "invalid_transition"),
+    "opendong_offer_pending": (409, "pending_fund_transfers"),
+    "opendong_offer_not_offered": (403, "not_offered"),
+    "opendong_custodian_has_cash": (409, "custodian_has_cash"),
+    "opendong_custodian_pending": (409, "pending_fund_transfers"),
 }
 _CHECK_VIOLATION_SQLSTATE = "23514"
 
