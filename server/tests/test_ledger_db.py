@@ -484,6 +484,23 @@ async def test_the_write_door_needs_read_committed(
             await s.execute(text(REOPEN), {"e": event_id})
 
 
+@pytest.mark.parametrize("isolation", ["REPEATABLE READ", "SERIALIZABLE"])
+async def test_finalizing_by_hand_needs_read_committed(
+    db_env: DbEnv, world: World, app_sessionmaker: Sm, std: Standard, isolation: str
+) -> None:
+    """With an older snapshot the commit check would miss an expense added meanwhile and the
+    event would be finalized without its entry."""
+    event_id = std.event["id"]
+    before = await state(db_env, event_id)
+    with pytest.raises(DBAPIError, match="read committed"):
+        async with app_sessionmaker() as s, s.begin():
+            await s.execute(text(f"SET TRANSACTION ISOLATION LEVEL {isolation}"))
+            await bind(s, world.alice, world.group["id"])
+            await s.execute(text(SNAPSHOT), {"e": event_id})
+            await s.execute(text(FINALIZE), {"e": event_id})
+    assert await state(db_env, event_id) == before
+
+
 # ---------------------------------------------------------------- grants
 @pytest.mark.parametrize(
     "statement",

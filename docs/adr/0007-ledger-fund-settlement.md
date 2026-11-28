@@ -456,6 +456,11 @@ settings return nothing; a second group, a non-attending member, an admin and th
 each see exactly the matrix above; an IDOR test for every route; concurrent confirmations and
 a reopen racing a payout.
 
+Amended 2026-11-28 (security review of `0010`): the database also requires read committed for
+the `scheduled -> finalized` update itself. With an older snapshot the commit check would not
+see an expense committed meanwhile. A reopen that removes the caller's own view of the event
+is saved and answers 404.
+
 ## Consequences
 
 - Balances are always derived from an append-only journal; any number can be explained line

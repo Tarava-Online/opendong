@@ -1882,7 +1882,9 @@ paths:
       description: |
         Organizer or admin who can see the event. Reverses the event entry and the fund cover
         made at that finalize, removes the guest dues and the snapshot. 409 `not_finalized`,
-        `member_left`, `guest_due_received`, `fund_insufficient` or `limit_reached`.
+        `member_left`, `guest_due_received`, `fund_insufficient` or `limit_reached`. A caller who
+        saw the event only through someone they paid for may lose that view by reopening; the
+        reopen is saved and answers 404.
       security: [{ bearerAuth: [] }]
       responses:
         "200":

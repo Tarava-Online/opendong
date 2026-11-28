@@ -690,6 +690,11 @@ _CANCELLED_AT_0010 = """    -- The database clock, whoever cancels: the service 
     END IF;
 """
 
+# The commit check of a finalize (events_ledger_posted) reads "as it is now" only under read
+# committed: an older snapshot would miss an expense committed meanwhile and let the event
+# finalize without its entry.
+_FINALIZE_BRANCH = "    IF OLD.status = 'scheduled' AND NEW.status = 'finalized' THEN\n"
+
 _ELIGIBLE_BEARER = "p.kind = 'member' AND p.left_at IS NULL AND p.bearer_person_id = p.id"
 
 _FINALIZE = f"""    IF OLD.status = 'scheduled' AND NEW.status = 'finalized' THEN
@@ -746,6 +751,10 @@ def _replace_guard(*, ledger: bool) -> None:
     on_insert = _INSERT_0010 if ledger else ""
     reopen = _REOPEN_0010 if ledger else ""
     cancelled = _CANCELLED_AT_0010 if ledger else ""
+    finalize = _FINALIZE
+    if ledger:
+        assert _FINALIZE.startswith(_FINALIZE_BRANCH)  # noqa: S101 - a constant of this file
+        finalize = _FINALIZE.replace(_FINALIZE_BRANCH, f"{_FINALIZE_BRANCH}{_READ_COMMITTED}\n", 1)
     op.execute(
         "CREATE OR REPLACE FUNCTION public.events_guard() RETURNS trigger "
         f"LANGUAGE plpgsql {_PATH} AS $$ "
@@ -772,7 +781,7 @@ BEGIN
       RAISE EXCEPTION 'only publishing sets published_at' USING ERRCODE = 'check_violation';
     END IF;
 {_TIMESTAMPS}
-{cancelled}{_FINALIZE}
+{cancelled}{finalize}
     IF NEW.organizer_person_id = OLD.organizer_person_id THEN
       RETURN NEW;
     END IF;
