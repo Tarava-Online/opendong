@@ -167,6 +167,10 @@ app asks for the coarse and fine location permission for the map picker only.
 | A removing admin who cannot see an event learns from `member_is_payer` that the member paid something in an open event | Accepted; no event, amount or name is revealed. |
 | Receipt images, titles and line names stay after their author deletes the account; a receipt can show personal data | Accepted: they are the group's record. Editors can remove a receipt while the event is scheduled; disclose in the privacy policy (E13). |
 | A receipt URL keeps working for up to 5 minutes after access is lost | Accepted; short lifetime. |
+| Group-wide netting: a member may be told to pay someone they shared no event with, and the changing plan reveals something about others' balances (ADR-0007) | Accepted (owner decision 2026-11-28); a member sees only their own transfers. |
+| The settlement plan is computed in the service from all balances, so the per-caller filter of transfers rests on the service, not on row-level security | Accepted; one function, dedicated tests. |
+| The database does not recompute the weighted split: a compromised service could misdistribute a total among the people of the event | Accepted; payers, total and who may be charged are enforced in the database. |
+| The custodian sees all deposits and what the fund owes; an admin can offer the custodian role to themself and gain that view | Accepted; the offer is visible to members. |
 
 ## 5. Review triggers
 

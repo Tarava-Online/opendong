@@ -8,8 +8,9 @@ We use the format described by Michael Nygard: one short file per decision.
 | [0002](0002-auth-without-sms.md) | Authentication without SMS: phone + password, recovery code, rotating tokens | Accepted; recovery superseded by 0003 | 2026-11-24 |
 | [0003](0003-email-recovery.md) | Password reset by a code sent to a verified email | Accepted | 2026-11-24 |
 | [0004](0004-groups-households-invites.md) | Groups, households, dependents, weights and invites | Accepted | 2026-11-25 |
-| [0005](0005-events-attendance-lifecycle.md) | Events, attendance and lifecycle | Accepted; amended by 0006 | 2026-11-25 |
-| [0006](0006-expenses-receipts.md) | Expenses and receipts | Accepted | 2026-11-27 |
+| [0005](0005-events-attendance-lifecycle.md) | Events, attendance and lifecycle | Accepted; amended by 0006 and 0007 | 2026-11-25 |
+| [0006](0006-expenses-receipts.md) | Expenses and receipts | Accepted; amended by 0007 | 2026-11-27 |
+| [0007](0007-ledger-fund-settlement.md) | Ledger, fund, dong engine and settlement | Proposed | 2026-11-28 |
 
 ## Adding an ADR
 

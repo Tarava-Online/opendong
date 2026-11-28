@@ -44,6 +44,9 @@
     the app's private cache directory (server cache headers, 7 days without them, about
     50 MB) and deleted when the session ends. Other tile servers are not cached.
 
+Amended 2026-11-28 by [ADR-0007](0007-ledger-fund-settlement.md): a finalized event can be
+reopened; a `self` guest gets a guest due, not a ledger account; `settled` is unused in v1.
+
 ## Context
 
 Epic E3 adds the event (a gathering or trip) to the group of ADR-0004. An event has a name,
