@@ -38,6 +38,7 @@ from app.events.validation import (
 )
 from app.groups.membership import Roster, locked_roster, not_found, read_roster
 from app.groups.service import Membership, invalid_person, limit_reached, not_admin
+from app.ledger import dong
 
 logger = logging.getLogger("opendong.events")
 
@@ -141,6 +142,8 @@ _FINALIZE = text(
     "UPDATE events SET status = 'finalized', finalized_at = now(), updated_at = now() "
     "WHERE group_id = :g AND id = :e"
 )
+_REOPEN = text("SELECT ledger_reopen_event(:e)")
+_MARK_DUE = text("SELECT ledger_mark_guest_due(:e, :d, :received)")
 
 
 def invalid_bearer(status: int = 400) -> ApiError:
@@ -510,7 +513,61 @@ class EventService:
                     raise invalid_sponsor(409)
             await event.s.execute(_SNAPSHOT, {"e": event.id})
             await event.s.execute(_FINALIZE, event.keys)
+            # The ledger posting, from the snapshot, in the same transaction (ADR-0007).
+            await dong.post_event(
+                event.s,
+                event.keys,
+                await self._attendees(event.s, event.id),
+                await self._guests(event.s, event.id),
+            )
             return await self._detail(event.s, event.roster, event.id)
+
+    async def reopen(self, member: Membership, event_id: uuid.UUID) -> dict[str, Any] | None:
+        """Back to ``scheduled``. The database function does it all and is the check of every
+        refusal: it sees the rows that this caller may not see."""
+        async with self._event(member, event_id) as event:
+            event.require_manager()
+            if event.status != "finalized":
+                raise ApiError(409, "not_finalized")
+            await event.s.execute(_REOPEN, {"e": event.id})
+            try:
+                reopened = await self._detail(event.s, event.roster, event.id)
+            except ApiError:
+                # Without the snapshot the live bearers count again, so an admin who saw the
+                # event as a former bearer may not see it now. The reopen stands.
+                reopened = None
+        logger.info("event reopened")
+        return reopened
+
+    # ------------------------------------------------------------------ dong
+    async def dong(self, member: Membership, event_id: uuid.UUID) -> dict[str, Any]:
+        async with self._event(member, event_id, write=False) as visible:
+            s, keys = visible.s, visible.keys
+            await s.execute(_SHARE_EVENT, keys)
+            # A new statement, after any reopen or finalize that the lock waited for.
+            row = (await s.execute(_EVENT, keys)).mappings().first()
+            if row is None:
+                raise not_found()
+            if row["status"] not in ("scheduled", "finalized"):
+                raise invalid_transition()
+            attendees = await self._attendees(s, event_id)
+            guests = await self._guests(s, event_id)
+            if row["status"] == "finalized":
+                return await dong.posted(s, keys, attendees, guests, visible.roster.me.id)
+            if not attendees:
+                raise ApiError(409, "no_attendees")
+            return await dong.preview(s, keys, attendees, guests)
+
+    async def mark_guest_due(
+        self, member: Membership, event_id: uuid.UUID, due_id: uuid.UUID, *, received: bool
+    ) -> dict[str, Any]:
+        """Only the creditor; the database function checks that, and that the due exists."""
+        async with self._event(member, event_id) as event:
+            await event.s.execute(_MARK_DUE, {"e": event.id, "d": due_id, "received": received})
+            due = await dong.one_due(event.s, event.keys, due_id, event.roster.me.id)
+            if due is None:
+                raise not_found()
+            return due
 
     async def transfer_organizer(
         self, member: Membership, event_id: uuid.UUID, person_id: uuid.UUID

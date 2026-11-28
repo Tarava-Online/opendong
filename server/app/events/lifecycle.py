@@ -41,4 +41,6 @@ def capabilities(
         "can_cancel": editable and not has_expenses,
         "can_finalize": manages and status == "scheduled" and start <= on,
         "can_delete": manages and status == "draft",
+        # The database may still refuse: someone left, or a guest due is marked received.
+        "can_reopen": manages and status == "finalized",
     }

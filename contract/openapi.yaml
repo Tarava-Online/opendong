@@ -1853,7 +1853,6 @@ paths:
     get:
       operationId: eventDong
       tags: [ledger]
-      x-opendong-status: planned
       x-opendong-since: "0.4.0"
       summary: Each person's share of the event (any viewer)
       description: |
@@ -1878,13 +1877,14 @@ paths:
     post:
       operationId: eventReopen
       tags: [ledger]
-      x-opendong-status: planned
       x-opendong-since: "0.4.0"
       summary: Return a finalized event to scheduled and reverse its ledger entries
       description: |
         Organizer or admin who can see the event. Reverses the event entry and the fund cover
         made at that finalize, removes the guest dues and the snapshot. 409 `not_finalized`,
-        `member_left`, `guest_due_received`, `fund_insufficient` or `limit_reached`.
+        `member_left`, `guest_due_received`, `fund_insufficient` or `limit_reached`. A caller who
+        saw the event only through someone they paid for may lose that view by reopening; the
+        reopen is saved and answers 204 without a body.
       security: [{ bearerAuth: [] }]
       responses:
         "200":
@@ -1892,6 +1892,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/EventDetail" }
+        "204": { description: "Reopened; the caller can no longer see the event." }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/NotAdmin" }
         "404": { $ref: "#/components/responses/EventNotFound" }
@@ -1904,7 +1905,6 @@ paths:
     put:
       operationId: guestDueMarkReceived
       tags: [ledger]
-      x-opendong-status: planned
       x-opendong-since: "0.4.0"
       summary: The creditor marks a guest due as received (idempotent)
       security: [{ bearerAuth: [] }]
@@ -1920,7 +1920,6 @@ paths:
     delete:
       operationId: guestDueUnmarkReceived
       tags: [ledger]
-      x-opendong-status: planned
       x-opendong-since: "0.4.0"
       summary: The creditor removes the received mark (idempotent)
       security: [{ bearerAuth: [] }]
@@ -1939,7 +1938,6 @@ paths:
     get:
       operationId: ledgerMine
       tags: [ledger]
-      x-opendong-status: planned
       x-opendong-since: "0.4.0"
       summary: The caller's own balance and deposit
       security: [{ bearerAuth: [] }]
@@ -1957,7 +1955,6 @@ paths:
     get:
       operationId: ledgerMyEntries
       tags: [ledger]
-      x-opendong-status: planned
       x-opendong-since: "0.4.0"
       summary: The caller's own journal lines, newest first
       description: |
@@ -2772,9 +2769,9 @@ components:
     EventCapabilities:
       type: object
       description: What the caller may do now, so the app need not repeat the rules. Never a security check; the server enforces every rule again.
-      required: [can_manage, can_edit, can_publish, can_cancel, can_finalize, can_delete]
+      required: [can_manage, can_edit, can_publish, can_cancel, can_finalize, can_delete, can_reopen]
       properties:
-        can_reopen: { type: boolean, description: "Since 0.4.0 (optional until served)." }
+        can_reopen: { type: boolean, description: "`can_manage` and status finalized; since 0.4.0. The reopen can still be refused (409)." }
         can_manage:
           type: boolean
           description: The caller is the organizer or an admin (who can see the event); status not considered.

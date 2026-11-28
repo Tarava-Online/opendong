@@ -417,6 +417,32 @@ all their memberships, without any other person's id or name.
 Every downgrade refuses while the data it would drop exists. They are rolled out together.
 The server version and contract become 0.4.0 with the change that serves the last route.
 
+Amended 2026-11-28 (as built in `0010`):
+
+- **An event that posted nothing is reopened too.** It has no entry to reverse, so
+  `events_guard()` allows `finalized -> scheduled` to the owner when no event entry stands
+  **and** either an `event_reversal` entry of this transaction exists or the event has no live
+  expense. The update may change `status`, `finalized_at` (to NULL) and `updated_at` only.
+- **Entries without an actor.** `actor_person_id` is NULL for the entries the backfill
+  writes: nobody acted. The backfill posts events with status `finalized` only (`settled`
+  was never set by a server).
+- **Internal functions are invoker functions.** `ledger_write_event` (the posting without
+  caller checks), `ledger_reverse_entry` and `ledger_lock_event` (the first steps of the
+  write door) run as the owner because their callers do, and the application role has
+  neither `EXECUTE` on them nor a write privilege they would need.
+- **Names.** The due mark is `ledger_mark_guest_due(event_id, due_id, received)`. The posted
+  `component` amounts of the dong view come from `app_event_posted_lines(event_id)`: for
+  whoever sees the event (the dong row of "Who sees what"), the person, component and amount
+  of each `member` line of the standing event entry, and nothing else. It belongs to the
+  table of definer functions under "Enforcement".
+- **Also checked.** The balanced trigger requires the `event` lines of an entry to sum to
+  zero. A posting is refused when the payer rows and the totals of the live expenses differ,
+  and when a pair of guest and creditor appears twice. `charges` lists no payer or other
+  person who is not a bearer or sponsor, not even with 0; the server leaves out zeros.
+- **A reopen can take the caller's view away** (an admin who saw the event as a former
+  bearer). The reopen is committed and the answer is 204 without a body, not the event.
+- A bearer whose share is 0 has no journal line; the dong view lists them with zeros.
+
 ### Tests
 
 Property tests: every split sums to its total; every event entry and the whole journal sum to
@@ -429,6 +455,12 @@ Database tests run as `opendong_app`: no direct write on any ledger table; empty
 settings return nothing; a second group, a non-attending member, an admin and the custodian
 each see exactly the matrix above; an IDOR test for every route; concurrent confirmations and
 a reopen racing a payout.
+
+Amended 2026-11-28 (security review of `0010`): the database also requires read committed for
+every status change of an event. With an older snapshot, the commit check of a finalize and
+the refusal to cancel an event with live expenses would not see an expense committed
+meanwhile. A reopen that removes the caller's own view of the event is saved and answers 204
+without a body, as an organizer transfer does (ADR-0005).
 
 ## Consequences
 

@@ -43,6 +43,16 @@ CHECK_VIOLATIONS: dict[str, tuple[int, str]] = {
     "opendong_attendee_is_payer": (409, "attendee_is_payer"),
     "opendong_member_is_payer": (409, "member_is_payer"),
     "opendong_event_has_expenses": (409, "event_has_expenses"),
+    # 0010_ledger. The refusals of a posting (opendong_post_*) and of the journal itself
+    # (opendong_ledger_unbalanced and the like, opendong_event_unposted) have no API error:
+    # only a defect of the server could cause one.
+    "opendong_ledger_not_found": (404, "not_found"),
+    "opendong_ledger_not_manager": (403, "not_admin"),
+    "opendong_reopen_not_finalized": (409, "not_finalized"),
+    "opendong_reopen_member_left": (409, "member_left"),
+    "opendong_reopen_due_received": (409, "guest_due_received"),
+    "opendong_reopen_limit": (409, "limit_reached"),
+    "opendong_due_not_creditor": (403, "not_creditor"),
 }
 _CHECK_VIOLATION_SQLSTATE = "23514"
 
