@@ -1,8 +1,8 @@
-"""The caller's own side of the group ledger (ADR-0007). All SQL is constant text with bound
-parameters.
+"""The caller's own side of the group ledger and of the settlement plan (ADR-0007). All SQL is
+constant text with bound parameters.
 
-Row-level security shows a caller their own journal lines only; the queries say so too. Nothing
-here logs amounts or names.
+Row-level security shows a caller their own journal lines only; the queries say so too. The
+plan is the exception: see ``visible_transfers``. Nothing here logs amounts, names or cards.
 """
 
 import base64
@@ -17,8 +17,9 @@ from sqlalchemy import text
 from app.auth.service import AuthService
 from app.db import tenant_session
 from app.errors import ApiError
-from app.groups.membership import read_roster
+from app.groups.membership import not_found, read_roster
 from app.groups.service import Membership
+from app.ledger.settlement import Transfer, plan
 
 # Whether the caller may confirm or reject the transfer ``t`` of the group ``g`` now: what the
 # decision functions of the database allow. The recorded custodian decides a deposit only while
@@ -57,6 +58,38 @@ _ENTRIES = text(
     "WHERE e.group_id = page.group_id AND e.id = page.event_id) ev ON true "
     "ORDER BY page.created_at DESC, page.id"
 )
+
+
+# One statement, so one snapshot for the inputs of the plan, the custodian and the caller's
+# confirmed balance. app_settlement_inputs() has a row for an active member only.
+_SETTLEMENT = text(
+    "SELECT g.custodian_person_id, s.free_cash, s.balances, "
+    "(SELECT COALESCE(-sum(l.amount), 0) FROM ledger_lines l WHERE l.group_id = g.id "
+    "AND l.person_id = :me AND l.account = 'member') AS balance, "
+    "(SELECT COALESCE(-sum(l.amount), 0) FROM ledger_lines l WHERE l.group_id = g.id "
+    "AND l.person_id = :me AND l.account = 'deposit') AS deposit "
+    "FROM groups g CROSS JOIN app_settlement_inputs() s WHERE g.id = :g"
+)
+# No row: the database does not give this caller that account now.
+_PAYEE = text("SELECT payment_card, iban FROM app_payee_account(:p)")
+
+
+def visible_transfers(
+    transfers: list[Transfer], me: uuid.UUID, custodian: uuid.UUID | None
+) -> list[Transfer]:
+    """The transfers of the plan the caller may see: those they pay or receive and, for the
+    current custodian, all that the fund pays.
+
+    The database gives the balances of the whole group to the service, so this filter is the
+    one place where privacy does not rest on the database (ADR-0007, "Who sees what").
+    """
+    return [
+        t
+        for t in transfers
+        if t.from_person_id == me
+        or t.to_person_id == me
+        or (t.from_person_id is None and me == custodian)
+    ]
 
 
 def encode_cursor(at: datetime, line_id: uuid.UUID) -> str:
@@ -98,6 +131,40 @@ class LedgerService:
             "deposit": int(row.deposit),
             "waiting_for_me": row.waiting_for_me,
         }
+
+    async def my_settlement(self, member: Membership) -> dict[str, Any]:
+        """The caller's part of the settlement plan. Nothing of the rest leaves this method."""
+        async with tenant_session(member.user_id, member.group_id, sessionmaker=self.auth.sm) as s:
+            roster = await read_roster(s, member.group_id, member.user_id)
+            me = roster.me.id
+            row = (await s.execute(_SETTLEMENT, {"g": member.group_id, "me": me})).first()
+            if row is None:
+                raise not_found()
+            balances = {uuid.UUID(b["person_id"]): b["balance"] for b in row.balances}
+            active = {p.id for p in roster.members()}
+            # A custodian who is no longer an active member counts as no custodian.
+            custodian = row.custodian_person_id if row.custodian_person_id in active else None
+            suggested = plan(balances, row.free_cash, inactive=balances.keys() - active)
+            transfers = []
+            for t in visible_transfers(suggested, me, custodian):
+                payer = custodian if t.from_person_id is None else t.from_person_id
+                account = None
+                # A card goes to who pays it: the caller, also as the custodian for the fund.
+                if payer == me:
+                    found = (await s.execute(_PAYEE, {"p": t.to_person_id})).mappings().first()
+                    account = None if found is None else dict(found)
+                transfers.append(
+                    {
+                        "from": {
+                            "kind": "fund" if t.from_person_id is None else "member",
+                            "person_id": payer,
+                        },
+                        "to": {"kind": "member", "person_id": t.to_person_id},
+                        "amount": t.amount,
+                        "payee_account": account,
+                    }
+                )
+        return {"balance": int(row.balance), "deposit": int(row.deposit), "transfers": transfers}
 
     async def my_entries(
         self, member: Membership, limit: int, cursor: str | None

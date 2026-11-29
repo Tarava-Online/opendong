@@ -143,6 +143,9 @@ async def _gone(db_env: DbEnv, world: World, name: str, how: str) -> None:
         ("app_settlement_inputs()", True, True),
         ("app_payee_account(uuid)", True, True),
         ("app_member_open_state(uuid)", True, True),
+        ("my_ledger_line_export()", True, True),
+        ("my_transfer_export()", True, True),
+        ("my_debt_export()", True, True),
         ("ledger_open_state_guard()", True, False),
         ("ledger_adjusted_state(uuid)", False, False),
         ("ledger_open_state(uuid, uuid)", False, False),
@@ -236,6 +239,28 @@ async def test_a_gone_member_calls_nothing_and_is_no_target(
     assert await _inputs(world, sm, "bob") == [(0, {"alice": 100, "bob": -100})]
     assert await _payee(world, sm, "bob", "alice") is None
     assert await _state(world, sm, "dan", "alice") is None
+
+
+@pytest.mark.parametrize("function", ["my_ledger_line_export", "my_debt_export"])
+async def test_the_export_functions_follow_the_session_user(
+    db_env: DbEnv, world: World, app_sessionmaker: Sm, function: str
+) -> None:
+    """Whatever group is bound: nothing without a user and nothing of a deleted account."""
+    sm = app_sessionmaker
+    await debt(world, sm, "bob", "bob", "alice", 100)
+    count = text(f"SELECT count(*) FROM {function}()")  # noqa: S608
+    async with tenant(world, sm, "bob", world.other) as s:
+        assert (await s.execute(count)).scalar_one() == 1
+    async with sm() as s, s.begin():
+        await s.execute(
+            text("SELECT set_config('app.group_id', :g, true)"), {"g": world.group["id"]}
+        )
+        assert (await s.execute(count)).scalar_one() == 0
+    async with tenant(world, sm, "eve") as s:
+        assert (await s.execute(count)).scalar_one() == 0
+    await _gone(db_env, world, "bob", "deleted")
+    async with tenant(world, sm, "bob") as s:
+        assert (await s.execute(count)).scalar_one() == 0
 
 
 @pytest.mark.parametrize("target", ["alice", "carol"])

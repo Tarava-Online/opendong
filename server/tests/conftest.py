@@ -85,6 +85,9 @@ RESET_STATEMENTS = [
     "DROP FUNCTION IF EXISTS app_settlement_inputs()",
     "DROP FUNCTION IF EXISTS app_payee_account(uuid)",
     "DROP FUNCTION IF EXISTS app_member_open_state(uuid)",
+    "DROP FUNCTION IF EXISTS my_ledger_line_export()",
+    "DROP FUNCTION IF EXISTS my_transfer_export()",
+    "DROP FUNCTION IF EXISTS my_debt_export()",
     # 0012_debts_payments; the functions it replaces are dropped with those of 0011.
     "DROP TABLE IF EXISTS ledger_debts CASCADE",
     "DROP FUNCTION IF EXISTS ledger_debts_guard()",

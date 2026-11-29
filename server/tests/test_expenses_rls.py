@@ -77,6 +77,8 @@ def test_the_handler_knows_the_names_of_0008() -> None:
         "opendong_expense_revisions": (409, "limit_reached"),
         "opendong_attendee_is_payer": (409, "attendee_is_payer"),
         "opendong_member_is_payer": (409, "member_is_payer"),
+        # 0013, which shares the prefix.
+        "opendong_member_open_state": (409, "open_balance"),
         "opendong_event_has_expenses": (409, "event_has_expenses"),
     }
 

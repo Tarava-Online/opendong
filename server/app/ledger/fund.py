@@ -36,8 +36,12 @@ _FUND = text(
     "(SELECT COALESCE(-sum(l.amount), 0) FROM ledger_lines l WHERE l.group_id = g.id "
     "AND l.person_id = :me AND l.account = 'deposit') AS my_deposit, "
     "(SELECT f.offered_person_id FROM fund_custodian_offers f WHERE f.group_id = g.id) "
-    "AS offered_person_id, o.cash, o.free_cash, o.deposits "
-    "FROM groups g LEFT JOIN app_fund_overview() o ON true WHERE g.id = :g"
+    "AS offered_person_id, o.cash, o.free_cash, o.deposits, "
+    "a.found AS has_account, a.payment_card, a.iban "
+    "FROM groups g LEFT JOIN app_fund_overview() o ON true "
+    # The custodian's own account is for every member; no row for an inactive custodian.
+    "LEFT JOIN LATERAL (SELECT true AS found, p.payment_card, p.iban "
+    "FROM app_payee_account(g.custodian_person_id) p) a ON true WHERE g.id = :g"
 )
 # can_confirm and can_cancel say what the decision functions of the database would allow. One
 # statement, so the custodian is that of the row's snapshot.
@@ -115,8 +119,9 @@ class FundService:
             overview = {k: row[k] for k in ("cash", "free_cash", "deposits")}
         return {
             "custodian_person_id": row["custodian_person_id"],
-            # The card and IBAN of another user need app_payee_account() of 0013.
-            "custodian_account": None,
+            "custodian_account": {k: row[k] for k in ("payment_card", "iban")}
+            if row["has_account"]
+            else None,
             "my_deposit": int(row["my_deposit"]),
             "offered_person_id": row["offered_person_id"],
             "overview": overview,

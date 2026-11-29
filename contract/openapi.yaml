@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Open Dong API
-  version: 0.3.0
+  version: 0.4.0
   license:
     name: GNU Affero General Public License v3.0 or later
     identifier: AGPL-3.0-or-later
@@ -727,13 +727,14 @@ paths:
         or deleted, or the event finalized, first.
         Since 0.4.0: 409 `open_balance` while the caller has a balance, a deposit, a pending transfer
         or debt or a custodian offer, and 409 `custodian_has_cash` while they hold the fund.
+        A custodian without cash but with a pending fund transfer gets `pending_fund_transfers`.
       security: [{ bearerAuth: [] }]
       responses:
         "204": { description: Left. }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "404": { $ref: "#/components/responses/GroupNotFound" }
         "409":
-          description: "`last_admin`, `balance_not_zero` (E5) or `member_is_payer` (since 0.3.0)."
+          description: "`last_admin`, `member_is_payer` (since 0.3.0), `open_balance`, `custodian_has_cash` or `pending_fund_transfers` (since 0.4.0)."
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -891,7 +892,8 @@ paths:
         a draft or scheduled event answers 409 `member_is_payer`, also when the admin cannot
         see that event. Dependents are never payers.
         Since 0.4.0: removing a member with an open state answers 409 `open_balance` or
-        `custodian_has_cash` (ADR-0007).
+        `custodian_has_cash` (ADR-0007). Removing a custodian without cash but with a pending
+        fund transfer answers `pending_fund_transfers`.
       security: [{ bearerAuth: [] }]
       responses:
         "204": { description: Removed. }
@@ -899,7 +901,7 @@ paths:
         "403": { $ref: "#/components/responses/NotAdmin" }
         "404": { $ref: "#/components/responses/GroupNotFound" }
         "409":
-          description: "`last_admin` (target is yourself), `balance_not_zero` (E5) or `member_is_payer` (since 0.3.0)."
+          description: "`last_admin` (target is yourself), `member_is_payer` (since 0.3.0), `open_balance`, `custodian_has_cash` or `pending_fund_transfers` (since 0.4.0)."
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1991,7 +1993,6 @@ paths:
     get:
       operationId: settlementMine
       tags: [ledger]
-      x-opendong-status: planned
       x-opendong-since: "0.4.0"
       summary: The suggested transfers that concern the caller
       description: |

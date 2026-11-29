@@ -24,6 +24,7 @@ from app.ledger.schemas import (
     LedgerStatus,
     MyBalanceOut,
     MyLedgerLineOut,
+    MySettlementOut,
     TransferCreateIn,
     TransferOut,
 )
@@ -88,6 +89,11 @@ async def ledger_my_entries(
     if next_cursor is not None:
         response.headers["Next-Cursor"] = next_cursor
     return lines
+
+
+@router.get("/settlement", operation_id="settlementMine", response_model=MySettlementOut)
+async def settlement_mine(svc: Ledger, member: Member) -> dict:
+    return await svc.my_settlement(member)
 
 
 # ---------------------------------------------------------------- the fund

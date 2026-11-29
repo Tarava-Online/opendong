@@ -12,6 +12,8 @@ Design: docs/adr/0007-ledger-fund-settlement.md, "Who sees what", "Payment accou
 - ``app_member_open_state(person_id)`` returns one boolean, to the person or an admin.
 - ``group_people_open_state_guard`` is a deferred constraint trigger: leaving or removal with
   an open state is refused at commit, except in the transaction that deletes the account.
+- ``my_ledger_line_export()``, ``my_transfer_export()`` and ``my_debt_export()`` return the
+  caller's own side for the data export.
 
 No table, policy or function of an earlier migration changes, so the downgrade only drops what
 this migration added and loses no data.
@@ -37,6 +39,9 @@ NEW_FUNCTIONS = (
     ("app_settlement_inputs()", True),
     ("app_payee_account(uuid)", True),
     ("app_member_open_state(uuid)", True),
+    ("my_ledger_line_export()", True),
+    ("my_transfer_export()", True),
+    ("my_debt_export()", True),
 )
 
 _PATH = "SET search_path = pg_catalog, public, pg_temp"
@@ -280,10 +285,66 @@ WHERE c.me IS NOT NULL AND {_active("c.group_id", "c.me")}
     )
 
 
+def _create_export_readers() -> None:
+    """The caller's own side in every membership, the left ones too, which row-level security
+    no longer shows. No id and no name of another person; a note only when the caller wrote
+    it. The caller is the user of the session, never an argument."""
+    mine = (
+        "FROM public.group_people p JOIN public.users u ON u.id = p.user_id "
+        "{join} WHERE p.user_id = public.app_current_user_id() AND p.kind = 'member' "
+        "AND u.deleted_at IS NULL"
+    )
+    lines = mine.format(
+        join="JOIN public.ledger_lines l ON l.group_id = p.group_id AND l.person_id = p.id "
+        "JOIN public.ledger_entries e ON e.group_id = l.group_id AND e.id = l.entry_id"
+    )
+    _create_function(
+        "my_ledger_line_export()",
+        "TABLE (group_id uuid, kind text, account text, amount bigint, created_at timestamptz)",
+        f"STABLE {_DEFINER}",
+        f"SELECT l.group_id, e.kind, l.account, -l.amount, e.created_at {lines} "
+        "ORDER BY e.created_at, l.id",
+        "sql",
+    )
+    transfers = mine.format(
+        join="JOIN public.ledger_transfers t ON t.group_id = p.group_id "
+        "AND (t.from_person_id = p.id OR t.to_person_id = p.id "
+        "OR t.custodian_person_id = p.id)"
+    )
+    _create_function(
+        "my_transfer_export()",
+        "TABLE (group_id uuid, kind text, direction text, amount bigint, status text, "
+        "note text, created_at timestamptz, decided_at timestamptz)",
+        f"STABLE {_DEFINER}",
+        "SELECT t.group_id, t.kind, "
+        "CASE WHEN t.from_person_id = p.id THEN 'sent' "
+        "WHEN t.to_person_id = p.id THEN 'received' ELSE 'held_as_custodian' END, "
+        "t.amount, t.status, CASE WHEN t.created_by_person_id = p.id THEN t.note END, "
+        f"t.created_at, t.decided_at {transfers} ORDER BY t.created_at, t.id",
+        "sql",
+    )
+    debts = mine.format(
+        join="JOIN public.ledger_debts d ON d.group_id = p.group_id "
+        "AND (d.debtor_person_id = p.id OR d.creditor_person_id = p.id)"
+    )
+    _create_function(
+        "my_debt_export()",
+        "TABLE (group_id uuid, direction text, amount bigint, status text, note text, "
+        "created_at timestamptz, decided_at timestamptz)",
+        f"STABLE {_DEFINER}",
+        "SELECT d.group_id, "
+        "CASE WHEN d.debtor_person_id = p.id THEN 'i_owe' ELSE 'owed_to_me' END, "
+        "d.amount, d.status, CASE WHEN d.created_by_person_id = p.id THEN d.note END, "
+        f"d.created_at, d.decided_at {debts} ORDER BY d.created_at, d.id",
+        "sql",
+    )
+
+
 def upgrade() -> None:
     _create_internal_readers()
     _create_guard()
     _create_app_readers()
+    _create_export_readers()
     # A trigger fires without EXECUTE; the internal readers are for the owner alone.
     for signature, for_app in NEW_FUNCTIONS:
         op.execute(f"REVOKE ALL ON FUNCTION public.{signature} FROM PUBLIC")

@@ -105,11 +105,13 @@ async def test_the_overview_is_for_the_custodian_alone(held: World) -> None:
             key=lambda d: d["person_id"],
         ),
     }
-    assert (seen["my_deposit"], seen["custodian_account"]) == (0, None)
+    # Carol has entered no card: the account is there and empty.
+    empty = {"payment_card": None, "iban": None}
+    assert (seen["my_deposit"], seen["custodian_account"]) == (0, empty)
     for user, own in ((held.alice, 300), (held.bob, 700), (held.dan, 0)):
         assert await fund(user, held) == {
             "custodian_person_id": held.pid["carol"],
-            "custodian_account": None,
+            "custodian_account": empty,
             "my_deposit": own,
             "offered_person_id": None,
             "overview": None,

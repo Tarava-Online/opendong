@@ -326,4 +326,4 @@ async def test_security_definer_functions(db_env: DbEnv) -> None:
         "WHERE n.nspname = 'public' AND p.prosecdef",
     )
     # 0002, 0003, 0005, 0007, 0008, 0010, 0011, 0012 and 0013
-    assert total == len(FUNCTIONS) + 4 + 3 + 2 + 3 + 8 + 6 + 12 + 4 + 4
+    assert total == len(FUNCTIONS) + 4 + 3 + 2 + 3 + 8 + 6 + 12 + 4 + 7

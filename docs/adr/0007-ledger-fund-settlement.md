@@ -518,6 +518,13 @@ Amended 2026-11-29 (as built in `0013`):
 - **Account deletion.** The server asks per group, under the group lock and before the
   release, and refuses after it has left every group, so that the payer rules answer first.
   The refusal rolls everything back.
+- **The plan in the server.** The inputs, the custodian and the caller's confirmed balance and
+  deposit are read in one statement. Each payee account is a later call of
+  `app_payee_account()`, which judges again, so a change in between can only leave it out.
+- **Export.** The definer functions are `my_ledger_line_export()`, `my_transfer_export()` and
+  `my_debt_export()`. A ledger line carries group, kind, account, signed amount and time. The
+  recorded custodian of a fund transfer who is neither side of it gets the direction
+  `held_as_custodian`.
 
 ## Consequences
 

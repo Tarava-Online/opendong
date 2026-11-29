@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, StrictBool, field_validator, model_validator
 
 from app.auth.schemas import Strict
+from app.ledger.schemas import LedgerStatus, TransferKind
 
 
 class MeUpdateIn(Strict):
@@ -110,6 +111,35 @@ class ExportExpenseEntryOut(BaseModel):
     content: ExportExpenseContentOut | None
 
 
+class ExportLedgerLineOut(BaseModel):
+    group_id: uuid.UUID
+    kind: str
+    account: Literal["member", "deposit"]
+    amount: int
+    created_at: datetime
+
+
+class ExportTransferOut(BaseModel):
+    group_id: uuid.UUID
+    kind: TransferKind
+    direction: Literal["sent", "received", "held_as_custodian"]
+    amount: int
+    status: LedgerStatus
+    note: str | None
+    created_at: datetime
+    decided_at: datetime | None
+
+
+class ExportDebtOut(BaseModel):
+    group_id: uuid.UUID
+    direction: Literal["i_owe", "owed_to_me"]
+    amount: int
+    status: LedgerStatus
+    note: str | None
+    created_at: datetime
+    decided_at: datetime | None
+
+
 class ExportOut(BaseModel):
     format_version: Literal[1] = 1
     exported_at: datetime
@@ -118,3 +148,6 @@ class ExportOut(BaseModel):
     groups: list[ExportGroupOut]
     expenses_paid: list[ExportExpensePaidOut]
     expense_entries: list[ExportExpenseEntryOut]
+    ledger_lines: list[ExportLedgerLineOut]
+    transfers: list[ExportTransferOut]
+    debts: list[ExportDebtOut]

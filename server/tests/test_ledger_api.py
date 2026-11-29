@@ -468,6 +468,7 @@ EVENT_ROUTES = {
 OWN_ROUTES = {
     "ledgerMine": ("GET", "/ledger/me"),
     "ledgerMyEntries": ("GET", "/ledger/me/entries"),
+    "settlementMine": ("GET", "/settlement"),
 }
 
 

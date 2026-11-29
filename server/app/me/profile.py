@@ -18,6 +18,7 @@ from app.auth.service import AuthContext, AuthService, clean_display_name
 from app.errors import ApiError, unauthenticated
 from app.expenses.export import export_expenses
 from app.groups.membership import export_groups, leave_all_groups
+from app.ledger.export import export_ledger
 from app.me.balance import BalanceGuard
 from app.me.images import ImageDecoder, process_avatar
 from app.me.schemas import AccountDeleteIn, MeUpdateIn
@@ -162,12 +163,14 @@ class ProfileService:
             )
             groups = await export_groups(s)
             expenses = await export_expenses(s)
+            ledger = await export_ledger(s)
         return {
             "exported_at": datetime.now(UTC),
             "user": dict(user),
             "sessions": [dict(r) for r in sessions],
             "groups": groups,
             **expenses,
+            **ledger,
         }
 
     # ------------------------------------------------------------------ delete

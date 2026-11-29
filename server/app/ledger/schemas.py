@@ -140,6 +140,24 @@ class PaymentAccountOut(BaseModel):
     iban: str | None
 
 
+class PartyOut(BaseModel):
+    kind: Literal["member", "fund"]
+    person_id: uuid.UUID | None
+
+
+class SettlementTransferOut(BaseModel):
+    from_: PartyOut = Field(alias="from")
+    to: PartyOut
+    amount: int
+    payee_account: PaymentAccountOut | None
+
+
+class MySettlementOut(BaseModel):
+    balance: int
+    deposit: int
+    transfers: list[SettlementTransferOut]
+
+
 class FundDepositOut(BaseModel):
     person_id: uuid.UUID
     deposit: int
