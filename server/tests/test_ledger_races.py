@@ -120,8 +120,37 @@ async def test_the_reopen_first(
     assert await broken(db_env) == []
 
 
+# Since 0013 a leave with a balance is refused at its own commit, so these cannot come first.
+LEAVES = ("a payer leaves", "a member leaves")
+
+
 @pytest.mark.parametrize("round_", ROUNDS)
-@pytest.mark.parametrize("race", OTHERS)
+@pytest.mark.parametrize("race", LEAVES)
+async def test_a_leave_first_is_refused_and_the_reopen_goes_through(
+    db_env: DbEnv, world: World, app_sessionmaker: Sm, std: Standard, race: str, round_: int
+) -> None:
+    who, statement, _, _ = OTHERS[race]
+    async with two_sessions(world, app_sessionmaker, "alice", who) as (reopener, other):
+        # The group first, as every path of the service: the open-state guard locks it.
+        await other.execute(
+            text("SELECT id FROM groups WHERE id = :g FOR NO KEY UPDATE"), {"g": world.group["id"]}
+        )
+        await other.execute(text(statement), _used(statement, _params(world)))
+
+        async def reopen() -> None:
+            await reopener.execute(text(REOPEN), {"e": std.event["id"]})
+            await reopener.commit()
+
+        waiting = asyncio.create_task(outcome(reopen()))
+        await until_blocked(db_env, waiting)
+        assert await outcome(other.commit()) == "opendong_member_open_state"
+        assert await waiting is None
+    assert await state(db_env, std.event["id"]) == ("scheduled", False, 0)
+    assert await broken(db_env) == []
+
+
+@pytest.mark.parametrize("round_", ROUNDS)
+@pytest.mark.parametrize("race", [r for r in OTHERS if r not in LEAVES])
 async def test_the_other_first(
     db_env: DbEnv, world: World, app_sessionmaker: Sm, std: Standard, race: str, round_: int
 ) -> None:

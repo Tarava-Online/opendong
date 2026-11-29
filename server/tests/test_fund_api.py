@@ -10,6 +10,7 @@ from tests.events_helpers import FixedClock, World, make_world
 from tests.fund_helpers import FUND_ROUTES, cash, custodian_of, fund_state, offered, set_custodian
 from tests.groups_helpers import UNKNOWN, User, Users, error
 from tests.ledger_helpers import balances, broken, new_id, standard
+from tests.test_fund_db import _leave
 
 NOT_FOUND = (404, "not_found")
 MAX = 1_000_000_000_000
@@ -104,11 +105,13 @@ async def test_the_overview_is_for_the_custodian_alone(held: World) -> None:
             key=lambda d: d["person_id"],
         ),
     }
-    assert (seen["my_deposit"], seen["custodian_account"]) == (0, None)
+    # Carol has entered no card: the account is there and empty.
+    empty = {"payment_card": None, "iban": None}
+    assert (seen["my_deposit"], seen["custodian_account"]) == (0, empty)
     for user, own in ((held.alice, 300), (held.bob, 700), (held.dan, 0)):
         assert await fund(user, held) == {
             "custodian_person_id": held.pid["carol"],
-            "custodian_account": None,
+            "custodian_account": empty,
             "my_deposit": own,
             "offered_person_id": None,
             "overview": None,
@@ -195,7 +198,8 @@ async def test_confirmed_at_once_when_the_caller_confirms(held: World) -> None:
 
 async def test_confirmed_at_once_when_the_other_side_is_gone(db_env: DbEnv, held: World) -> None:
     await made(held.carol, held, "deposit", "dan", 400)
-    assert (await held.dan.leave(held.group)).status_code == 204
+    assert error(await held.dan.leave(held.group)) == (409, "open_balance")
+    await _leave(db_env, held, "dan", "left")
     refund = await made(held.carol, held, "refund", "dan", 400)
     assert (refund["status"], refund["created_by_person_id"]) == ("confirmed", held.pid["carol"])
     assert await cash(db_env, held.group["id"]) == 0
@@ -503,7 +507,9 @@ async def test_idor_another_group_gets_404(
 async def test_idor_a_member_who_left_gets_404(
     db_env: DbEnv, held: World, waiting: str, operation: str
 ) -> None:
-    assert (await held.dan.leave(held.group)).status_code == 204
+    # Dan has an offer open, so a real leave is refused.
+    assert error(await held.dan.leave(held.group)) == (409, "open_balance")
+    await _leave(db_env, held, "dan", "left")
     before = await fund_state(db_env)
     r = await _call(held.dan, operation, held, held.group["id"], waiting)
     assert error(r) == NOT_FOUND

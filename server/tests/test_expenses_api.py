@@ -863,7 +863,9 @@ async def test_a_payer_cannot_go(db_env: DbEnv, world: World, how: str) -> None:
 async def test_a_payer_of_a_finalized_event_may_go(world: World, event: dict) -> None:
     await add(world.alice, world, event, lump(world, {"bob": 10}))
     assert (await world.alice.post(world.url(event, "/finalize"))).status_code == 200
-    assert (await world.bob.delete_account()).status_code == 204
+    # The payer rule no longer holds Bob; only the open balance asks for the confirmation.
+    assert error(await world.bob.delete_account()) == (409, "balance_not_zero")
+    assert (await world.bob.delete_account(confirm_balance=True)).status_code == 204
 
 
 # ---------------------------------------------------------------- export

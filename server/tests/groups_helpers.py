@@ -79,8 +79,9 @@ class User:
     async def remove(self, group: dict, person_id: str) -> httpx.Response:
         return await self.delete(f"/v1/groups/{group['id']}/people/{person_id}")
 
-    async def delete_account(self) -> httpx.Response:
-        return await self.post("/v1/me/delete", {"password": PASSWORD})
+    async def delete_account(self, *, confirm_balance: bool = False) -> httpx.Response:
+        body = {"password": PASSWORD, "confirm_balance": confirm_balance}
+        return await self.post("/v1/me/delete", body)
 
 
 class Users:

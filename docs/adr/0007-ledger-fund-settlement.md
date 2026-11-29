@@ -496,6 +496,42 @@ custodian's account. A new custodian must be an active member. The application r
 change `users.deleted_at` once it is set, and updates only the `group_people` columns it uses
 (never `id`, `group_id`, `kind`, `user_id` or `joined_at`).
 
+Amended 2026-11-29 (as built in `0013`):
+
+- **Pending items are applied in the database.** `app_settlement_inputs()` and the payee check
+  share the internal invoker function `ledger_adjusted_state(group_id)`, the SQL form of
+  `apply_pending()`; a differential test compares the two. Pending refunds are left out there.
+  The function returns one row, free cash and the non-zero adjusted balances, or none.
+- **The custodian's payee condition** reads the same adjusted free cash: pending payouts are
+  already taken from it (they are not subtracted again), and the cover of a pending deposit is
+  in it, so every fund transfer of the plan carries its payee.
+- **Open state.** The custodian recorded on a pending fund transfer is a side of it. The
+  internal `ledger_open_state()` serves the guard and `app_member_open_state()`, which returns
+  NULL (not false) to anyone but the person or an admin, and for a person who is not an active
+  member of the bound group.
+- **The guard** judges every role, for members only (a dependent has no ledger). It lets a row
+  pass when `users.deleted_at` is the time of this transaction. It locks the group row, so a
+  leave must lock the group before the person rows, as every path of the server does; a
+  statement that does not can end in a detected deadlock, which also refuses.
+- **A custodian with a pending fund transfer and no cash** who leaves or is removed is still
+  answered `pending_fund_transfers`: the custodian guard of `0011` judges first.
+- **Account deletion.** The server asks per group, under the group lock and before the
+  release, and refuses after it has left every group, so that the payer rules answer first.
+  The refusal rolls everything back.
+- **The plan in the server.** The inputs, the custodian and the caller's confirmed balance and
+  deposit are read in one statement. Each payee account is a later call of
+  `app_payee_account()`, which judges again, so a change in between can only leave it out.
+- **Export.** The definer functions are `my_ledger_line_export()`, `my_transfer_export()` and
+  `my_debt_export()`. A ledger line carries group, kind, account, signed amount and time. The
+  recorded custodian of a fund transfer who is neither side of it gets the direction
+  `held_as_custodian`.
+
+Amended 2026-11-29 (security review of `0013`): the open-state guard lets an account deletion
+through only for a member it has released (`ledger_released_at` of this transaction).
+
+Amended 2026-11-29 (owner decision): golden vectors from the owner's spreadsheet are not
+needed. The synthetic vectors suffice, and the epic does not wait for them.
+
 ## Consequences
 
 - Balances are always derived from an append-only journal; any number can be explained line

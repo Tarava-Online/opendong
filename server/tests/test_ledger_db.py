@@ -13,7 +13,7 @@ from tests.conftest import DbEnv, admin_query
 from tests.events_helpers import FixedClock, World, make_world
 from tests.expenses_helpers import Sm, add, changed, constraint, lump, paid, put, tenant
 from tests.expenses_helpers import remove as remove_expense
-from tests.groups_helpers import Users
+from tests.groups_helpers import Users, error
 from tests.ledger_helpers import (
     BALANCES,
     FINALIZE,
@@ -39,6 +39,7 @@ from tests.ledger_helpers import (
     standard,
     state,
 )
+from tests.test_fund_db import _leave
 
 READ_ONLY = "event is read-only"
 
@@ -944,9 +945,10 @@ async def test_a_user_session_without_a_group_reads_nothing(
 
 
 async def test_a_member_who_left_reads_nothing(
-    world: World, app_sessionmaker: Sm, two_groups: tuple[str, str]
+    db_env: DbEnv, world: World, app_sessionmaker: Sm, two_groups: tuple[str, str]
 ) -> None:
-    assert (await world.carol.leave(world.group)).status_code == 204
+    assert error(await world.carol.leave(world.group)) == (409, "open_balance")
+    await _leave(db_env, world, "carol", "left")
     async with tenant(world, app_sessionmaker, "carol") as s:
         assert await _seen(s) == ([], [], [])
         assert await _posted_lines(s, two_groups[0]) == []
@@ -1233,9 +1235,12 @@ async def test_nobody_of_the_event_may_be_gone(
             "UPDATE users SET deleted_at = now() WHERE id = :u",
             u=world.carol.id,
         )
-    else:
+    elif gone == "organizer":  # attends nowhere, so nothing of Carol is open
         r = await getattr(world, leaver).leave(world.group)
         assert r.status_code == 204, r.text
+    else:
+        assert error(await getattr(world, leaver).leave(world.group)) == (409, "open_balance")
+        await _leave(db_env, world, leaver, "left")
     await _refused_reopen(
         db_env, world, app_sessionmaker, event["id"], "opendong_reopen_member_left", "dan"
     )

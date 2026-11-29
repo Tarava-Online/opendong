@@ -18,6 +18,7 @@ from app.auth.service import AuthContext, AuthService, clean_display_name
 from app.errors import ApiError, unauthenticated
 from app.expenses.export import export_expenses
 from app.groups.membership import export_groups, leave_all_groups
+from app.ledger.export import export_ledger
 from app.me.balance import BalanceGuard
 from app.me.images import ImageDecoder, process_avatar
 from app.me.schemas import AccountDeleteIn, MeUpdateIn
@@ -162,12 +163,14 @@ class ProfileService:
             )
             groups = await export_groups(s)
             expenses = await export_expenses(s)
+            ledger = await export_ledger(s)
         return {
             "exported_at": datetime.now(UTC),
             "user": dict(user),
             "sessions": [dict(r) for r in sessions],
             "groups": groups,
             **expenses,
+            **ledger,
         }
 
     # ------------------------------------------------------------------ delete
@@ -177,10 +180,12 @@ class ProfileService:
             row = (await s.execute(_LOCK_LIVE_USER, {"id": ctx.user_id})).first()
             if row is None:
                 raise unauthenticated()
-            if await self.guard.balance(s, ctx.user_id) != 0 and not body.confirm_balance:
-                raise ApiError(409, "balance_not_zero")
             # Under the user row lock, in the same transaction (ADR-0004).
-            await leave_all_groups(s, ctx.user_id)
+            is_open = await leave_all_groups(s, ctx.user_id, self.guard.is_open)
+            # Raised only now: the payer rules of ADR-0006, which refuse while leaving, come
+            # first and cannot be confirmed away. The refusal rolls everything back.
+            if is_open and not body.confirm_balance:
+                raise ApiError(409, "balance_not_zero")
             # The row stays (future ledgers refer to it); everything personal goes. The
             # number leaves the partial unique index, so it can sign up again.
             await s.execute(

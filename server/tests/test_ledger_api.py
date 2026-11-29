@@ -26,6 +26,7 @@ from tests.ledger_helpers import (
     standard,
     state,
 )
+from tests.test_fund_db import _leave
 
 CONTRACT = Path(__file__).resolve().parents[2] / "contract" / "openapi.yaml"
 NOT_FOUND = (404, "not_found")
@@ -291,7 +292,8 @@ async def test_the_refusals_of_a_reopen(db_env: DbEnv, world: World, std: Standa
     await admin_query(db_env.admin_url, "UPDATE groups SET open_events = 500")
     assert error(await world.alice.post(url)) == (409, "limit_reached")
     await admin_query(db_env.admin_url, "UPDATE groups SET open_events = 0")
-    assert (await world.carol.leave(world.group)).status_code == 204
+    assert error(await world.carol.leave(world.group)) == (409, "open_balance")
+    await _leave(db_env, world, "carol", "left")
     assert error(await world.alice.post(url)) == (409, "member_left")
     assert (await journal(db_env))[:2] == before[:2]
     assert await state(db_env, std.event["id"]) == ("finalized", True, 4)
@@ -299,7 +301,8 @@ async def test_the_refusals_of_a_reopen(db_env: DbEnv, world: World, std: Standa
 
 async def test_a_deleted_account_blocks_the_reopen(world: World, std: Standard) -> None:
     await finalize(world, std)
-    assert (await world.carol.delete_account()).status_code == 204
+    assert error(await world.carol.delete_account()) == (409, "balance_not_zero")
+    assert (await world.carol.delete_account(confirm_balance=True)).status_code == 204
     r = await world.alice.post(world.url(std.event, "/reopen"))
     assert error(r) == (409, "member_left")
 
@@ -465,6 +468,7 @@ EVENT_ROUTES = {
 OWN_ROUTES = {
     "ledgerMine": ("GET", "/ledger/me"),
     "ledgerMyEntries": ("GET", "/ledger/me/entries"),
+    "settlementMine": ("GET", "/settlement"),
 }
 
 
@@ -564,10 +568,11 @@ async def test_idor_the_own_ledger_shows_nobody_else(
 
 @pytest.mark.parametrize("operation", EVENT_ROUTES | OWN_ROUTES)
 async def test_idor_a_member_who_left_gets_404(
-    world: World, hidden: tuple[dict, str], operation: str
+    db_env: DbEnv, world: World, hidden: tuple[dict, str], operation: str
 ) -> None:
     event, due = hidden
-    assert (await world.carol.leave(world.group)).status_code == 204
+    assert error(await world.carol.leave(world.group)) == (409, "open_balance")
+    await _leave(db_env, world, "carol", "left")
     r = await _call(world.carol, operation, world.group["id"], event["id"], due)
     assert error(r) == NOT_FOUND
 
@@ -626,21 +631,22 @@ async def test_two_reopens_and_two_finalizes(
     assert await entries(db_env, std.event["id"]) == ["event", "event_reversal"]
 
 
-# who leaves and how: the allowed outcomes (reopen, leave).
+# who leaves and how: the allowed outcomes (reopen, leave). The finalize leaves a balance, so
+# leaving and removal pass only after the reopen; a deletion is confirmed.
 LEAVE_RACES = {
     # Carol pays nothing: after a reopen she may still go.
     ("carol", "leave"): {
         ((200, None), (204, None)),
-        ((409, "member_left"), (204, None)),
+        ((200, None), (409, "open_balance")),
     },
-    # Alice, the payer, may leave a finalized event, and no scheduled one.
+    # Bob, a payer, may not leave a scheduled event.
     ("bob", "leave"): {
         ((200, None), (409, "member_is_payer")),
-        ((409, "member_left"), (204, None)),
+        ((200, None), (409, "open_balance")),
     },
     ("carol", "remove"): {
         ((200, None), (204, None)),
-        ((409, "member_left"), (204, None)),
+        ((200, None), (409, "open_balance")),
     },
     ("carol", "delete_account"): {
         ((200, None), (204, None)),
@@ -667,7 +673,7 @@ async def test_a_reopen_against_a_leave(
     elif how == "leave":
         leave = getattr(world, name).leave(world.group)
     else:
-        leave = getattr(world, name).delete_account()
+        leave = getattr(world, name).delete_account(confirm_balance=True)
     outcome = await _race(round_, world.alice.post(world.url(std.event, "/reopen")), leave)
     assert tuple(outcome) in LEAVE_RACES[race]
     assert await broken(db_env) == []
