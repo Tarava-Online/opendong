@@ -526,6 +526,12 @@ Amended 2026-11-29 (as built in `0013`):
   recorded custodian of a fund transfer who is neither side of it gets the direction
   `held_as_custodian`.
 
+Amended 2026-11-29 (security review of `0013`): the open-state guard lets an account deletion
+through only for a member it has released (`ledger_released_at` of this transaction).
+
+Amended 2026-11-29 (owner decision): golden vectors from the owner's spreadsheet are not
+needed. The synthetic vectors suffice, and the epic does not wait for them.
+
 ## Consequences
 
 - Balances are always derived from an append-only journal; any number can be explained line

@@ -197,8 +197,9 @@ BEGIN
     RAISE EXCEPTION 'this write needs the read committed isolation level';
   END IF;
   -- The account deletion leaves with an open state; the service has asked for the
-  -- confirmation. deleted_at is the time of this transaction, so no other deletion counts.
-  IF EXISTS (SELECT 1 FROM public.users u
+  -- confirmation. Both times are those of this transaction: no other deletion counts, and
+  -- only one that released what waited for the member.
+  IF NEW.ledger_released_at = now() AND EXISTS (SELECT 1 FROM public.users u
       WHERE u.id = NEW.user_id AND u.deleted_at = now()) THEN
     RETURN NULL;
   END IF;
