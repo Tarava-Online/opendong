@@ -1,6 +1,11 @@
 /// Contract-shaped JSON of the `ledger` tag, for tests.
 library;
 
+import 'package:dio/dio.dart';
+
+import 'fakes.dart';
+import 'groups.dart';
+
 Map<String, Object?> myBalanceJson({
   int balance = -150000,
   int deposit = 2450000,
@@ -175,3 +180,20 @@ Map<String, Object?> eventDongJson({bool preview = false}) => {
   ],
   'guest_dues': [guestDueJson()],
 };
+
+/// A group with nothing recorded: every ledger read answers empty.
+ResponseBody emptyLedger(RecordedRequest r) {
+  final path = r.path;
+  if (path.endsWith('/people')) return jsonBody(200, twoHouseholds());
+  if (path.endsWith('/ledger/me')) {
+    return jsonBody(200, myBalanceJson(balance: 0, deposit: 0, waiting: 0));
+  }
+  if (path.endsWith('/settlement')) {
+    return jsonBody(200, mySettlementJson(balance: 0, transfers: []));
+  }
+  if (path.endsWith('/fund')) return jsonBody(200, fundJson(custodian: null, myDeposit: 0));
+  if (path.endsWith('/transfers') || path.endsWith('/debts') || path.endsWith('/entries')) {
+    return jsonBody(200, <Object?>[]);
+  }
+  return errorBody(500, 'unexpected ${r.method} $path');
+}

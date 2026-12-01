@@ -1,12 +1,872 @@
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../api/api_error.dart';
+import '../../api/group_models.dart';
+import '../../api/ledger_models.dart';
+import '../../core/formatting.dart';
 import '../../l10n/gen/app_localizations.dart';
-import '../../shell/placeholder_screen.dart';
+import '../../groups/group_providers.dart';
+import '../../ledger/ledger_providers.dart';
+import '../../theme/app_icons.dart';
+import '../../theme/app_tokens.dart';
+import '../../theme/app_typography.dart';
+import '../auth/auth_error_text.dart';
+import '../expenses/expense_format.dart';
+import '../groups/group_widgets.dart';
+import '../profile/profile_widgets.dart';
+import 'ledger_sheets.dart';
+import 'settlement_format.dart';
 
-class SettlementScreen extends StatelessWidget {
+/// The money tab: own balance, the fund, suggested transfers, payments that
+/// wait for an answer, personal debts and the caller's own history. Everything
+/// shown here is what the API says the caller may see; nothing is kept on the
+/// phone.
+class SettlementScreen extends ConsumerWidget {
   const SettlementScreen({super.key});
 
   @override
-  Widget build(BuildContext context) =>
-      PlaceholderScreen(title: AppLocalizations.of(context).navSettlement);
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context);
+    final tokens = Theme.of(context).extension<AppTokens>()!;
+    final group = ref.watch(currentGroupProvider);
+    final people = ref.watch(groupPeopleProvider).value;
+
+    Future<void> refresh() async {
+      refreshLedger(ref.invalidate);
+      ref.invalidate(groupPeopleProvider);
+      try {
+        await ref.read(myBalanceProvider.future);
+      } on Object {
+        // Each section shows its own error.
+      }
+    }
+
+    return Scaffold(
+      appBar: AppBar(title: Text(l10n.navSettlement)),
+      body: SafeArea(
+        child: group == null
+            ? Center(child: Text(l10n.ledgerNoGroup))
+            : RefreshIndicator(
+                onRefresh: refresh,
+                child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: EdgeInsets.all(tokens.pageMargin),
+                  children: [
+                    BalanceCard(group: group),
+                    SizedBox(height: tokens.spaceLg),
+                    if (people != null) ...[
+                      FundCard(group: group, people: people),
+                      SizedBox(height: tokens.spaceLg),
+                      SuggestionsSection(group: group, people: people),
+                      SizedBox(height: tokens.spaceLg),
+                      PendingSection(group: group, people: people),
+                      DebtsSection(group: group, people: people),
+                      SizedBox(height: tokens.spaceLg),
+                      HistorySection(group: group),
+                    ] else
+                      const Center(child: CircularProgressIndicator()),
+                  ],
+                ),
+              ),
+      ),
+    );
+  }
+}
+
+String _errorText(AppLocalizations l10n, Object error) => authErrorText(
+  l10n,
+  error is ApiException ? error : const ApiException(ApiErrorCode.unknown),
+);
+
+/// A section's error row with a retry.
+class _SectionError extends StatelessWidget {
+  const _SectionError({required this.error, required this.onRetry});
+
+  final Object error;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            _errorText(l10n, error),
+            style: AppTypography.bodyMd.copyWith(color: scheme.error),
+          ),
+        ),
+        TextButton(onPressed: onRetry, child: Text(l10n.retryButton)),
+      ],
+    );
+  }
+}
+
+class _SectionTitle extends StatelessWidget {
+  const _SectionTitle(this.text, {this.trailing});
+
+  final String text;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      Expanded(child: Text(text, style: AppTypography.headlineMd)),
+      ?trailing,
+    ],
+  );
+}
+
+/// Runs a money action; shows the API's answer on failure and reloads the
+/// ledger either way, since a refusal usually means the data had changed.
+Future<void> runLedgerAction(
+  BuildContext context,
+  WidgetRef ref,
+  Future<void> Function() action,
+) async {
+  try {
+    await action();
+  } on ApiException catch (e) {
+    if (context.mounted) showApiError(context, e);
+  } finally {
+    refreshLedger(ref.invalidate);
+  }
+}
+
+/// The caller's balance and deposit, and how many items wait for them.
+class BalanceCard extends ConsumerWidget {
+  const BalanceCard({required this.group, super.key});
+
+  final Group group;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final tokens = Theme.of(context).extension<AppTokens>()!;
+    final balance = ref.watch(myBalanceProvider);
+    return Card(
+      child: Padding(
+        padding: EdgeInsets.all(tokens.spaceLg),
+        child: balance.when(
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (error, _) => _SectionError(
+            error: error,
+            onRetry: () => ref.invalidate(myBalanceProvider),
+          ),
+          data: (mine) {
+            if (mine == null) return const SizedBox.shrink();
+            final owed = mine.balance > 0;
+            final text = mine.balance == 0
+                ? l10n.ledgerBalanceZero
+                : owed
+                ? l10n.ledgerBalanceCredit(moneyText(l10n, mine.balance))
+                : l10n.ledgerBalanceDebt(moneyText(l10n, -mine.balance));
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(l10n.ledgerBalanceTitle, style: AppTypography.labelLg),
+                SizedBox(height: tokens.spaceXs),
+                Text(
+                  text,
+                  style: AppTypography.headlineMd.copyWith(
+                    color: mine.balance == 0
+                        ? scheme.onSurface
+                        : owed
+                        ? scheme.secondary
+                        : scheme.error,
+                  ),
+                ),
+                if (mine.waitingForMe > 0) ...[
+                  SizedBox(height: tokens.spaceSm),
+                  Pill(
+                    label: l10n.ledgerWaitingForMe(
+                      l10n.localeName == 'fa'
+                          ? toPersianDigits('${mine.waitingForMe}')
+                          : '${mine.waitingForMe}',
+                    ),
+                  ),
+                ],
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+/// The fund: the caller's deposit, the custodian, and the actions each role has.
+class FundCard extends ConsumerWidget {
+  const FundCard({required this.group, required this.people, super.key});
+
+  final Group group;
+  final List<Person> people;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final tokens = Theme.of(context).extension<AppTokens>()!;
+    final names = LedgerNames(l10n, people);
+    final fund = ref.watch(fundProvider);
+    final api = ref.read(ledgerApiProvider);
+    return Card(
+      color: scheme.secondaryContainer,
+      child: Padding(
+        padding: EdgeInsets.all(tokens.spaceLg),
+        child: fund.when(
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (error, _) => _SectionError(
+            error: error,
+            onRetry: () => ref.invalidate(fundProvider),
+          ),
+          data: (data) {
+            if (data == null) return const SizedBox.shrink();
+            final me = group.myPersonId;
+            final isCustodian = data.custodianPersonId == me;
+            final hasCustodian = data.custodianPersonId != null;
+            final offered = data.offeredPersonId;
+            return DefaultTextStyle.merge(
+              style: TextStyle(color: scheme.onSecondaryContainer),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(l10n.fundTitle, style: AppTypography.headlineMd),
+                  SizedBox(height: tokens.spaceXs),
+                  Text(
+                    l10n.fundMyDeposit(moneyText(l10n, data.myDeposit)),
+                    style: AppTypography.titleMd,
+                  ),
+                  Text(
+                    hasCustodian
+                        ? l10n.fundCustodian(names.name(data.custodianPersonId))
+                        : l10n.fundNoCustodian,
+                    style: AppTypography.bodyMd,
+                  ),
+                  if (data.overview case final overview?) ...[
+                    Text(
+                      l10n.fundCash(moneyText(l10n, overview.cash)),
+                      style: AppTypography.bodyMd,
+                    ),
+                    Text(
+                      l10n.fundFreeCash(moneyText(l10n, overview.freeCash)),
+                      style: AppTypography.bodyMd,
+                    ),
+                  ],
+                  if (offered != null) ...[
+                    SizedBox(height: tokens.spaceSm),
+                    Text(
+                      l10n.fundOfferedTo(names.name(offered)),
+                      style: AppTypography.labelLg,
+                    ),
+                  ],
+                  SizedBox(height: tokens.spaceSm),
+                  Wrap(
+                    spacing: tokens.spaceSm,
+                    runSpacing: tokens.spaceSm,
+                    children: [
+                      if (hasCustodian && !isCustodian)
+                        FilledButton(
+                          onPressed: () => _sheet(
+                            context,
+                            TransferSheet(
+                              groupId: group.id,
+                              myPersonId: me,
+                              sheetKind: TransferSheetKind.deposit,
+                              people: people,
+                              otherPersonId: data.custodianPersonId,
+                              account: data.custodianAccount,
+                            ),
+                          ),
+                          child: Text(l10n.fundAddDeposit),
+                        ),
+                      if (isCustodian) ...[
+                        OutlinedButton(
+                          onPressed: () => _sheet(
+                            context,
+                            TransferSheet(
+                              groupId: group.id,
+                              myPersonId: me,
+                              sheetKind: TransferSheetKind.depositReceived,
+                              people: people,
+                            ),
+                          ),
+                          child: Text(l10n.fundRecordDeposit),
+                        ),
+                        OutlinedButton(
+                          onPressed: () => _sheet(
+                            context,
+                            TransferSheet(
+                              groupId: group.id,
+                              myPersonId: me,
+                              sheetKind: TransferSheetKind.refund,
+                              people: people,
+                            ),
+                          ),
+                          child: Text(l10n.fundRefund),
+                        ),
+                      ],
+                      if (offered == me)
+                        FilledButton(
+                          onPressed: () => runLedgerAction(
+                            context,
+                            ref,
+                            () => api.acceptCustodianOffer(group.id),
+                          ),
+                          child: Text(l10n.fundOfferAccept),
+                        ),
+                      if (offered == me)
+                        OutlinedButton(
+                          onPressed: () => runLedgerAction(
+                            context,
+                            ref,
+                            () => api.deleteCustodianOffer(group.id),
+                          ),
+                          child: Text(l10n.fundOfferDecline),
+                        ),
+                      if (group.isAdmin && offered != null && offered != me)
+                        OutlinedButton(
+                          onPressed: () => runLedgerAction(
+                            context,
+                            ref,
+                            () => api.deleteCustodianOffer(group.id),
+                          ),
+                          child: Text(l10n.fundOfferWithdraw),
+                        ),
+                      if (group.isAdmin && hasCustodian && offered == null)
+                        OutlinedButton(
+                          onPressed: () async {
+                            final person = await pickCustodianCandidate(
+                              context,
+                              people,
+                              currentCustodianId: data.custodianPersonId,
+                            );
+                            if (person == null || !context.mounted) return;
+                            await runLedgerAction(
+                              context,
+                              ref,
+                              () => api.offerCustodian(group.id, person),
+                            );
+                          },
+                          child: Text(l10n.fundOfferCreate),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+Future<void> _sheet(BuildContext context, Widget child) =>
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (context) => child,
+    );
+
+/// The suggested transfers that concern the caller.
+class SuggestionsSection extends ConsumerWidget {
+  const SuggestionsSection({
+    required this.group,
+    required this.people,
+    super.key,
+  });
+
+  final Group group;
+  final List<Person> people;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final tokens = Theme.of(context).extension<AppTokens>()!;
+    final names = LedgerNames(l10n, people);
+    final plan = ref.watch(settlementProvider);
+    final me = group.myPersonId;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _SectionTitle(l10n.settlementTitle),
+        SizedBox(height: tokens.spaceSm),
+        plan.when(
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (error, _) => _SectionError(
+            error: error,
+            onRetry: () => ref.invalidate(settlementProvider),
+          ),
+          data: (data) {
+            if (data == null) return const SizedBox.shrink();
+            if (data.transfers.isEmpty) {
+              return Text(
+                l10n.settlementEmpty,
+                style: AppTypography.bodyMd.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              );
+            }
+            return Column(
+              children: [
+                for (final transfer in data.transfers)
+                  _SuggestionCard(
+                    group: group,
+                    people: people,
+                    names: names,
+                    transfer: transfer,
+                    me: me,
+                  ),
+              ],
+            );
+          },
+        ),
+      ],
+    );
+  }
+}
+
+class _SuggestionCard extends StatelessWidget {
+  const _SuggestionCard({
+    required this.group,
+    required this.people,
+    required this.names,
+    required this.transfer,
+    required this.me,
+  });
+
+  final Group group;
+  final List<Person> people;
+  final LedgerNames names;
+  final SettlementTransfer transfer;
+  final String me;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = names.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final tokens = Theme.of(context).extension<AppTokens>()!;
+    final from = transfer.from;
+    final to = transfer.to;
+    final iPay = from.kind == PartyKind.member && from.personId == me;
+    final iReceive = to.kind == PartyKind.member && to.personId == me;
+    final fundPayout = from.kind == PartyKind.fund && to.kind == PartyKind.member;
+
+    final title = iPay
+        ? l10n.settlementYouPay(names.party(to))
+        : iReceive
+        ? l10n.settlementPaysYou(names.party(from))
+        : l10n.settlementMemberToMember(names.party(from), names.party(to));
+
+    final (String label, TransferSheetKind sheetKind, String? other)? action =
+        iPay && to.kind == PartyKind.member
+        ? (l10n.settlementRecordPayment, TransferSheetKind.pay, to.personId)
+        : iReceive && from.kind == PartyKind.member
+        ? (l10n.settlementRecordReceipt, TransferSheetKind.receive, from.personId)
+        : fundPayout
+        ? (l10n.ledgerPayoutTitle, TransferSheetKind.payout, to.personId)
+        : null;
+
+    return Card(
+      child: Padding(
+        padding: EdgeInsets.all(tokens.spaceLg),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(child: Text(title, style: AppTypography.titleMd)),
+                Text(
+                  moneyText(l10n, transfer.amount),
+                  style: AppTypography.labelLg.copyWith(
+                    color: iPay ? scheme.error : scheme.secondary,
+                  ),
+                ),
+              ],
+            ),
+            if (action != null) ...[
+              SizedBox(height: tokens.spaceSm),
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: FilledButton.tonal(
+                  onPressed: () => _sheet(
+                    context,
+                    TransferSheet(
+                      groupId: group.id,
+                      myPersonId: me,
+                      sheetKind: action.$2,
+                      people: people,
+                      otherPersonId: action.$3,
+                      initialAmount: transfer.amount,
+                      account: iPay ? transfer.payeeAccount : null,
+                    ),
+                  ),
+                  child: Text(action.$1),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Transfers that wait for an answer: the confirmer confirms or rejects, the
+/// creator may withdraw.
+class PendingSection extends ConsumerWidget {
+  const PendingSection({required this.group, required this.people, super.key});
+
+  final Group group;
+  final List<Person> people;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context);
+    final tokens = Theme.of(context).extension<AppTokens>()!;
+    final names = LedgerNames(l10n, people);
+    final api = ref.read(ledgerApiProvider);
+    final page = ref.watch(transfersProvider);
+    final pending = [
+      for (final transfer in page.value?.transfers ?? const <Transfer>[])
+        if (transfer.status == LedgerStatus.pending) transfer,
+    ];
+    if (pending.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: EdgeInsets.only(bottom: tokens.spaceLg),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _SectionTitle(l10n.pendingTitle),
+          SizedBox(height: tokens.spaceSm),
+          for (final transfer in pending)
+            Card(
+              child: Padding(
+                padding: EdgeInsets.all(tokens.spaceLg),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${transferKindLabel(l10n, transfer.kind)} · '
+                      '${_transferParties(names, transfer)}',
+                      style: AppTypography.titleMd,
+                    ),
+                    Text(
+                      moneyText(l10n, transfer.amount),
+                      style: AppTypography.bodyMd,
+                    ),
+                    if (transfer.note case final note?) Text(note),
+                    SizedBox(height: tokens.spaceSm),
+                    Wrap(
+                      spacing: tokens.spaceSm,
+                      children: [
+                        if (transfer.canConfirm)
+                          FilledButton(
+                            onPressed: () => runLedgerAction(
+                              context,
+                              ref,
+                              () => api.confirmTransfer(group.id, transfer.id),
+                            ),
+                            child: Text(l10n.ledgerActionConfirm),
+                          ),
+                        if (transfer.canConfirm)
+                          OutlinedButton(
+                            onPressed: () => runLedgerAction(
+                              context,
+                              ref,
+                              () => api.rejectTransfer(group.id, transfer.id),
+                            ),
+                            child: Text(l10n.ledgerActionReject),
+                          ),
+                        if (transfer.canCancel)
+                          OutlinedButton(
+                            onPressed: () => runLedgerAction(
+                              context,
+                              ref,
+                              () => api.cancelTransfer(group.id, transfer.id),
+                            ),
+                            child: Text(l10n.ledgerActionCancel),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// «from ← to»; the fund side is the fund.
+String _transferParties(LedgerNames names, Transfer transfer) {
+  final l10n = names.l10n;
+  final from = transfer.fromPersonId == null
+      ? l10n.settlementFund
+      : names.name(transfer.fromPersonId);
+  final to = transfer.toPersonId == null
+      ? l10n.settlementFund
+      : names.name(transfer.toPersonId);
+  return l10n.settlementMemberToMember(from, to);
+}
+
+/// Personal debts between the caller and other members.
+class DebtsSection extends ConsumerWidget {
+  const DebtsSection({required this.group, required this.people, super.key});
+
+  final Group group;
+  final List<Person> people;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final tokens = Theme.of(context).extension<AppTokens>()!;
+    final names = LedgerNames(l10n, people);
+    final api = ref.read(ledgerApiProvider);
+    final debts = ref.watch(debtsProvider);
+    final me = group.myPersonId;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _SectionTitle(
+          l10n.debtsTitle,
+          trailing: TextButton.icon(
+            onPressed: () => _sheet(
+              context,
+              DebtSheet(groupId: group.id, myPersonId: me, people: people),
+            ),
+            icon: const Icon(AppIcons.add),
+            label: Text(l10n.debtAdd),
+          ),
+        ),
+        SizedBox(height: tokens.spaceSm),
+        debts.when(
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (error, _) => _SectionError(
+            error: error,
+            onRetry: () => ref.invalidate(debtsProvider),
+          ),
+          data: (page) {
+            final items = page?.debts ?? const <Debt>[];
+            if (items.isEmpty) {
+              return Text(
+                l10n.debtNone,
+                style: AppTypography.bodyMd.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              );
+            }
+            return Column(
+              children: [
+                for (final debt in items)
+                  Card(
+                    child: Padding(
+                      padding: EdgeInsets.all(tokens.spaceLg),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  debt.debtorPersonId == me
+                                      ? l10n.debtLineIOwe(
+                                          names.name(debt.creditorPersonId),
+                                        )
+                                      : l10n.debtLineOwedToMe(
+                                          names.name(debt.debtorPersonId),
+                                        ),
+                                  style: AppTypography.titleMd,
+                                ),
+                              ),
+                              Text(
+                                moneyText(l10n, debt.amount),
+                                style: AppTypography.labelLg.copyWith(
+                                  color: debt.debtorPersonId == me
+                                      ? scheme.error
+                                      : scheme.secondary,
+                                ),
+                              ),
+                            ],
+                          ),
+                          Text(
+                            ledgerStatusLabel(l10n, debt.status),
+                            style: AppTypography.bodySm.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                          if (debt.note case final note?) Text(note),
+                          if (debt.canAccept || debt.canCancel) ...[
+                            SizedBox(height: tokens.spaceSm),
+                            Wrap(
+                              spacing: tokens.spaceSm,
+                              children: [
+                                if (debt.canAccept)
+                                  FilledButton(
+                                    onPressed: () => runLedgerAction(
+                                      context,
+                                      ref,
+                                      () => api.acceptDebt(group.id, debt.id),
+                                    ),
+                                    child: Text(l10n.ledgerActionAccept),
+                                  ),
+                                if (debt.canAccept)
+                                  OutlinedButton(
+                                    onPressed: () => runLedgerAction(
+                                      context,
+                                      ref,
+                                      () => api.rejectDebt(group.id, debt.id),
+                                    ),
+                                    child: Text(l10n.ledgerActionReject),
+                                  ),
+                                if (debt.canCancel)
+                                  OutlinedButton(
+                                    onPressed: () => runLedgerAction(
+                                      context,
+                                      ref,
+                                      () => api.cancelDebt(group.id, debt.id),
+                                    ),
+                                    child: Text(l10n.ledgerActionCancel),
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
+      ],
+    );
+  }
+}
+
+/// The caller's own journal lines, newest first, a page at a time.
+class HistorySection extends ConsumerStatefulWidget {
+  const HistorySection({required this.group, super.key});
+
+  final Group group;
+
+  @override
+  ConsumerState<HistorySection> createState() => _HistorySectionState();
+}
+
+class _HistorySectionState extends ConsumerState<HistorySection> {
+  LedgerLinePage? _base;
+  List<MyLedgerLine> _more = [];
+  String? _cursor;
+  bool _loadingMore = false;
+  Object? _moreError;
+
+  Future<void> _loadMore() async {
+    final cursor = _cursor;
+    if (cursor == null || _loadingMore) return;
+    setState(() {
+      _loadingMore = true;
+      _moreError = null;
+    });
+    try {
+      final page = await ref
+          .read(ledgerApiProvider)
+          .myEntries(widget.group.id, limit: ledgerPageSize, cursor: cursor);
+      if (!mounted) return;
+      setState(() {
+        _more = [..._more, ...page.lines];
+        // A page that adds nothing ends the list: otherwise "show more" would
+        // ask forever.
+        _cursor = page.lines.isEmpty || page.nextCursor == cursor
+            ? null
+            : page.nextCursor;
+        _loadingMore = false;
+      });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loadingMore = false;
+        _moreError = e;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final tokens = Theme.of(context).extension<AppTokens>()!;
+    final entries = ref.watch(myEntriesProvider);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _SectionTitle(l10n.historyTitle),
+        SizedBox(height: tokens.spaceSm),
+        entries.when(
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (error, _) => _SectionError(
+            error: error,
+            onRetry: () => ref.invalidate(myEntriesProvider),
+          ),
+          data: (page) {
+            if (page == null) return const SizedBox.shrink();
+            if (!identical(page, _base)) {
+              // A new first page (refresh, other group): start over.
+              _base = page;
+              _more = [];
+              _cursor = page.nextCursor;
+            }
+            final lines = [...page.lines, ..._more];
+            if (lines.isEmpty) {
+              return Text(
+                l10n.historyEmpty,
+                style: AppTypography.bodyMd.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              );
+            }
+            return Column(
+              children: [
+                for (final line in lines)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(lineTitle(l10n, line)),
+                    subtitle: Text(formatDay(l10n, line.createdAt)),
+                    trailing: Text(
+                      moneyText(l10n, line.amount),
+                      style: AppTypography.labelLg.copyWith(
+                        color: line.amount < 0 ? scheme.error : scheme.secondary,
+                      ),
+                    ),
+                  ),
+                if (_moreError case final error?)
+                  Text(
+                    _errorText(l10n, error),
+                    style: AppTypography.bodyMd.copyWith(color: scheme.error),
+                  ),
+                if (_cursor != null)
+                  TextButton(
+                    onPressed: _loadingMore ? null : _loadMore,
+                    child: _loadingMore
+                        ? const SizedBox.square(
+                            dimension: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : Text(l10n.historyMore),
+                  ),
+              ],
+            );
+          },
+        ),
+      ],
+    );
+  }
 }

@@ -1,6 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show ProviderOrFamily;
+import 'package:uuid/uuid.dart';
 
+import '../api/group_models.dart';
 import '../api/ledger_api.dart';
 import '../api/ledger_models.dart';
 import '../auth/auth_providers.dart';
@@ -85,3 +87,24 @@ final List<ProviderOrFamily> ledgerProviders = [
   myEntriesProvider,
   eventDongProvider,
 ];
+
+/// Makes the id of a new transfer or debt: once per form, reused on a retry
+/// after a lost answer so the server sees the same create again.
+final newLedgerIdProvider = Provider<String Function()>(
+  (ref) => const Uuid().v4,
+);
+
+/// The people of the current group (names for the ids in ledger answers).
+final groupPeopleProvider = FutureProvider.autoDispose<List<Person>?>((ref) async {
+  ref.watch(authControllerProvider.select((auth) => auth.user?.id));
+  final groupId = ref.watch(currentGroupProvider.select((g) => g?.id));
+  if (groupId == null) return null;
+  return ref.watch(groupsApiProvider).people(groupId);
+});
+
+/// Reloads everything a money action changes: pass `ref.invalidate`.
+void refreshLedger(void Function(ProviderOrFamily provider) invalidate) {
+  for (final provider in ledgerProviders) {
+    invalidate(provider);
+  }
+}
