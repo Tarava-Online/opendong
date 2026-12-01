@@ -52,8 +52,9 @@ void main() {
     expect((await container.read(myBalanceProvider.future))?.balance, -150000);
     expect((await container.read(settlementProvider.future))?.transfers, hasLength(1));
     expect((await container.read(fundProvider.future))?.custodianPersonId, 'p2');
-    expect((await container.read(transfersProvider.future))?.transfers, hasLength(1));
+    expect((await container.read(pendingTransfersProvider.future))?.transfers, hasLength(1));
     expect((await container.read(debtsProvider.future))?.debts, hasLength(1));
+    expect((await container.read(pendingDebtsProvider.future))?.debts, hasLength(1));
     expect((await container.read(myEntriesProvider.future))?.lines, hasLength(1));
     expect((await container.read(eventDongProvider('e1').future))?.total, 1000000);
 
@@ -63,12 +64,13 @@ void main() {
       '/v1/groups/g1/fund',
       '/v1/groups/g1/transfers',
       '/v1/groups/g1/debts',
+      '/v1/groups/g1/debts',
       '/v1/groups/g1/ledger/me/entries',
       '/v1/groups/g1/events/e1/dong',
     ]);
     expect(
       adapter.requests.firstWhere((r) => r.path.endsWith('/transfers')).uri.queryParameters,
-      {'limit': '$ledgerPageSize'},
+      {'status': 'pending', 'limit': '$ledgerMaxPage'},
     );
   });
 

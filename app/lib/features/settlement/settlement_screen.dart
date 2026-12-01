@@ -30,7 +30,8 @@ class SettlementScreen extends ConsumerWidget {
     final l10n = AppLocalizations.of(context);
     final tokens = Theme.of(context).extension<AppTokens>()!;
     final group = ref.watch(currentGroupProvider);
-    final people = ref.watch(groupPeopleProvider).value;
+    final peopleState = ref.watch(groupPeopleProvider);
+    final people = peopleState.value;
 
     Future<void> refresh() async {
       refreshLedger(ref.invalidate);
@@ -64,7 +65,12 @@ class SettlementScreen extends ConsumerWidget {
                       DebtsSection(group: group, people: people),
                       SizedBox(height: tokens.spaceLg),
                       HistorySection(group: group),
-                    ] else
+                    ] else if (peopleState.hasError)
+                      _SectionError(
+                        error: peopleState.error!,
+                        onRetry: () => ref.invalidate(groupPeopleProvider),
+                      )
+                    else
                       const Center(child: CircularProgressIndicator()),
                   ],
                 ),
@@ -504,7 +510,9 @@ class _SuggestionCard extends StatelessWidget {
                       people: people,
                       otherPersonId: action.$3,
                       initialAmount: transfer.amount,
-                      account: iPay ? transfer.payeeAccount : null,
+                      // Set by the API for a payment to a member and for the
+                      // custodian's payout; null when the caller is paid.
+                      account: iPay || fundPayout ? transfer.payeeAccount : null,
                     ),
                   ),
                   child: Text(action.$1),
@@ -532,11 +540,17 @@ class PendingSection extends ConsumerWidget {
     final tokens = Theme.of(context).extension<AppTokens>()!;
     final names = LedgerNames(l10n, people);
     final api = ref.read(ledgerApiProvider);
-    final page = ref.watch(transfersProvider);
-    final pending = [
-      for (final transfer in page.value?.transfers ?? const <Transfer>[])
-        if (transfer.status == LedgerStatus.pending) transfer,
-    ];
+    final page = ref.watch(pendingTransfersProvider);
+    if (page.hasError && !page.hasValue) {
+      return Padding(
+        padding: EdgeInsets.only(bottom: tokens.spaceLg),
+        child: _SectionError(
+          error: page.error!,
+          onRetry: () => ref.invalidate(pendingTransfersProvider),
+        ),
+      );
+    }
+    final pending = page.value?.transfers ?? const <Transfer>[];
     if (pending.isEmpty) return const SizedBox.shrink();
     return Padding(
       padding: EdgeInsets.only(bottom: tokens.spaceLg),
@@ -632,6 +646,7 @@ class DebtsSection extends ConsumerWidget {
     final names = LedgerNames(l10n, people);
     final api = ref.read(ledgerApiProvider);
     final debts = ref.watch(debtsProvider);
+    final waiting = ref.watch(pendingDebtsProvider);
     final me = group.myPersonId;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -655,7 +670,19 @@ class DebtsSection extends ConsumerWidget {
             onRetry: () => ref.invalidate(debtsProvider),
           ),
           data: (page) {
-            final items = page?.debts ?? const <Debt>[];
+            // The ones that wait for an answer come from their own request, so
+            // an old one is never cut off by newer rows.
+            final items = [
+              ...?waiting.value?.debts,
+              for (final debt in page?.debts ?? const <Debt>[])
+                if (debt.status != LedgerStatus.pending) debt,
+            ];
+            if (waiting.hasError && !waiting.hasValue) {
+              return _SectionError(
+                error: waiting.error!,
+                onRetry: () => ref.invalidate(pendingDebtsProvider),
+              );
+            }
             if (items.isEmpty) {
               return Text(
                 l10n.debtNone,

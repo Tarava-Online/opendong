@@ -22,6 +22,7 @@ class _Server {
   List<Map<String, Object?>> entries = [ledgerLineJson()];
   String? entriesNext;
   List<Map<String, Object?>> moreEntries = [];
+  bool peopleFail = false;
 
   /// Answers to POSTs; null means a 201 with the created object.
   int failNetworkTimes = 0;
@@ -55,12 +56,13 @@ class _Server {
       return jsonBody(200, debtJson(status: 'confirmed'));
     }
     return switch (key) {
-      'GET /v1/groups/g1/people' => jsonBody(200, twoHouseholds()),
+      'GET /v1/groups/g1/people' =>
+        peopleFail ? errorBody(503, 'unavailable') : jsonBody(200, twoHouseholds()),
       'GET /v1/groups/g1/ledger/me' => jsonBody(200, balance),
       'GET /v1/groups/g1/settlement' => jsonBody(200, settlement),
       'GET /v1/groups/g1/fund' => jsonBody(200, fund),
-      'GET /v1/groups/g1/transfers' => jsonBody(200, transfers),
-      'GET /v1/groups/g1/debts' => jsonBody(200, debts),
+      'GET /v1/groups/g1/transfers' => jsonBody(200, _byStatus(transfers, r)),
+      'GET /v1/groups/g1/debts' => jsonBody(200, _byStatus(debts, r)),
       'GET /v1/groups/g1/ledger/me/entries' =>
         r.uri.queryParameters.containsKey('cursor')
             ? jsonBody(200, moreEntries)
@@ -74,6 +76,20 @@ class _Server {
       _ => errorBody(500, 'unexpected $key'),
     };
   };
+
+  /// What the real API does with `?status=`.
+  static List<Map<String, Object?>> _byStatus(
+    List<Map<String, Object?>> rows,
+    RecordedRequest r,
+  ) {
+    final status = r.uri.queryParameters['status'];
+    return status == null
+        ? rows
+        : [
+            for (final row in rows)
+              if (row['status'] == status) row,
+          ];
+  }
 
   List<RecordedRequest> posts(String suffix) => [
     for (final r in adapterLog)
@@ -162,8 +178,15 @@ void main() {
     await tester.tap(_button(FilledButton, 'ثبت'));
     await tester.pumpAndSettle();
 
-    // The sheet stays open for the retry.
-    expect(find.widgetWithText(TextField, 'مبلغ (تومان)'), findsOneWidget);
+    // The sheet stays open for the retry, with the request frozen.
+    final amount = find.widgetWithText(TextField, 'مبلغ (تومان)');
+    expect(tester.widget<TextField>(amount).enabled, isFalse);
+    expect(find.widgetWithText(TextField, 'یادداشت (اختیاری)'), findsOneWidget);
+    expect(
+      tester.widget<TextField>(find.widgetWithText(TextField, 'یادداشت (اختیاری)')).enabled,
+      isFalse,
+    );
+    expect(find.textContaining('پاسخی نرسید'), findsOneWidget);
     await tester.tap(_button(FilledButton, 'ثبت'));
     await tester.pumpAndSettle();
 
@@ -173,22 +196,42 @@ void main() {
     expect((posts.last.body! as Map)['id'], 'id-1');
   });
 
-  testWidgets('a used id is replaced so the next try can go through', (tester) async {
+  testWidgets('a used id means the first try landed: the sheet closes and reloads',
+      (tester) async {
     final server = _Server()..postAnswer = errorBody(409, 'id_conflict');
     await _open(tester, server, ids: ['id-1', 'id-2']);
+    final before = server.adapterLog.where((r) => r.path.endsWith('/ledger/me')).length;
 
     await tester.tap(_button(FilledButton, 'ثبت پرداخت'));
     await tester.pumpAndSettle();
     await tester.tap(_button(FilledButton, 'ثبت'));
     await tester.pumpAndSettle();
-    expect(find.text('این شناسه قبلاً برای مورد دیگری استفاده شده؛ دوباره امتحان کن'), findsOneWidget);
 
-    server.postAnswer = null;
+    // Never a second record under a new id.
+    expect(server.posts('/transfers'), hasLength(1));
+    expect(find.widgetWithText(TextField, 'مبلغ (تومان)'), findsNothing);
+    expect(find.text('این مورد قبلاً ثبت شده بود؛ فهرست را ببین'), findsOneWidget);
+    expect(
+      server.adapterLog.where((r) => r.path.endsWith('/ledger/me')).length,
+      greaterThan(before),
+    );
+  });
+
+  testWidgets('a clear refusal leaves the form editable', (tester) async {
+    final server = _Server()..postAnswer = errorBody(409, 'no_custodian');
+    await _open(tester, server, ids: ['id-1']);
+
+    await tester.tap(_button(FilledButton, 'ثبت پرداخت'));
+    await tester.pumpAndSettle();
     await tester.tap(_button(FilledButton, 'ثبت'));
     await tester.pumpAndSettle();
 
-    final ids = [for (final r in server.posts('/transfers')) (r.body! as Map)['id']];
-    expect(ids, ['id-1', 'id-2']);
+    expect(find.text('این گروه هنوز صندوق‌دار ندارد'), findsOneWidget);
+    expect(
+      tester.widget<TextField>(find.widgetWithText(TextField, 'مبلغ (تومان)')).enabled,
+      isTrue,
+    );
+    expect(find.textContaining('پاسخی نرسید'), findsNothing);
   });
 
   testWidgets('an amount outside the contract range is refused before sending',
@@ -385,5 +428,91 @@ void main() {
           .length,
       1,
     );
+  });
+
+  testWidgets('the custodian\'s payout sheet shows the member\'s account', (tester) async {
+    final server = _Server()
+      ..fund = fundJson(custodian: 'p1', overview: fundOverviewJson())
+      ..settlement = mySettlementJson(
+        balance: 0,
+        transfers: [
+          settlementTransferJson(
+            from: partyJson('fund', 'p1'),
+            to: partyJson('member', 'p2'),
+            amount: 90000,
+            payee: paymentAccountJson(),
+          ),
+        ],
+      );
+    await _open(tester, server, ids: ['pay-1']);
+
+    await tester.tap(_button(FilledButton, 'پرداخت از صندوق'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('۶۰۳۷ ۹۹۱۲ ۳۴۵۶ ۷۸۹۰'), findsOneWidget);
+    await tester.tap(_button(FilledButton, 'ثبت'));
+    await tester.pumpAndSettle();
+    expect(server.posts('/transfers').single.body, {
+      'id': 'pay-1',
+      'kind': 'payout',
+      'amount': 90000,
+      'to_person_id': 'p2',
+    });
+  });
+
+  testWidgets('what waits for an answer is asked for by status, not cut from page one',
+      (tester) async {
+    final server = await _open(tester, _Server());
+
+    final transfers = server.adapterLog.firstWhere((r) => r.path.endsWith('/transfers'));
+    expect(transfers.uri.queryParameters, {'status': 'pending', 'limit': '100'});
+    final debts = server.adapterLog.where((r) => r.path.endsWith('/debts'));
+    expect(
+      debts.map((r) => r.uri.queryParameters['status']),
+      containsAll(<String?>['pending', null]),
+    );
+  });
+
+  testWidgets('a lost answer on a debt freezes the form and retries the same id',
+      (tester) async {
+    final server = _Server()..failNetworkTimes = 1;
+    await _open(tester, server, ids: ['debt-1', 'debt-2']);
+
+    await tester.tap(find.text('ثبت بدهی یا طلب'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('رضا').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'مبلغ (تومان)'), '500000');
+    await tester.tap(_button(FilledButton, 'ثبت'));
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.widget<TextField>(find.widgetWithText(TextField, 'مبلغ (تومان)')).enabled,
+      isFalse,
+    );
+    await tester.tap(_button(FilledButton, 'ثبت'));
+    await tester.pumpAndSettle();
+
+    final posts = server.posts('/debts');
+    expect(posts, hasLength(2));
+    expect(posts.first.body, posts.last.body);
+    expect((posts.last.body! as Map)['id'], 'debt-1');
+  });
+
+  testWidgets('people that cannot be loaded show an error with a retry', (tester) async {
+    final server = _Server()..peopleFail = true;
+    await _open(tester, server);
+
+    // Names are needed for everything below the balance.
+    expect(find.text('صندوق‌دار: رضا'), findsNothing);
+    expect(find.widgetWithText(TextButton, 'تلاش دوباره'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+
+    server.peopleFail = false;
+    await tester.tap(find.widgetWithText(TextButton, 'تلاش دوباره'));
+    await tester.pumpAndSettle();
+    expect(find.text('صندوق‌دار: رضا'), findsOneWidget);
   });
 }

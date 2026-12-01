@@ -485,7 +485,7 @@
   "errorNotCustodian": "Only the fund custodian can record this",
   "errorNotOffered": "This offer is not for you",
   "errorNotPending": "This has already been decided",
-  "errorIdConflict": "This id was used for something else; try again",
+  "errorIdConflict": "This was already recorded; check the list",
   "errorNoCustodian": "This group has no fund custodian yet",
   "errorCustodianHasCash": "While the fund holds money, the custodian cannot leave or be removed",
   "errorPendingFundTransfers": "Some fund transfers are still waiting for confirmation; settle them first",
@@ -595,5 +595,6 @@
   "reopenEvent": "Reopen the event",
   "reopenQuestion": "Reopen this event?",
   "reopenNote": "The ledger entries of this event are reversed and the event can be edited again. Anything taken from deposits goes back to them.",
-  "reopenHidden": "The event was reopened, but you can no longer see it"
+  "reopenHidden": "The event was reopened, but you can no longer see it",
+  "ledgerRetryLocked": "No answer came and it may have been recorded. The same request is sent again and is never recorded twice; the amount and note stay locked until then."
 }

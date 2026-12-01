@@ -14,7 +14,6 @@ import '../../theme/app_icons.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
 import '../auth/auth_error_text.dart';
-import '../expenses/expense_format.dart';
 import '../groups/group_services.dart';
 import '../groups/group_widgets.dart';
 import '../groups/permissions.dart';
@@ -24,6 +23,10 @@ import 'settlement_format.dart';
 
 /// The longest note the contract accepts.
 const int kLedgerNoteMax = 120;
+
+/// No answer from the server: whether it recorded the request is unknown.
+bool _outcomeUnknown(ApiException e) =>
+    e.code == ApiErrorCode.network || e.code == ApiErrorCode.unknown;
 
 /// A card number and an IBAN with copy buttons. Bank numbers are never logged
 /// or kept: the window is secure while this is on screen (wrap in
@@ -157,12 +160,16 @@ class TransferSheet extends ConsumerStatefulWidget {
 }
 
 class _TransferSheetState extends ConsumerState<TransferSheet> {
-  late String _id = ref.read(newLedgerIdProvider)();
+  late final String _id = ref.read(newLedgerIdProvider)();
   late final TextEditingController _amount;
   final TextEditingController _note = TextEditingController();
   String? _other;
   bool _amountInvalid = false;
   bool _busy = false;
+
+  /// No answer came: the first try may have been recorded, so a retry must be
+  /// the very same request. The fields stay as they were.
+  bool _locked = false;
   ApiException? _error;
 
   bool get _needsPick => widget.otherPersonId == null;
@@ -248,13 +255,11 @@ class _TransferSheetState extends ConsumerState<TransferSheet> {
       Navigator.of(context).pop(true);
     } on ApiException catch (e) {
       if (!mounted) return;
-      // The id was used for something else: a fresh one lets the user retry.
-      if (e.code == ApiErrorCode.idConflict) {
-        _id = ref.read(newLedgerIdProvider)();
-      }
+      if (e.code == ApiErrorCode.idConflict) return _alreadyRecorded(e);
       setState(() {
         _busy = false;
         _error = e;
+        _locked = _outcomeUnknown(e);
       });
     }
   }
@@ -267,6 +272,19 @@ class _TransferSheetState extends ConsumerState<TransferSheet> {
     TransferSheetKind.refund => l10n.ledgerRefundTitle,
     TransferSheetKind.payout => l10n.ledgerPayoutTitle,
   };
+
+  /// The id is made by this sheet alone, so "used, but not an exact replay"
+  /// means an earlier try of this sheet did land.
+  void _alreadyRecorded(ApiException e) {
+    refreshLedger(ref.invalidate);
+    showApiError(context, e);
+    Navigator.of(context).pop(true);
+  }
+
+  /// A sheet closed after a lost answer reloads: the entry may exist.
+  void _onPop(bool didPop) {
+    if (didPop && _locked && mounted) refreshLedger(ref.invalidate);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -281,7 +299,9 @@ class _TransferSheetState extends ConsumerState<TransferSheet> {
     final showAccount = widget.account != null ||
         widget.sheetKind == TransferSheetKind.pay ||
         widget.sheetKind == TransferSheetKind.deposit;
-    return SecureScreen(
+    return PopScope(
+      onPopInvokedWithResult: (didPop, _) => _onPop(didPop),
+      child: SecureScreen(
       child: Padding(
         padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
         child: SafeArea(
@@ -311,7 +331,9 @@ class _TransferSheetState extends ConsumerState<TransferSheet> {
                           child: Text(personName(l10n, person)),
                         ),
                     ],
-                    onChanged: _busy ? null : (id) => setState(() => _other = id),
+                    onChanged: _busy || _locked
+                        ? null
+                        : (id) => setState(() => _other = id),
                   ),
                 if (showAccount) ...[
                   SizedBox(height: tokens.spaceMd),
@@ -320,7 +342,7 @@ class _TransferSheetState extends ConsumerState<TransferSheet> {
                 SizedBox(height: tokens.spaceMd),
                 TextField(
                   controller: _amount,
-                  enabled: !_busy,
+                  enabled: !_busy && !_locked,
                   keyboardType: TextInputType.number,
                   inputFormatters: [
                     AmountInputFormatter(persian: l10n.localeName == 'fa'),
@@ -333,7 +355,7 @@ class _TransferSheetState extends ConsumerState<TransferSheet> {
                 SizedBox(height: tokens.spaceSm),
                 TextField(
                   controller: _note,
-                  enabled: !_busy,
+                  enabled: !_busy && !_locked,
                   maxLength: kLedgerNoteMax,
                   inputFormatters: [
                     LengthLimitingTextInputFormatter(kLedgerNoteMax),
@@ -348,6 +370,11 @@ class _TransferSheetState extends ConsumerState<TransferSheet> {
                       style: AppTypography.bodyMd.copyWith(color: scheme.error),
                     ),
                   ),
+                if (_locked)
+                  Padding(
+                    padding: EdgeInsets.only(bottom: tokens.spaceSm),
+                    child: Text(l10n.ledgerRetryLocked),
+                  ),
                 FilledButton(
                   onPressed: _busy ? null : _submit,
                   child: _busy
@@ -361,6 +388,7 @@ class _TransferSheetState extends ConsumerState<TransferSheet> {
             ),
           ),
         ),
+      ),
       ),
     );
   }
@@ -384,13 +412,17 @@ class DebtSheet extends ConsumerStatefulWidget {
 }
 
 class _DebtSheetState extends ConsumerState<DebtSheet> {
-  late String _id = ref.read(newLedgerIdProvider)();
+  late final String _id = ref.read(newLedgerIdProvider)();
   final TextEditingController _amount = TextEditingController();
   final TextEditingController _note = TextEditingController();
   bool _iOwe = true;
   String? _other;
   bool _amountInvalid = false;
   bool _busy = false;
+
+  /// No answer came: the first try may have been recorded, so a retry must be
+  /// the very same request. The fields stay as they were.
+  bool _locked = false;
   ApiException? _error;
 
   @override
@@ -436,14 +468,26 @@ class _DebtSheetState extends ConsumerState<DebtSheet> {
       Navigator.of(context).pop(true);
     } on ApiException catch (e) {
       if (!mounted) return;
-      if (e.code == ApiErrorCode.idConflict) {
-        _id = ref.read(newLedgerIdProvider)();
-      }
+      if (e.code == ApiErrorCode.idConflict) return _alreadyRecorded(e);
       setState(() {
         _busy = false;
         _error = e;
+        _locked = _outcomeUnknown(e);
       });
     }
+  }
+
+  /// The id is made by this sheet alone, so "used, but not an exact replay"
+  /// means an earlier try of this sheet did land.
+  void _alreadyRecorded(ApiException e) {
+    refreshLedger(ref.invalidate);
+    showApiError(context, e);
+    Navigator.of(context).pop(true);
+  }
+
+  /// A sheet closed after a lost answer reloads: the entry may exist.
+  void _onPop(bool didPop) {
+    if (didPop && _locked && mounted) refreshLedger(ref.invalidate);
   }
 
   @override
@@ -455,7 +499,9 @@ class _DebtSheetState extends ConsumerState<DebtSheet> {
       for (final person in activeMembers(widget.people))
         if (person.id != widget.myPersonId) person,
     ];
-    return Padding(
+    return PopScope(
+      onPopInvokedWithResult: (didPop, _) => _onPop(didPop),
+      child: Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       child: SafeArea(
         child: SingleChildScrollView(
@@ -472,7 +518,7 @@ class _DebtSheetState extends ConsumerState<DebtSheet> {
                   ButtonSegment(value: false, label: Text(l10n.debtOwedToMe)),
                 ],
                 selected: {_iOwe},
-                onSelectionChanged: _busy
+                onSelectionChanged: _busy || _locked
                     ? null
                     : (value) => setState(() => _iOwe = value.first),
               ),
@@ -487,12 +533,14 @@ class _DebtSheetState extends ConsumerState<DebtSheet> {
                       child: Text(personName(l10n, person)),
                     ),
                 ],
-                onChanged: _busy ? null : (id) => setState(() => _other = id),
+                onChanged: _busy || _locked
+                        ? null
+                        : (id) => setState(() => _other = id),
               ),
               SizedBox(height: tokens.spaceMd),
               TextField(
                 controller: _amount,
-                enabled: !_busy,
+                enabled: !_busy && !_locked,
                 keyboardType: TextInputType.number,
                 inputFormatters: [
                   AmountInputFormatter(persian: l10n.localeName == 'fa'),
@@ -505,7 +553,7 @@ class _DebtSheetState extends ConsumerState<DebtSheet> {
               SizedBox(height: tokens.spaceSm),
               TextField(
                 controller: _note,
-                enabled: !_busy,
+                enabled: !_busy && !_locked,
                 maxLength: kLedgerNoteMax,
                 inputFormatters: [
                   LengthLimitingTextInputFormatter(kLedgerNoteMax),
@@ -520,6 +568,11 @@ class _DebtSheetState extends ConsumerState<DebtSheet> {
                     style: AppTypography.bodyMd.copyWith(color: scheme.error),
                   ),
                 ),
+              if (_locked)
+                Padding(
+                  padding: EdgeInsets.only(bottom: tokens.spaceSm),
+                  child: Text(l10n.ledgerRetryLocked),
+                ),
               FilledButton(
                 onPressed: _busy ? null : _submit,
                 child: _busy
@@ -532,6 +585,7 @@ class _DebtSheetState extends ConsumerState<DebtSheet> {
             ],
           ),
         ),
+      ),
       ),
     );
   }
@@ -559,7 +613,3 @@ Future<String?> pickCustodianCandidate(
     ),
   );
 }
-
-/// The amount as a signed text for a balance line: «−۱۰,۰۰۰ تومان».
-String signedMoney(AppLocalizations l10n, int amount) =>
-    moneyText(l10n, amount);

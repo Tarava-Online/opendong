@@ -48,11 +48,30 @@ final fundProvider = FutureProvider.autoDispose<Fund?>(
   (ref) => _forCurrentGroup(ref, (api, g) => api.fund(g)),
 );
 
-/// The first page of the transfers the caller may see, newest first.
-final transfersProvider = FutureProvider.autoDispose<TransferPage?>(
+/// The most the API returns in one page; the lists that must be complete ask
+/// for this many.
+const int ledgerMaxPage = 100;
+
+/// The transfers that wait for an answer, newest first. Asked for by status
+/// (not cut out of the newest rows of any status): an old one that still
+/// needs the caller must not drop out of view.
+final pendingTransfersProvider = FutureProvider.autoDispose<TransferPage?>(
   (ref) => _forCurrentGroup(
     ref,
-    (api, g) => api.transfers(g, limit: ledgerPageSize),
+    (api, g) => api.transfers(
+      g,
+      status: LedgerStatus.pending,
+      limit: ledgerMaxPage,
+    ),
+  ),
+);
+
+/// The personal debts that wait for an answer, newest first.
+final pendingDebtsProvider = FutureProvider.autoDispose<DebtPage?>(
+  (ref) => _forCurrentGroup(
+    ref,
+    (api, g) =>
+        api.debts(g, status: LedgerStatus.pending, limit: ledgerMaxPage),
   ),
 );
 
@@ -82,8 +101,9 @@ final List<ProviderOrFamily> ledgerProviders = [
   myBalanceProvider,
   settlementProvider,
   fundProvider,
-  transfersProvider,
+  pendingTransfersProvider,
   debtsProvider,
+  pendingDebtsProvider,
   myEntriesProvider,
   eventDongProvider,
 ];
