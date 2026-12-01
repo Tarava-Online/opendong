@@ -875,6 +875,65 @@ void main() {
       expect(fakes.kv.data[SessionStore.lastGroupIdKey], 'g2');
     });
 
+    testWidgets('leaving with an open balance is explained and the group stays', (
+      tester,
+    ) async {
+      final fakes = GroupsFakes(
+        (r) => r.method == 'POST' ? errorBody(409, 'open_balance') : null,
+      );
+      await openApp(tester, fakes);
+      await openGroupScreen(tester);
+      await tapVisible(tester, find.text('ترک گروه'));
+      await tapVisible(tester, find.widgetWithText(FilledButton, 'ترک گروه'));
+
+      expect(fakes.writes.single.path, '/v1/groups/g1/leave');
+      expect(
+        find.text('حساب هنوز باز است (بدهی، طلب، سپرده یا پرداخت تأییدنشده)؛ اول باید تسویه شود'),
+        findsOneWidget,
+      );
+      expect(find.text(_start), findsNothing);
+      // Still on the group screen.
+      expect(find.widgetWithText(TextButton, 'ترک گروه'), findsOneWidget);
+    });
+
+    testWidgets('the custodian cannot leave while the fund holds money', (
+      tester,
+    ) async {
+      final fakes = GroupsFakes(
+        (r) => r.method == 'POST' ? errorBody(409, 'custodian_has_cash') : null,
+      );
+      await openApp(tester, fakes);
+      await openGroupScreen(tester);
+      await tapVisible(tester, find.text('ترک گروه'));
+      await tapVisible(tester, find.widgetWithText(FilledButton, 'ترک گروه'));
+
+      expect(
+        find.text('تا وقتی صندوق پول دارد، صندوق‌دار نمی‌تواند گروه را ترک کند یا از گروه حذف شود'),
+        findsOneWidget,
+      );
+      expect(find.text(_start), findsNothing);
+    });
+
+    testWidgets('removing a member with an open balance is refused and explained', (
+      tester,
+    ) async {
+      final fakes = GroupsFakes(
+        (r) => r.method == 'DELETE' ? errorBody(409, 'open_balance') : null,
+      );
+      await openApp(tester, fakes);
+      await openGroupScreen(tester);
+      await _personMenu(tester, 'p2');
+      await tapVisible(tester, find.text('حذف از گروه'));
+      await tapVisible(tester, find.byType(FilledButton).last);
+
+      expect(fakes.writes.single.path, '/v1/groups/g1/people/p2');
+      expect(
+        find.text('حساب هنوز باز است (بدهی، طلب، سپرده یا پرداخت تأییدنشده)؛ اول باید تسویه شود'),
+        findsOneWidget,
+      );
+      expect(_row('p2'), findsOneWidget);
+    });
+
     testWidgets('the last admin is told to promote someone first', (
       tester,
     ) async {
