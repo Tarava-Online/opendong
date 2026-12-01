@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import '../helpers/events.dart';
 import '../helpers/fakes.dart';
 import '../helpers/groups.dart';
+import '../helpers/ledger.dart';
 import '../helpers/profile.dart';
 import '../helpers/test_app.dart';
 
@@ -32,6 +33,9 @@ class _Server {
         'can_add': true,
         'expenses': <Object>[],
       });
+    }
+    if (r.method == 'GET' && r.path.endsWith('/dong')) {
+      return jsonBody(200, eventDongJson());
     }
     if (r.method == 'GET' && r.path == _base) {
       return jsonBody(200, [?shown]);
@@ -508,7 +512,13 @@ void main() {
       await server.openEvent(tester);
 
       expect(find.text('ثابت‌شده'), findsOneWidget);
-      expect(find.byTooltip(_menu), findsNothing);
+      // The only thing left to do with it is to reopen it.
+      await tester.tap(find.byTooltip(_menu));
+      await tester.pumpAndSettle();
+      expect(find.byType(PopupMenuItem<EventAction>), findsOneWidget);
+      expect(find.text('بازگشایی دورهمی'), findsOneWidget);
+      await tester.tapAt(Offset.zero);
+      await tester.pumpAndSettle();
       expect(find.text('ویرایش حاضرین'), findsNothing);
       expect(find.text('افزودن مهمان'), findsNothing);
       expect(find.byTooltip('گزینه‌های مهمان مینا'), findsNothing);

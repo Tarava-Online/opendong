@@ -12,6 +12,7 @@ import '../../events/event_providers.dart';
 import '../../expenses/receipt_services.dart';
 import '../../groups/group_providers.dart';
 import '../../l10n/gen/app_localizations.dart';
+import '../../ledger/ledger_providers.dart';
 import '../../router/app_router.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/app_tokens.dart';
@@ -22,6 +23,7 @@ import '../groups/group_widgets.dart';
 import '../groups/person_sheets.dart' show showPersonSheet;
 import '../profile/platform_services.dart';
 import '../profile/profile_widgets.dart';
+import '../settlement/event_dong_section.dart';
 import 'attendee_picker_screen.dart';
 import 'event_form_screen.dart';
 import 'event_format.dart';
@@ -167,6 +169,8 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
           label: (l) => l.finalizeEvent,
           action: (api) => api.finalize(_groupId, event.id),
         );
+      case EventAction.reopen:
+        await _reopen(event);
       case EventAction.transfer:
         await _transfer(event);
       case EventAction.delete:
@@ -189,6 +193,31 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
       confirmLabel: label(l10n),
     );
     if (confirmed && mounted) await _change(() => action(api));
+  }
+
+  /// Returns a finalized event to scheduled; the ledger entries of its
+  /// finalize are reversed by the server.
+  Future<void> _reopen(EventDetail event) async {
+    final l10n = AppLocalizations.of(context);
+    final ledger = ref.read(ledgerApiProvider);
+    final confirmed = await confirmDialog(
+      context,
+      title: l10n.reopenQuestion,
+      body: l10n.reopenNote,
+      confirmLabel: l10n.reopenEvent,
+    );
+    if (!confirmed || !mounted) return;
+    await _change(() async {
+      final reopened = await ledger.reopenEvent(_groupId, event.id);
+      refreshLedger(ref.invalidate);
+      if (reopened == null && mounted) {
+        // Saved, but the caller can no longer see the event.
+        _left = true;
+        showMessage(context, l10n.reopenHidden);
+        _pop();
+        await _list.refresh();
+      }
+    });
   }
 
   Future<void> _transfer(EventDetail event) async {
@@ -350,6 +379,7 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
                       EventAction.publish => l10n.publishEvent,
                       EventAction.cancel => l10n.cancelEvent,
                       EventAction.finalize => l10n.finalizeEvent,
+                      EventAction.reopen => l10n.reopenEvent,
                       EventAction.transfer => l10n.transferOrganizer,
                       EventAction.delete => l10n.deleteDraft,
                     }),
@@ -382,6 +412,7 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
                   ..._attendees(context, event),
                   ..._guests(context, event),
                   SizedBox(height: tokens.spaceSection),
+                  ..._dongSection(event),
                   Card(
                     margin: EdgeInsets.only(bottom: tokens.spaceSm),
                     clipBehavior: Clip.antiAlias,
@@ -427,6 +458,27 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
       ),
     );
   }
+
+  List<Widget> _dongSection(EventDetail event) {
+    // No group while signing out: nothing to show.
+    final group = ref.watch(currentGroupProvider);
+    if (group == null || !_showsDong(event)) return const [];
+    return [
+      EventDongSection(
+        event: event,
+        groupId: _groupId,
+        myPersonId: group.myPersonId,
+        people: _people,
+      ),
+    ];
+  }
+
+  /// Shares exist for a live event (as a preview) and for a finalized one.
+  bool _showsDong(EventDetail event) =>
+      event.attendees.isNotEmpty &&
+      (event.status == EventStatus.scheduled ||
+          event.status == EventStatus.finalized ||
+          event.status == EventStatus.settled);
 
   Widget _header(BuildContext context, EventDetail event) {
     final l10n = AppLocalizations.of(context);

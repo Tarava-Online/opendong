@@ -18,13 +18,14 @@ enum EventFilter {
 }
 
 /// The entries of the event menu.
-enum EventAction { edit, publish, cancel, finalize, transfer, delete }
+enum EventAction { edit, publish, cancel, finalize, reopen, transfer, delete }
 
 /// What the menu offers: exactly what the capability fields allow.
 List<EventAction> eventActions(EventCapabilities may) => [
   if (may.canEdit) EventAction.edit,
   if (may.canPublish) EventAction.publish,
   if (may.canFinalize) EventAction.finalize,
+  if (may.canReopen) EventAction.reopen,
   if (may.canEdit) EventAction.transfer,
   if (may.canCancel) EventAction.cancel,
   if (may.canDelete) EventAction.delete,
