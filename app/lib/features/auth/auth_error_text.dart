@@ -111,6 +111,40 @@ String authErrorText(AppLocalizations l10n, ApiException e) {
       return l10n.errorMemberIsPayer;
     case ApiErrorCode.eventHasExpenses:
       return l10n.errorEventHasExpenses;
+    case ApiErrorCode.invalidParty:
+      return l10n.errorInvalidParty;
+    case ApiErrorCode.notConfirmer:
+      return l10n.errorNotConfirmer;
+    case ApiErrorCode.notCreator:
+      return l10n.errorNotCreator;
+    case ApiErrorCode.notCreditor:
+      return l10n.errorNotCreditor;
+    case ApiErrorCode.notDebtor:
+      return l10n.errorNotDebtor;
+    case ApiErrorCode.notCustodian:
+      return l10n.errorNotCustodian;
+    case ApiErrorCode.notOffered:
+      return l10n.errorNotOffered;
+    case ApiErrorCode.notPending:
+      return l10n.errorNotPending;
+    case ApiErrorCode.idConflict:
+      return l10n.errorIdConflict;
+    case ApiErrorCode.noCustodian:
+      return l10n.errorNoCustodian;
+    case ApiErrorCode.custodianHasCash:
+      return l10n.errorCustodianHasCash;
+    case ApiErrorCode.pendingFundTransfers:
+      return l10n.errorPendingFundTransfers;
+    case ApiErrorCode.fundInsufficient:
+      return l10n.errorFundInsufficient;
+    case ApiErrorCode.memberLeft:
+      return l10n.errorMemberLeft;
+    case ApiErrorCode.guestDueReceived:
+      return l10n.errorGuestDueReceived;
+    case ApiErrorCode.notFinalized:
+      return l10n.errorNotFinalized;
+    case ApiErrorCode.openBalance:
+      return l10n.errorOpenBalance;
     case ApiErrorCode.validation:
       return l10n.errorValidation;
     case ApiErrorCode.unknown:

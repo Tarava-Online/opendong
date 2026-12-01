@@ -476,5 +476,22 @@
   "errorExpenseIdConflict": "Not saved: another expense already has this id. Close the form and check the list.",
   "errorAttendeeIsPayer": "Someone you removed is a payer of an expense; edit or delete that expense first",
   "errorMemberIsPayer": "This member is a payer of an expense in an open event; that expense must be edited or deleted first, or the event finalized",
-  "errorEventHasExpenses": "This event has expenses; delete them before cancelling it"
+  "errorEventHasExpenses": "This event has expenses; delete them before cancelling it",
+  "errorInvalidParty": "The two sides of this entry are not valid",
+  "errorNotConfirmer": "The other side has to confirm this",
+  "errorNotCreator": "Only the person who recorded this can withdraw it",
+  "errorNotCreditor": "Only the creditor can do this",
+  "errorNotDebtor": "Only the debtor can do this",
+  "errorNotCustodian": "Only the fund custodian can record this",
+  "errorNotOffered": "This offer is not for you",
+  "errorNotPending": "This has already been decided",
+  "errorIdConflict": "This id was used for something else; try again",
+  "errorNoCustodian": "This group has no fund custodian yet",
+  "errorCustodianHasCash": "The custodian cannot leave while the fund holds money",
+  "errorPendingFundTransfers": "Some fund transfers are still waiting for confirmation; settle them first",
+  "errorFundInsufficient": "The fund does not hold enough for this",
+  "errorMemberLeft": "A member of this event has left the group, so it cannot be reopened",
+  "errorGuestDueReceived": "A guest has already paid; remove the received mark first",
+  "errorNotFinalized": "This event is not finalized yet",
+  "errorOpenBalance": "This member still has an open account (a debt, credit, deposit or unconfirmed payment); settle it first"
 }
