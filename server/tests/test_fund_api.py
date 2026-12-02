@@ -135,6 +135,9 @@ async def test_a_pending_deposit_is_confirmed_by_the_custodian(held: World) -> N
         "decided_at": None,
         "can_confirm": False,
         "can_cancel": True,
+        "receipt_id": None,
+        "can_add_receipt": True,
+        "can_remove_receipt": False,
     }
     (theirs,) = await listed(held.carol, held)
     assert flags(theirs) == (True, False)
