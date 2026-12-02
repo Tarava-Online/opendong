@@ -39,6 +39,18 @@ String transferKindLabel(AppLocalizations l10n, TransferKind kind) =>
       TransferKind.payout => l10n.transferKindPayout,
     };
 
+/// «from ← to»; the fund side is the fund.
+String transferParties(LedgerNames names, Transfer transfer) {
+  final l10n = names.l10n;
+  final from = transfer.fromPersonId == null
+      ? l10n.settlementFund
+      : names.name(transfer.fromPersonId);
+  final to = transfer.toPersonId == null
+      ? l10n.settlementFund
+      : names.name(transfer.toPersonId);
+  return l10n.settlementMemberToMember(from, to);
+}
+
 String lineKindLabel(AppLocalizations l10n, LedgerLineKind kind) =>
     switch (kind) {
       LedgerLineKind.event => l10n.lineKindEvent,

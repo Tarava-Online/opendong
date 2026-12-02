@@ -3,7 +3,6 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../api/expense_models.dart';
 import '../../expenses/receipt_services.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../../theme/app_icons.dart';
@@ -12,9 +11,34 @@ import '../profile/platform_services.dart';
 
 const double _thumbSize = 96;
 
-/// Asks for new URLs when one stopped working; null when they could not be
+/// Asks for a new URL when one stopped working; null when it could not be
 /// fetched.
-typedef RefreshReceipts = Future<List<ExpenseReceipt>?> Function();
+typedef RenewReceiptUrl = Future<String?> Function();
+
+/// Asks whether a receipt photo comes from the gallery or the camera.
+Future<PhotoSource?> choosePhotoSource(BuildContext context) {
+  final l10n = AppLocalizations.of(context);
+  return showModalBottomSheet<PhotoSource>(
+    context: context,
+    builder: (context) => SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ListTile(
+            leading: const Icon(AppIcons.gallery),
+            title: Text(l10n.chooseFromGallery),
+            onTap: () => Navigator.of(context).pop(PhotoSource.gallery),
+          ),
+          ListTile(
+            leading: const Icon(AppIcons.camera),
+            title: Text(l10n.takePhoto),
+            onTap: () => Navigator.of(context).pop(PhotoSource.camera),
+          ),
+        ],
+      ),
+    ),
+  );
+}
 
 /// A receipt behind a presigned URL. When it fails to load, [onExpired] is
 /// asked once for a new one.
@@ -146,16 +170,16 @@ class ReceiptThumb extends StatelessWidget {
 /// One receipt over the whole screen, with pinch to zoom.
 class ReceiptViewerScreen extends ConsumerStatefulWidget {
   const ReceiptViewerScreen({
-    required this.receipt,
-    required this.refresh,
+    required this.url,
+    required this.renew,
     this.caption,
     super.key,
   });
 
-  final ExpenseReceipt receipt;
-  final RefreshReceipts refresh;
+  final String url;
+  final RenewReceiptUrl renew;
 
-  /// The line the receipt belongs to.
+  /// What the receipt belongs to.
   final String? caption;
 
   @override
@@ -164,14 +188,11 @@ class ReceiptViewerScreen extends ConsumerStatefulWidget {
 }
 
 class _ReceiptViewerScreenState extends ConsumerState<ReceiptViewerScreen> {
-  late String _url = widget.receipt.url;
+  late String _url = widget.url;
 
   Future<void> _renew() async {
-    final receipts = await widget.refresh();
-    final fresh = receipts
-        ?.where((r) => r.id == widget.receipt.id)
-        .firstOrNull;
-    if (mounted && fresh != null) setState(() => _url = fresh.url);
+    final fresh = await widget.renew();
+    if (mounted && fresh != null) setState(() => _url = fresh);
   }
 
   @override

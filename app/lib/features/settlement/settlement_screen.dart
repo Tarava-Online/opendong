@@ -17,6 +17,7 @@ import '../groups/group_widgets.dart';
 import '../profile/profile_widgets.dart';
 import 'ledger_sheets.dart';
 import 'settlement_format.dart';
+import 'transfer_receipt.dart';
 
 /// The money tab: own balance, the fund, suggested transfers, payments that
 /// wait for an answer, personal debts and the caller's own history. Everything
@@ -63,6 +64,8 @@ class SettlementScreen extends ConsumerWidget {
                       SizedBox(height: tokens.spaceLg),
                       PendingSection(group: group, people: people),
                       DebtsSection(group: group, people: people),
+                      SizedBox(height: tokens.spaceLg),
+                      TransfersLink(group: group, people: people),
                       SizedBox(height: tokens.spaceLg),
                       HistorySection(group: group),
                     ] else if (peopleState.hasError)
@@ -568,7 +571,7 @@ class PendingSection extends ConsumerWidget {
                   children: [
                     Text(
                       '${transferKindLabel(l10n, transfer.kind)} · '
-                      '${_transferParties(names, transfer)}',
+                      '${transferParties(names, transfer)}',
                       style: AppTypography.titleMd,
                     ),
                     Text(
@@ -576,6 +579,11 @@ class PendingSection extends ConsumerWidget {
                       style: AppTypography.bodyMd,
                     ),
                     if (transfer.note case final note?) Text(note),
+                    TransferReceiptButtons(
+                      key: ValueKey(transfer.id),
+                      groupId: group.id,
+                      transfer: transfer,
+                    ),
                     SizedBox(height: tokens.spaceSm),
                     Wrap(
                       spacing: tokens.spaceSm,
@@ -617,18 +625,6 @@ class PendingSection extends ConsumerWidget {
       ),
     );
   }
-}
-
-/// «from ← to»; the fund side is the fund.
-String _transferParties(LedgerNames names, Transfer transfer) {
-  final l10n = names.l10n;
-  final from = transfer.fromPersonId == null
-      ? l10n.settlementFund
-      : names.name(transfer.fromPersonId);
-  final to = transfer.toPersonId == null
-      ? l10n.settlementFund
-      : names.name(transfer.toPersonId);
-  return l10n.settlementMemberToMember(from, to);
 }
 
 /// Personal debts between the caller and other members.

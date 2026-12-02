@@ -83,6 +83,10 @@ String authErrorText(AppLocalizations l10n, ApiException e) {
       return l10n.errorInvalidTransition;
     case ApiErrorCode.notEditable:
       return l10n.errorNotEditable;
+    case ApiErrorCode.notTransferSide:
+      return l10n.errorNotTransferSide;
+    case ApiErrorCode.notReceiptUploader:
+      return l10n.errorNotReceiptUploader;
     case ApiErrorCode.eventNotStarted:
       return l10n.errorEventNotStarted;
     case ApiErrorCode.noAttendees:

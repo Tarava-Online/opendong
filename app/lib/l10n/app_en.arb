@@ -596,5 +596,19 @@
   "reopenQuestion": "Reopen this event?",
   "reopenNote": "The ledger entries of this event are reversed and the event can be edited again. Anything taken from deposits goes back to them.",
   "reopenHidden": "The event was reopened, but you can no longer see it",
-  "ledgerRetryLocked": "No answer came and it may have been recorded. The same request is sent again and is never recorded twice; the amount and note stay locked until then."
+  "ledgerRetryLocked": "No answer came and it may have been recorded. The same request is sent again and is never recorded twice; the amount and note stay locked until then.",
+  "errorNotTransferSide": "Only the two sides of this transfer can do that",
+  "errorNotReceiptUploader": "Only the person who attached the photo can remove it",
+  "transferReceiptAdd": "Attach receipt photo",
+  "transferReceiptView": "View receipt",
+  "transferReceiptRemove": "Remove receipt",
+  "transferReceiptAdded": "Receipt photo attached",
+  "transferReceiptRemoved": "Receipt photo removed",
+  "transferReceiptHint": "Optional. Only the two sides see the photo (for fund transfers, also the fund keeper). Once the transfer is confirmed it cannot be removed.",
+  "transferReceiptFinal": "This transfer is already decided. The photo cannot be removed or replaced later.",
+  "transferReceiptNotAttached": "The transfer is recorded, but the photo may not have been attached. Check it in Payments and deposits.",
+  "transferReceiptClosed": "This transfer no longer takes a receipt photo",
+  "transferReceiptExists": "This transfer already has a receipt photo",
+  "transfersTitle": "Payments and deposits",
+  "transfersEmpty": "No payments or deposits yet"
 }
