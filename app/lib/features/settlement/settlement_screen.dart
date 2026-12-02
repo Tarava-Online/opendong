@@ -115,16 +115,14 @@ class _SectionError extends StatelessWidget {
 }
 
 class _SectionTitle extends StatelessWidget {
-  const _SectionTitle(this.text, {this.trailing});
+  const _SectionTitle(this.text);
 
   final String text;
-  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) => Row(
     children: [
       Expanded(child: Text(text, style: AppTypography.headlineMd)),
-      ?trailing,
     ],
   );
 }
@@ -409,12 +407,10 @@ class _FundAction extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<AppTokens>()!;
-    final style = ButtonStyle(
+    const style = ButtonStyle(
       visualDensity: VisualDensity.compact,
-      minimumSize: const WidgetStatePropertyAll(Size(0, 40)),
-      padding: const WidgetStatePropertyAll(
-        EdgeInsets.symmetric(horizontal: 8),
-      ),
+      minimumSize: WidgetStatePropertyAll(Size(0, 40)),
+      padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 8)),
     );
     final text = FittedBox(
       fit: BoxFit.scaleDown,

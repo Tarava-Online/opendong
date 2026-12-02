@@ -502,12 +502,9 @@ class _DebtSheetState extends ConsumerState<DebtSheet> {
     final l10n = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     final tokens = Theme.of(context).extension<AppTokens>()!;
-    // The custodian may also put their own money into the fund: the server
-    // confirms such a deposit at once (ADR-0007, Transfers).
-    final selfAllowed = widget.sheetKind == TransferSheetKind.depositReceived;
     final candidates = [
       for (final person in activeMembers(widget.people))
-        if (selfAllowed || person.id != widget.myPersonId) person,
+        if (person.id != widget.myPersonId) person,
     ];
     return PopScope(
       onPopInvokedWithResult: (didPop, _) => _onPop(didPop),
