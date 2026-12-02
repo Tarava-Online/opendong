@@ -233,14 +233,15 @@ void main() {
       final ending = registration.endSession(deleteSubscription: true);
       await tester.pumpAndSettle();
       await ending;
-      push.log.clear();
+      // The log already holds the upload of the app start.
+      final before = push.log.length;
       final upload = registration.upload(
         const PushEndpointData(url: 'https://ntfy.sh/upX', p256dh: 'k', auth: 'a'),
         epoch: registration.epoch,
       );
       await tester.pumpAndSettle();
       expect(await upload, isFalse);
-      expect(push.log, isNot(contains(_put)));
+      expect(push.log.skip(before), isNot(contains(_put)));
     });
 
     testWidgets('a failure never blocks logout', (tester) async {
