@@ -1,4 +1,5 @@
-# One Open Dong server: API, PostgreSQL, Redis and a Garage object store.
+# One Open Dong server: API, PostgreSQL, Redis, a Garage object store and, with the `push`
+# profile, an ntfy server for notifications.
 # Usage and first start: deploy/README.md. Nothing here names a real deployment; every
 # value comes from deploy/.env (untracked) and the files in deploy/secrets/ (untracked).
 name: opendong
@@ -36,6 +37,8 @@ services:
       OPENDONG_S3_ACCESS_KEY_FILE: /run/secrets/s3_access_key
       OPENDONG_S3_SECRET_KEY_FILE: /run/secrets/s3_secret_key
       OPENDONG_SMTP_PASSWORD_FILE: /run/secrets/smtp_password
+      # Push servers the API may post to; empty means push is off (deploy/README.md).
+      OPENDONG_PUSH_ALLOWED_ORIGINS: ${OPENDONG_PUSH_ALLOWED_ORIGINS:-}
     secrets:
       - database_url
       - redis_url
@@ -100,6 +103,47 @@ services:
       - garagemeta:/var/lib/garage/meta
       - garagedata:/var/lib/garage/data
 
+  # Optional UnifiedPush server, off unless the `push` profile is on (deploy/README.md,
+  # "Push notifications"). Phones keep a connection to it, so publish it behind your HTTPS
+  # reverse proxy. Anonymous clients may read and write topics `up*` and nothing else.
+  ntfy:
+    image: binwiederhier/ntfy:v2.38.1
+    profiles: [push]
+    restart: unless-stopped
+    init: true # reaps the healthcheck's processes
+    command: ["serve"]
+    environment:
+      NTFY_BASE_URL: ${NTFY_BASE_URL:-}
+      NTFY_LISTEN_HTTP: ":80"
+      # Client addresses (for the limits below) come from the proxy's X-Forwarded-For.
+      NTFY_BEHIND_PROXY: "true"
+      NTFY_AUTH_FILE: /var/cache/ntfy/user.db
+      NTFY_AUTH_DEFAULT_ACCESS: deny-all
+      NTFY_AUTH_ACCESS: "everyone:up*:rw"
+      NTFY_WEB_ROOT: disable
+      NTFY_ENABLE_SIGNUP: "false"
+      NTFY_ENABLE_LOGIN: "false"
+      NTFY_ENABLE_RESERVATIONS: "false"
+      # No NTFY_ATTACHMENT_CACHE_DIR: attachments stay off.
+      NTFY_CACHE_FILE: /var/cache/ntfy/cache.db
+      NTFY_CACHE_DURATION: 6h
+      # Per client address. The API sends to every phone from one address, so these are
+      # above ntfy's defaults (60 requests, then one per 5s; 30 subscriptions, which phones
+      # behind one carrier NAT also share).
+      NTFY_VISITOR_REQUEST_LIMIT_BURST: "500"
+      NTFY_VISITOR_REQUEST_LIMIT_REPLENISH: 1s
+      NTFY_VISITOR_MESSAGE_DAILY_LIMIT: "50000"
+      NTFY_VISITOR_SUBSCRIPTION_LIMIT: "100"
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${NTFY_PORT:-8090}:80"
+    volumes:
+      - ntfydata:/var/cache/ntfy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --tries=1 -O - http://127.0.0.1:80/v1/health | grep -Eq '\"healthy\":[ ]*true'"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
 secrets:
   postgres_password: { file: ./secrets/postgres_password }
   db_owner_password: { file: ./secrets/db_owner_password }
@@ -121,3 +165,4 @@ volumes:
   redisdata:
   garagemeta:
   garagedata:
+  ntfydata:
