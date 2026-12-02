@@ -1,0 +1,317 @@
+import 'dart:convert';
+
+import 'package:dongino/api/api_error.dart';
+import 'package:dongino/api/group_models.dart';
+import 'package:dongino/auth/auth_providers.dart';
+import 'package:dongino/auth/session_store.dart';
+import 'package:dongino/groups/group_providers.dart';
+import 'package:dongino/push/push_platform.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/fakes.dart';
+import '../helpers/profile.dart';
+import '../helpers/push.dart';
+import '../helpers/test_app.dart';
+
+const _title = 'اعلان‌ها در این دستگاه';
+const _unavailable = 'اعلان‌ها روی این سرور در دسترس نیست';
+const _put = 'PUT /v1/me/push/subscription';
+const _delete = 'DELETE /v1/me/push/subscription';
+
+SwitchListTile _tile(WidgetTester tester) =>
+    tester.widget<SwitchListTile>(find.byType(SwitchListTile));
+
+Future<void> _toggle(WidgetTester tester) =>
+    tapVisible(tester, find.text(_title));
+
+Future<PushFakes> _open(WidgetTester tester, [PushFakes? fakes]) async {
+  final push = fakes ?? PushFakes();
+  await pumpApp(tester, overrides: push.overrides);
+  await tester.tap(find.text('پروفایل'));
+  await tester.pumpAndSettle();
+  await tester.scrollUntilVisible(
+    find.text(_title),
+    200,
+    scrollable: find.byType(Scrollable).last,
+  );
+  return push;
+}
+
+/// A phone that was turned on before.
+PushFakes _subscribed() => PushFakes()
+  ..subscribed = true
+  ..distributor.chosen = 'io.heckel.ntfy';
+
+void main() {
+  group('setting', () {
+    testWidgets('off: nothing is registered or asked', (tester) async {
+      final push = await _open(tester);
+      expect(_tile(tester).value, isFalse);
+      expect(_tile(tester).onChanged, isNotNull);
+      expect(push.distributor.registrations, 0);
+      expect(push.notifications.permissionRequests, 0);
+      expect(push.log, ['GET /v1/me/push']);
+    });
+
+    testWidgets('disabled when the server has push off', (tester) async {
+      await _open(tester, PushFakes()..enabled = false);
+      expect(find.text(_unavailable), findsOneWidget);
+      expect(_tile(tester).onChanged, isNull);
+    });
+
+    testWidgets('disabled on a server without the endpoints', (tester) async {
+      await _open(tester, PushFakes()..missing = true);
+      expect(find.text(_unavailable), findsOneWidget);
+      expect(_tile(tester).onChanged, isNull);
+    });
+
+    testWidgets('turning on sends the endpoint and keys', (tester) async {
+      final push = await _open(tester);
+      await _toggle(tester);
+      expect(_tile(tester).value, isTrue);
+      expect(push.notifications.permissionRequests, 1);
+      expect(push.distributor.registrations, 1);
+      expect(push.puts.single.body, {
+        'endpoint': pushEndpoint.url,
+        'keys': {'p256dh': pushEndpoint.p256dh, 'auth': pushEndpoint.auth},
+      });
+    });
+
+    testWidgets('permission denied stays off', (tester) async {
+      final push = await _open(
+        tester,
+        PushFakes()..notifications.allowed = false,
+      );
+      await _toggle(tester);
+      expect(_tile(tester).value, isFalse);
+      expect(find.textContaining('اجازه نمایش اعلان'), findsOneWidget);
+      expect(push.distributor.registrations, 0);
+    });
+
+    testWidgets('no distributor: how to get one, and off', (tester) async {
+      final push = await _open(
+        tester,
+        PushFakes()..distributor.installed = [],
+      );
+      await _toggle(tester);
+      expect(_tile(tester).value, isFalse);
+      expect(find.textContaining('ntfy را نصب کن'), findsOneWidget);
+      expect(find.textContaining(pushServer), findsOneWidget);
+      expect(push.distributor.registrations, 0);
+      expect(push.puts, isEmpty);
+    });
+
+    testWidgets('several distributors: the user picks', (tester) async {
+      final push = await _open(
+        tester,
+        PushFakes()
+          ..distributor.installed = ['io.heckel.ntfy', 'org.example.other'],
+      );
+      await _toggle(tester);
+      expect(push.distributor.registrations, 0);
+      await tester.tap(find.text('org.example.other'));
+      await tester.pumpAndSettle();
+      expect(push.distributor.chosen, 'org.example.other');
+      expect(_tile(tester).value, isTrue);
+    });
+
+    testWidgets('a failed registration stays off', (tester) async {
+      final push = await _open(tester, PushFakes()..distributor.endpoint = null);
+      await _toggle(tester);
+      expect(_tile(tester).value, isFalse);
+      expect(push.puts, isEmpty);
+    });
+
+    testWidgets('a server that is not allowed is named', (tester) async {
+      final push = await _open(
+        tester,
+        PushFakes()..putError = (422, 'invalid_push_endpoint'),
+      );
+      await _toggle(tester);
+      expect(_tile(tester).value, isFalse);
+      expect(find.textContaining('مجاز نیست'), findsOneWidget);
+      expect(find.textContaining(pushServer), findsOneWidget);
+      expect(push.distributor.unregistrations, greaterThan(0));
+    });
+
+    testWidgets('too many requests: a message, and off', (tester) async {
+      await _open(tester, PushFakes()..putError = (429, 'rate_limited'));
+      await _toggle(tester);
+      expect(_tile(tester).value, isFalse);
+      expect(find.textContaining('تلاش‌های زیاد'), findsOneWidget);
+    });
+
+    testWidgets('turning off deletes and unregisters', (tester) async {
+      final push = await _open(tester, _subscribed());
+      expect(_tile(tester).value, isTrue);
+      await _toggle(tester);
+      expect(_tile(tester).value, isFalse);
+      expect(push.log, contains(_delete));
+      expect(push.distributor.unregistrations, 1);
+    });
+
+    testWidgets('turning off stays on when the server fails', (tester) async {
+      final push = await _open(tester, _subscribed()..failDelete = true);
+      await _toggle(tester);
+      expect(_tile(tester).value, isTrue);
+      expect(push.distributor.unregistrations, 0);
+    });
+  });
+
+  group('endpoint', () {
+    testWidgets('sent again at the start and when it changes', (tester) async {
+      final push = await _open(tester, _subscribed());
+      expect(push.distributor.registrations, 1);
+      expect(push.puts, hasLength(1));
+
+      push.distributor.listener!.onEndpoint(
+        const PushEndpointData(
+          url: 'https://ntfy.example.org/upNew',
+          p256dh: 'k',
+          auth: 'a',
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(push.puts, hasLength(2));
+      expect(
+        (push.puts.last.body! as Map)['endpoint'],
+        'https://ntfy.example.org/upNew',
+      );
+    });
+
+    testWidgets('a new one that is not allowed turns it off', (tester) async {
+      final push = await _open(tester, _subscribed());
+      push.putError = (422, 'invalid_push_endpoint');
+      push.distributor.listener!.onEndpoint(pushEndpoint);
+      await tester.pumpAndSettle();
+      expect(_tile(tester).value, isFalse);
+      expect(find.textContaining(pushServer), findsOneWidget);
+      expect(push.log, contains(_delete));
+    });
+
+    testWidgets('ignored while off', (tester) async {
+      final push = await _open(tester);
+      push.distributor.listener!.onEndpoint(pushEndpoint);
+      await tester.pumpAndSettle();
+      expect(push.log, isNot(contains(_put)));
+    });
+  });
+
+  group('end of the session', () {
+    testWidgets('logout deletes before it revokes', (tester) async {
+      final push = await _open(tester, _subscribed());
+      await tapVisible(tester, find.text('خروج از حساب'));
+      expect(
+        push.log.indexOf(_delete),
+        lessThan(push.log.indexOf('POST /v1/auth/logout')),
+      );
+      expect(push.log, contains(_delete));
+      expect(push.distributor.unregistrations, greaterThan(0));
+      expect(push.notifications.cancels, greaterThan(0));
+      expect(push.profile.kv.data[SessionStore.refreshTokenKey], isNull);
+    });
+
+    testWidgets('a failure never blocks logout', (tester) async {
+      final push = await _open(
+        tester,
+        _subscribed()
+          ..failDelete = true
+          ..distributor.failUnregister = true,
+      );
+      await tapVisible(tester, find.text('خروج از حساب'));
+      expect(push.log, contains('POST /v1/auth/logout'));
+      expect(push.profile.kv.data[SessionStore.refreshTokenKey], isNull);
+    });
+
+    testWidgets('an expired session unregisters', (tester) async {
+      final push = await _open(tester, _subscribed());
+      containerOf(tester)
+          .read(authControllerProvider.notifier)
+          .sessionExpired();
+      await tester.pumpAndSettle();
+      expect(push.distributor.unregistrations, greaterThan(0));
+    });
+  });
+
+  group('tap', () {
+    const mine = '0b9a6a3e-6b0e-4a39-9f0d-0f3f6a1c2d11';
+    const second = '1c9a6a3e-6b0e-4a39-9f0d-0f3f6a1c2d22';
+
+    String payload(String kind, String groupId) => jsonEncode({
+      'v': 1,
+      'kind': kind,
+      'group_id': groupId,
+      'id': '5c1d2e3f-1111-4222-8333-444455556666',
+    });
+
+    Future<void> pump(WidgetTester tester, PushFakes push) {
+      push.profile.groups = () => _TwoGroups(mine, second);
+      return pumpApp(tester, overrides: push.overrides);
+    }
+
+    int tab(WidgetTester tester) => tester
+        .widget<NavigationBar>(find.byType(NavigationBar))
+        .selectedIndex;
+
+    testWidgets('a transfer opens the settlement of its group', (tester) async {
+      final push = PushFakes()
+        ..notifications.launchPayload = payload('transfer_pending', second);
+      await pump(tester, push);
+      expect(tab(tester), 1);
+      expect(containerOf(tester).read(currentGroupProvider)!.id, second);
+    });
+
+    testWidgets('an event opens the events of its group', (tester) async {
+      final push = PushFakes();
+      await pump(tester, push);
+      await tester.tap(find.text('پروفایل'));
+      await tester.pumpAndSettle();
+      push.notifications.onTap!(payload('event_finalized', second));
+      await tester.pumpAndSettle();
+      expect(tab(tester), 0);
+      expect(containerOf(tester).read(currentGroupProvider)!.id, second);
+    });
+
+    testWidgets('an unknown group shows the home', (tester) async {
+      final push = PushFakes();
+      await pump(tester, push);
+      push.notifications.onTap!(
+        payload('transfer_rejected', '9c9a6a3e-6b0e-4a39-9f0d-0f3f6a1c2d99'),
+      );
+      await tester.pumpAndSettle();
+      expect(tab(tester), 0);
+      expect(containerOf(tester).read(currentGroupProvider)!.id, mine);
+    });
+
+    testWidgets('signed out: the login screen, no crash', (tester) async {
+      final push = PushFakes()
+        ..notifications.launchPayload = payload('transfer_pending', mine);
+      push.profile.kv.data.clear();
+      await pump(tester, push);
+      expect(find.byType(NavigationBar), findsNothing);
+      expect(tester.takeException(), isNull);
+      expect(push.log, isEmpty);
+    });
+  });
+
+  test('push error codes are read', () {
+    expect(ApiErrorCode.fromWire('push_disabled'), ApiErrorCode.pushDisabled);
+  });
+}
+
+/// Two groups with UUIDs, without any request.
+class _TwoGroups extends FixedGroupsController {
+  _TwoGroups(this.first, this.second);
+
+  final String first;
+  final String second;
+
+  @override
+  GroupsState build() => GroupsState(
+    groups: [
+      for (final id in [first, second]) Group.fromJson(groupJson(id: id)),
+    ],
+    selectedId: first,
+  );
+}

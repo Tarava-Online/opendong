@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:dongino/auth/auth_providers.dart';
 import 'package:dongino/auth/session_store.dart';
 import 'package:dongino/features/profile/platform_services.dart';
+import 'package:dongino/groups/group_providers.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -40,6 +41,9 @@ class ProfileFakes {
     SessionStore.refreshTokenKey: 'odr1_stored',
   });
 
+  /// Other groups than the one fixed group.
+  GroupsController Function()? groups;
+
   XFile? photo;
   final pickedFrom = <PhotoSource>[];
   final discarded = <XFile>[];
@@ -60,7 +64,7 @@ class ProfileFakes {
   ];
 
   List<Override> get overrides => [
-    ...fakeBackendOverrides(adapter, kv: kv),
+    ...fakeBackendOverrides(adapter, kv: kv, groups: groups),
     pickPhotoProvider.overrideWithValue((source) async {
       pickedFrom.add(source);
       return photo;
