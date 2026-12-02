@@ -1,6 +1,9 @@
+import 'dart:typed_data';
+
 import 'package:dio/dio.dart';
 import 'package:dongino/auth/auth_providers.dart';
 import 'package:dongino/features/groups/group_services.dart';
+import 'package:dongino/features/profile/platform_services.dart';
 import 'package:dongino/features/settlement/settlement_screen.dart';
 import 'package:dongino/ledger/ledger_providers.dart';
 import 'package:flutter/material.dart';
@@ -66,6 +69,14 @@ class _Server {
       'GET /v1/groups/g1/settlement' => jsonBody(200, settlement),
       'GET /v1/groups/g1/fund' => jsonBody(200, fund),
       'GET /v1/groups/g1/events' => jsonBody(200, events),
+      'GET /v1/groups/g1/ledger/me/statement' ||
+      'GET /v1/groups/g1/fund/statement' => ResponseBody.fromBytes(
+        [0x25, 0x50, 0x44, 0x46],
+        200,
+        headers: {
+          Headers.contentTypeHeader: ['application/pdf'],
+        },
+      ),
       'GET /v1/groups/g1/transfers' => jsonBody(200, _byStatus(transfers, r)),
       'GET /v1/groups/g1/debts' => jsonBody(200, _byStatus(debts, r)),
       'GET /v1/groups/g1/ledger/me/entries' =>
@@ -106,6 +117,7 @@ Future<_Server> _open(
   WidgetTester tester,
   _Server server, {
   List<String>? ids,
+  List<(String, Uint8List)>? saved,
 }) async {
   final adapter = FakeAdapter(server.handler);
   final copied = <String>[];
@@ -114,6 +126,11 @@ Future<_Server> _open(
     ...fakeBackendOverrides(adapter),
     authControllerProvider.overrideWith(SignedInAuthController.new),
     copyTextProvider.overrideWithValue((text) async => copied.add(text)),
+    if (saved != null)
+      saveFileProvider.overrideWithValue((name, bytes) async {
+        saved.add((name, bytes));
+        return true;
+      }),
     if (ids != null) newLedgerIdProvider.overrideWithValue(() => ids[next++ % ids.length]),
   ];
   await pumpScreen(tester, const SettlementScreen(), overrides: overrides);
@@ -281,6 +298,39 @@ void main() {
       'from_person_id': 'p2',
       'to_person_id': 'p1',
     });
+  });
+
+  testWidgets('the caller saves their own statement as a PDF', (tester) async {
+    final saved = <(String, Uint8List)>[];
+    await _open(tester, _Server(), saved: saved);
+
+    await tester.tap(find.text('ریز صورتحساب (PDF)'));
+    await tester.pumpAndSettle();
+
+    expect(saved, hasLength(1));
+    expect(saved.single.$1, matches(r'^dongino-statement-\d{4}-\d{2}-\d{2}\.pdf$'));
+    expect(saved.single.$2, [0x25, 0x50, 0x44, 0x46]);
+    expect(find.text('فایل صورتحساب ذخیره شد'), findsOneWidget);
+    // Not the custodian: no fund statement.
+    expect(find.text('صورتحساب صندوق (PDF)'), findsNothing);
+  });
+
+  testWidgets('the custodian also gets the fund statement and the deposits',
+      (tester) async {
+    final saved = <(String, Uint8List)>[];
+    final server = _Server()
+      ..fund = fundJson(custodian: 'p1', overview: fundOverviewJson());
+    await _open(tester, server, saved: saved);
+
+    expect(find.text('سپرده‌ی هر نفر'), findsOneWidget);
+    await tester.tap(find.text('صورتحساب صندوق (PDF)'));
+    await tester.pumpAndSettle();
+
+    expect(saved.single.$1, startsWith('dongino-fund-statement-'));
+    expect(
+      server.adapterLog.where((r) => r.path.endsWith('/fund/statement')),
+      hasLength(1),
+    );
   });
 
   testWidgets('an event that is not finalized is pointed out', (tester) async {
