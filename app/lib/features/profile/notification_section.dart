@@ -10,7 +10,7 @@ import '../auth/auth_error_text.dart';
 
 /// Addresses keep their left-to-right order inside the Persian text.
 String _serverList(List<String> servers) =>
-    [for (final server in servers) '⁦$server⁩'].join('\n');
+    [for (final server in servers) '\u2066$server\u2069'].join('\n');
 
 /// Notifications on or off for this device (ADR-0008).
 class NotificationSection extends ConsumerWidget {
