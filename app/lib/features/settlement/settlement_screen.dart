@@ -1,13 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../api/api_error.dart';
+import '../../api/event_models.dart';
 import '../../api/group_models.dart';
 import '../../api/ledger_models.dart';
 import '../../core/formatting.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../../groups/group_providers.dart';
 import '../../ledger/ledger_providers.dart';
+import '../../router/app_router.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
@@ -59,6 +62,7 @@ class SettlementScreen extends ConsumerWidget {
                     if (people != null) ...[
                       FundCard(group: group, people: people),
                       SizedBox(height: tokens.spaceLg),
+                      const UnfinalizedEventsHint(),
                       SuggestionsSection(group: group, people: people),
                       SizedBox(height: tokens.spaceLg),
                       PendingSection(group: group, people: people),
@@ -434,6 +438,54 @@ Future<void> _sheet(BuildContext context, Widget child) =>
       useSafeArea: true,
       builder: (context) => child,
     );
+
+/// Events that are not finalized yet: why a share is not in the suggestions.
+/// Nothing shows while there are none, or when the list cannot be loaded.
+class UnfinalizedEventsHint extends ConsumerWidget {
+  const UnfinalizedEventsHint({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final events = ref.watch(unfinalizedEventsProvider).value;
+    if (events == null || events.isEmpty) return const SizedBox.shrink();
+    final l10n = AppLocalizations.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final tokens = Theme.of(context).extension<AppTokens>()!;
+    return Padding(
+      padding: EdgeInsets.only(bottom: tokens.spaceLg),
+      child: Card(
+        color: scheme.surfaceContainerHighest,
+        child: Padding(
+          padding: EdgeInsets.all(tokens.spaceLg),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                l10n.settlementUnfinalizedTitle,
+                style: AppTypography.titleMd,
+              ),
+              SizedBox(height: tokens.spaceXs),
+              Text(
+                l10n.settlementUnfinalizedNote,
+                style: AppTypography.bodySm.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              for (final EventSummary event in events.take(3))
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  title: Text(event.name),
+                  trailing: const Icon(AppIcons.chevron),
+                  onTap: () => context.push(AppRoutes.event(event.id)),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 /// The suggested transfers that concern the caller.
 class SuggestionsSection extends ConsumerWidget {

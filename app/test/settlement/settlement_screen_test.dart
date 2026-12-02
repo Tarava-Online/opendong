@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/events.dart';
 import '../helpers/fakes.dart';
 import '../helpers/groups.dart';
 import '../helpers/ledger.dart';
@@ -23,6 +24,9 @@ class _Server {
   String? entriesNext;
   List<Map<String, Object?>> moreEntries = [];
   bool peopleFail = false;
+
+  /// The events of the group that are not finalized (`phase=active|past`).
+  List<Map<String, Object?>> events = [];
 
   /// Answers to POSTs; null means a 201 with the created object.
   int failNetworkTimes = 0;
@@ -61,6 +65,7 @@ class _Server {
       'GET /v1/groups/g1/ledger/me' => jsonBody(200, balance),
       'GET /v1/groups/g1/settlement' => jsonBody(200, settlement),
       'GET /v1/groups/g1/fund' => jsonBody(200, fund),
+      'GET /v1/groups/g1/events' => jsonBody(200, events),
       'GET /v1/groups/g1/transfers' => jsonBody(200, _byStatus(transfers, r)),
       'GET /v1/groups/g1/debts' => jsonBody(200, _byStatus(debts, r)),
       'GET /v1/groups/g1/ledger/me/entries' =>
@@ -276,6 +281,23 @@ void main() {
       'from_person_id': 'p2',
       'to_person_id': 'p1',
     });
+  });
+
+  testWidgets('an event that is not finalized is pointed out', (tester) async {
+    final server = _Server()
+      ..events = [eventSummaryJson(name: 'کوه توچال', phase: 'past')];
+    await _open(tester, server);
+
+    expect(find.text('دورهمی‌های نهایی‌نشده'), findsOneWidget);
+    expect(find.text('کوه توچال'), findsOneWidget);
+    final asked = server.adapterLog.firstWhere((r) => r.path.endsWith('/events'));
+    expect(asked.uri.queryParametersAll['phase'], ['active', 'past']);
+  });
+
+  testWidgets('without such events there is no hint', (tester) async {
+    await _open(tester, _Server());
+
+    expect(find.text('دورهمی‌های نهایی‌نشده'), findsNothing);
   });
 
   testWidgets('without a custodian deposits are not offered', (tester) async {
