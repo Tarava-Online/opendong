@@ -176,6 +176,7 @@ class EventCapabilities {
     required this.canCancel,
     required this.canFinalize,
     required this.canDelete,
+    this.canReopen = false,
   });
 
   factory EventCapabilities.fromJson(Map<String, Object?> json) =>
@@ -186,6 +187,8 @@ class EventCapabilities {
         canCancel: json['can_cancel']! as bool,
         canFinalize: json['can_finalize']! as bool,
         canDelete: json['can_delete']! as bool,
+        // Since 0.4.0; an older server does not send it.
+        canReopen: json['can_reopen'] as bool? ?? false,
       );
 
   final bool canManage;
@@ -194,6 +197,9 @@ class EventCapabilities {
   final bool canCancel;
   final bool canFinalize;
   final bool canDelete;
+
+  /// A finalized event may be reopened; the server can still refuse (409).
+  final bool canReopen;
 }
 
 /// `EventSummary`.

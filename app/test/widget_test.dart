@@ -1,6 +1,9 @@
+import 'package:dongino/auth/auth_providers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'helpers/fakes.dart';
+import 'helpers/ledger.dart';
 import 'helpers/test_app.dart';
 
 void main() {
@@ -28,7 +31,13 @@ void main() {
   testWidgets('switching tabs shows each screen and hides the FAB', (
     tester,
   ) async {
-    await pumpApp(tester);
+    await pumpApp(
+      tester,
+      overrides: [
+        ...fakeBackendOverrides(FakeAdapter(emptyLedger)),
+        authControllerProvider.overrideWith(SignedInAuthController.new),
+      ],
+    );
 
     await tester.tap(find.text('تسویه و صندوق'));
     await tester.pumpAndSettle();

@@ -88,6 +88,7 @@ Map<String, Object?> capabilitiesJson(
     'can_cancel': manage && open,
     'can_finalize': manage && status == 'scheduled' && started,
     'can_delete': manage && status == 'draft',
+    'can_reopen': manage && status == 'finalized',
   };
 }
 
