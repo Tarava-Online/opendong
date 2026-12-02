@@ -507,13 +507,13 @@
   "fundCash": "Fund cash: {amount}",
   "fundFreeCash": "Free: {amount}",
   "fundAddDeposit": "Add to deposit",
-  "fundRecordDeposit": "Record a deposit received",
-  "fundRefund": "Refund a deposit",
+  "fundRecordDeposit": "Record deposit",
+  "fundRefund": "Refund",
   "fundOfferedTo": "The custodian role is offered to {name}",
   "fundOfferAccept": "Accept the custodian role",
   "fundOfferDecline": "Decline",
   "fundOfferWithdraw": "Withdraw the offer",
-  "fundOfferCreate": "Offer the custodian role",
+  "fundOfferCreate": "New custodian",
   "fundOfferPick": "Who should be offered the custodian role?",
   "settlementTitle": "Suggested settlement",
   "settlementEmpty": "Nothing to settle right now",
@@ -596,5 +596,7 @@
   "reopenQuestion": "Reopen this event?",
   "reopenNote": "The ledger entries of this event are reversed and the event can be edited again. Anything taken from deposits goes back to them.",
   "reopenHidden": "The event was reopened, but you can no longer see it",
-  "ledgerRetryLocked": "No answer came and it may have been recorded. The same request is sent again and is never recorded twice; the amount and note stay locked until then."
+  "ledgerRetryLocked": "No answer came and it may have been recorded. The same request is sent again and is never recorded twice; the amount and note stay locked until then.",
+  "settlementUnfinalizedTitle": "Events not finalized yet",
+  "settlementUnfinalizedNote": "The share of each person in these events joins the balances and the settlement suggestions once they are finalized."
 }
