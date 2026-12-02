@@ -11,10 +11,11 @@ import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
 
-import '../helpers/expenses.dart' show RecordingSecureWindow, tinyPng;
+import '../helpers/expenses.dart' show RecordingSecureWindow;
 import '../helpers/fakes.dart';
 import '../helpers/groups.dart';
 import '../helpers/ledger.dart';
+import '../helpers/profile.dart' show tinyPng;
 import '../helpers/test_app.dart';
 
 const _attach = 'پیوست عکس رسید';

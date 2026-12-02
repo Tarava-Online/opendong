@@ -3,6 +3,7 @@
 /// see, where a confirmed one keeps its photo within reach.
 library;
 
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -110,11 +111,14 @@ class _TransferReceiptButtonsState
     try {
       final receipt = await api.transferReceipt(groupId, transferId);
       if (!mounted) return;
-      navigator.push<void>(
-        MaterialPageRoute(
-          builder: (context) => ReceiptViewerScreen(
-            url: receipt.url,
-            renew: () => _freshUrl(api, groupId, transferId),
+      // Not awaited: the row is done once the photo is on screen.
+      unawaited(
+        navigator.push<void>(
+          MaterialPageRoute(
+            builder: (context) => ReceiptViewerScreen(
+              url: receipt.url,
+              renew: () => _freshUrl(api, groupId, transferId),
+            ),
           ),
         ),
       );
