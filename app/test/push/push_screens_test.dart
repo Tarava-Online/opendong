@@ -43,7 +43,20 @@ PushFakes _subscribed() => PushFakes()
   ..subscribed = true
   ..distributor.chosen = 'io.heckel.ntfy';
 
+/// The button is below the fold of the lazy profile list.
+Future<void> _logout(WidgetTester tester) async {
+  final button = find.text('خروج از حساب');
+  await tester.scrollUntilVisible(
+    button,
+    300,
+    scrollable: find.byType(Scrollable).first,
+  );
+  await tapVisible(tester, button);
+}
+
 void main() {
+  setUpAll(loadAppFonts);
+
   group('setting', () {
     testWidgets('off: nothing is registered or asked', (tester) async {
       final push = await _open(tester);
@@ -201,7 +214,7 @@ void main() {
   group('end of the session', () {
     testWidgets('logout deletes before it revokes', (tester) async {
       final push = await _open(tester, _subscribed());
-      await tapVisible(tester, find.text('خروج از حساب'));
+      await _logout(tester);
       expect(
         push.log.indexOf(_delete),
         lessThan(push.log.indexOf('POST /v1/auth/logout')),
@@ -219,7 +232,7 @@ void main() {
           ..failDelete = true
           ..distributor.failUnregister = true,
       );
-      await tapVisible(tester, find.text('خروج از حساب'));
+      await _logout(tester);
       expect(push.log, contains('POST /v1/auth/logout'));
       expect(push.profile.kv.data[SessionStore.refreshTokenKey], isNull);
     });
