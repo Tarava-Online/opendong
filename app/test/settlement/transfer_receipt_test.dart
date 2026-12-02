@@ -259,8 +259,11 @@ void main() {
     tester,
   ) async {
     final server = _Server(status: 'confirmed')..nextCursor = 'c2';
-    await _open(tester, server);
+    final secure = RecordingSecureWindow();
+    await _open(tester, server, secure: secure);
+    expect(secure.holders, 0);
     await _tap(tester, find.text(_list));
+    expect(secure.holders, 1);
 
     await _tap(tester, find.text('نمایش بیشتر'));
 

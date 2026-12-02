@@ -360,81 +360,84 @@ class _TransfersScreenState extends ConsumerState<TransfersScreen> {
       ),
       style: AppTypography.bodyMd.copyWith(color: scheme.error),
     );
-    return Scaffold(
-      appBar: AppBar(title: Text(l10n.transfersTitle)),
-      body: SafeArea(
-        child: page.when(
-          loading: () => const Center(child: CircularProgressIndicator()),
-          error: (error, _) => Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                errorText(error),
-                TextButton(
-                  onPressed: () => ref.invalidate(allTransfersProvider),
-                  child: Text(l10n.retryButton),
-                ),
-              ],
-            ),
-          ),
-          data: (data) {
-            if (data == null) return Center(child: Text(l10n.ledgerNoGroup));
-            if (!identical(data, _base)) {
-              // A new first page: start over.
-              _base = data;
-              _more = [];
-              _changed.clear();
-              _cursor = data.nextCursor;
-              _moreError = null;
-            }
-            final rows = [...data.transfers, ..._more];
-            return RefreshIndicator(
-              onRefresh: () async {
-                ref.invalidate(allTransfersProvider);
-                try {
-                  await ref.read(allTransfersProvider.future);
-                } on Object {
-                  // The screen shows the error.
-                }
-              },
-              child: ListView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: EdgeInsets.all(tokens.pageMargin),
+    // Amounts, names and notes, as protected as the list of expenses.
+    return SecureScreen(
+      child: Scaffold(
+        appBar: AppBar(title: Text(l10n.transfersTitle)),
+        body: SafeArea(
+          child: page.when(
+            loading: () => const Center(child: CircularProgressIndicator()),
+            error: (error, _) => Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (rows.isEmpty)
-                    Text(
-                      l10n.transfersEmpty,
-                      style: AppTypography.bodyMd.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  for (final row in rows)
-                    _TransferCard(
-                      key: ValueKey(row.id),
-                      groupId: widget.groupId,
-                      names: LedgerNames(l10n, widget.people),
-                      transfer: _changed[row.id] ?? row,
-                      onChanged: (transfer) {
-                        if (mounted) {
-                          setState(() => _changed[transfer.id] = transfer);
-                        }
-                      },
-                    ),
-                  if (_moreError case final error?) errorText(error),
-                  if (_cursor != null)
-                    TextButton(
-                      onPressed: _loadingMore ? null : _loadMore,
-                      child: _loadingMore
-                          ? const SizedBox.square(
-                              dimension: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : Text(l10n.historyMore),
-                    ),
+                  errorText(error),
+                  TextButton(
+                    onPressed: () => ref.invalidate(allTransfersProvider),
+                    child: Text(l10n.retryButton),
+                  ),
                 ],
               ),
-            );
-          },
+            ),
+            data: (data) {
+              if (data == null) return Center(child: Text(l10n.ledgerNoGroup));
+              if (!identical(data, _base)) {
+                // A new first page: start over.
+                _base = data;
+                _more = [];
+                _changed.clear();
+                _cursor = data.nextCursor;
+                _moreError = null;
+              }
+              final rows = [...data.transfers, ..._more];
+              return RefreshIndicator(
+                onRefresh: () async {
+                  ref.invalidate(allTransfersProvider);
+                  try {
+                    await ref.read(allTransfersProvider.future);
+                  } on Object {
+                    // The screen shows the error.
+                  }
+                },
+                child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: EdgeInsets.all(tokens.pageMargin),
+                  children: [
+                    if (rows.isEmpty)
+                      Text(
+                        l10n.transfersEmpty,
+                        style: AppTypography.bodyMd.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    for (final row in rows)
+                      _TransferCard(
+                        key: ValueKey(row.id),
+                        groupId: widget.groupId,
+                        names: LedgerNames(l10n, widget.people),
+                        transfer: _changed[row.id] ?? row,
+                        onChanged: (transfer) {
+                          if (mounted) {
+                            setState(() => _changed[transfer.id] = transfer);
+                          }
+                        },
+                      ),
+                    if (_moreError case final error?) errorText(error),
+                    if (_cursor != null)
+                      TextButton(
+                        onPressed: _loadingMore ? null : _loadMore,
+                        child: _loadingMore
+                            ? const SizedBox.square(
+                                dimension: 20,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : Text(l10n.historyMore),
+                      ),
+                  ],
+                ),
+              );
+            },
+          ),
         ),
       ),
     );
