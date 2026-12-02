@@ -90,7 +90,7 @@ class _Server {
         200,
         [if (exists && wanted == status) transfer],
         headers: {
-          'next-cursor': [?nextCursor],
+          if (nextCursor case final next?) 'next-cursor': [next],
         },
       );
     }
