@@ -1036,8 +1036,9 @@ async def test_every_function_searches_the_temporary_schema_last(db_env: DbEnv) 
     # the app), an invoker trigger and 4 internal invoker writers; 0012 adds 4 definer
     # functions for the app, an invoker trigger and an internal invoker writer; 0013 adds 7
     # definer functions (6 of them for the app) and 2 internal invoker readers; 0014 adds an
-    # invoker trigger function.
-    assert len(rows) == 82
+    # invoker trigger function; 0015 adds 2 definer functions for the app and 2 invoker
+    # triggers.
+    assert len(rows) == 86
 
 
 async def test_a_temporary_type_runs_no_code_as_the_owner(

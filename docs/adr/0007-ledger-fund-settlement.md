@@ -414,6 +414,7 @@ all their memberships, without any other person's id or name.
 | `0012_debts_payments` | personal debts, `payment` transfers |
 | `0013_settlement_access` | settlement inputs, payee account, open-state guards, export functions |
 | `0014_people_hardening` | a set `left_at` of `group_people` cannot change again |
+| `0015_transfer_receipts` | the optional receipt photo of a transfer |
 
 Every downgrade refuses while the data it would drop exists. They are rolled out together.
 The server version and contract become 0.4.0 with the change that serves the last route.
@@ -542,6 +543,25 @@ deletion keeps counting only the active memberships. A person who has left can c
 so a balance recorded on that row later (for example by a reopen) could never be cleared by
 them; the active side settles with a "deleted member" by the rule above. The migration ships
 with `0010` to `0013`.
+
+Amended 2026-12-02 (owner decision, DONG-75): **receipts of transfers.** A transfer of any kind
+takes one optional photo (`0015_transfer_receipts`, table `transfer_receipts`), with the image
+rules, limits and object key rules of ADR-0006.
+
+- **Who sees it:** whoever may read the transfer, and nobody else: its two sides and, for fund
+  kinds, the recorded and the current custodian. The row-level policy asks `ledger_transfers`,
+  so the rule is that of the transfer.
+- **Who adds it:** a side, while the transfer is `pending` or `confirmed`. A side is
+  `from_person_id`, `to_person_id` or the recorded `custodian_person_id` (also a former
+  custodian). The current custodian who is not the recorded one reads it and adds nothing.
+- **Who removes it:** its uploader, while the transfer is `pending`. After a decision the photo
+  is part of the record and stays, also when the transfer was rejected or cancelled and after
+  an account is deleted. A transfer that is `confirmed` at once keeps its photo from the start.
+- The application role only reads the table; `ledger_add_transfer_receipt()` and
+  `ledger_remove_transfer_receipt()` lock the group and judge again. Keys have their own form,
+  `transfer-receipts/<uuid>.jpg`, and `object_delete_pending()` protects them. The downgrade
+  refuses while a receipt exists.
+- The data export does not contain images, as for expense receipts.
 
 ## Consequences
 

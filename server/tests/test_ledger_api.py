@@ -27,6 +27,7 @@ from tests.ledger_helpers import (
     state,
 )
 from tests.test_fund_db import _leave
+from tests.test_transfer_receipts import RECEIPT_ROUTES
 
 CONTRACT = Path(__file__).resolve().parents[2] / "contract" / "openapi.yaml"
 NOT_FOUND = (404, "not_found")
@@ -480,7 +481,8 @@ def test_the_idor_tables_cover_every_served_ledger_operation() -> None:
         for op in item.values()
         if isinstance(op, dict) and "ledger" in op.get("tags", []) and "x-opendong-status" not in op
     }
-    assert served == set(EVENT_ROUTES) | set(OWN_ROUTES) | set(FUND_ROUTES) | set(DEBT_ROUTES)
+    tables = (EVENT_ROUTES, OWN_ROUTES, FUND_ROUTES, DEBT_ROUTES, RECEIPT_ROUTES)
+    assert served == set().union(*tables)
 
 
 async def _call(user: User, operation: str, group: str, event: str = "", due: str = ""):
