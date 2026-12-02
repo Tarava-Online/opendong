@@ -240,7 +240,51 @@ class FundCard extends ConsumerWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(l10n.fundTitle, style: AppTypography.headlineMd),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          l10n.fundTitle,
+                          style: AppTypography.headlineMd,
+                        ),
+                      ),
+                      // Answer to an offer of the custodian role: two small
+                      // icons opposite the title.
+                      if (offered == me) ...[
+                        IconButton.filled(
+                          tooltip: l10n.fundOfferAccept,
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => runLedgerAction(
+                            context,
+                            ref,
+                            () => api.acceptCustodianOffer(group.id),
+                          ),
+                          icon: const Icon(AppIcons.check),
+                        ),
+                        IconButton.outlined(
+                          tooltip: l10n.fundOfferDecline,
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => runLedgerAction(
+                            context,
+                            ref,
+                            () => api.deleteCustodianOffer(group.id),
+                          ),
+                          icon: const Icon(AppIcons.close),
+                        ),
+                      ],
+                      if (group.isAdmin && offered != null && offered != me)
+                        IconButton.outlined(
+                          tooltip: l10n.fundOfferWithdraw,
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => runLedgerAction(
+                            context,
+                            ref,
+                            () => api.deleteCustodianOffer(group.id),
+                          ),
+                          icon: const Icon(AppIcons.close),
+                        ),
+                    ],
+                  ),
                   SizedBox(height: tokens.spaceXs),
                   Text(
                     l10n.fundMyDeposit(moneyText(l10n, data.myDeposit)),
@@ -270,12 +314,14 @@ class FundCard extends ConsumerWidget {
                     ),
                   ],
                   SizedBox(height: tokens.spaceSm),
-                  Wrap(
-                    spacing: tokens.spaceSm,
-                    runSpacing: tokens.spaceSm,
+                  // One row: the buttons share the width and shrink their
+                  // short labels instead of wrapping to a second line.
+                  Row(
                     children: [
                       if (hasCustodian && !isCustodian)
-                        FilledButton(
+                        _FundAction(
+                          filled: true,
+                          label: l10n.fundAddDeposit,
                           onPressed: () => _sheet(
                             context,
                             TransferSheet(
@@ -287,10 +333,10 @@ class FundCard extends ConsumerWidget {
                               account: data.custodianAccount,
                             ),
                           ),
-                          child: Text(l10n.fundAddDeposit),
                         ),
                       if (isCustodian) ...[
-                        OutlinedButton(
+                        _FundAction(
+                          label: l10n.fundRecordDeposit,
                           onPressed: () => _sheet(
                             context,
                             TransferSheet(
@@ -300,9 +346,9 @@ class FundCard extends ConsumerWidget {
                               people: people,
                             ),
                           ),
-                          child: Text(l10n.fundRecordDeposit),
                         ),
-                        OutlinedButton(
+                        _FundAction(
+                          label: l10n.fundRefund,
                           onPressed: () => _sheet(
                             context,
                             TransferSheet(
@@ -312,38 +358,11 @@ class FundCard extends ConsumerWidget {
                               people: people,
                             ),
                           ),
-                          child: Text(l10n.fundRefund),
                         ),
                       ],
-                      if (offered == me)
-                        FilledButton(
-                          onPressed: () => runLedgerAction(
-                            context,
-                            ref,
-                            () => api.acceptCustodianOffer(group.id),
-                          ),
-                          child: Text(l10n.fundOfferAccept),
-                        ),
-                      if (offered == me)
-                        OutlinedButton(
-                          onPressed: () => runLedgerAction(
-                            context,
-                            ref,
-                            () => api.deleteCustodianOffer(group.id),
-                          ),
-                          child: Text(l10n.fundOfferDecline),
-                        ),
-                      if (group.isAdmin && offered != null && offered != me)
-                        OutlinedButton(
-                          onPressed: () => runLedgerAction(
-                            context,
-                            ref,
-                            () => api.deleteCustodianOffer(group.id),
-                          ),
-                          child: Text(l10n.fundOfferWithdraw),
-                        ),
                       if (group.isAdmin && hasCustodian && offered == null)
-                        OutlinedButton(
+                        _FundAction(
+                          label: l10n.fundOfferCreate,
                           onPressed: () async {
                             final person = await pickCustodianCandidate(
                               context,
@@ -357,7 +376,6 @@ class FundCard extends ConsumerWidget {
                               () => api.offerCustodian(group.id, person),
                             );
                           },
-                          child: Text(l10n.fundOfferCreate),
                         ),
                     ],
                   ),
@@ -366,6 +384,44 @@ class FundCard extends ConsumerWidget {
             );
           },
         ),
+      ),
+    );
+  }
+}
+
+/// A compact action of the fund card. Equal width, one line, so that up to
+/// three of them fit in a row.
+class _FundAction extends StatelessWidget {
+  const _FundAction({
+    required this.label,
+    required this.onPressed,
+    this.filled = false,
+  });
+
+  final String label;
+  final VoidCallback onPressed;
+  final bool filled;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<AppTokens>()!;
+    final style = ButtonStyle(
+      visualDensity: VisualDensity.compact,
+      minimumSize: const WidgetStatePropertyAll(Size(0, 40)),
+      padding: const WidgetStatePropertyAll(
+        EdgeInsets.symmetric(horizontal: 8),
+      ),
+    );
+    final text = FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Text(label, maxLines: 1, softWrap: false),
+    );
+    return Expanded(
+      child: Padding(
+        padding: EdgeInsetsDirectional.only(end: tokens.spaceSm),
+        child: filled
+            ? FilledButton(style: style, onPressed: onPressed, child: text)
+            : OutlinedButton(style: style, onPressed: onPressed, child: text),
       ),
     );
   }
@@ -651,9 +707,10 @@ class DebtsSection extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _SectionTitle(
-          l10n.debtsTitle,
-          trailing: TextButton.icon(
+        _SectionTitle(l10n.debtsTitle),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: TextButton.icon(
             onPressed: () => _sheet(
               context,
               DebtSheet(groupId: group.id, myPersonId: me, people: people),
@@ -662,7 +719,7 @@ class DebtsSection extends ConsumerWidget {
             label: Text(l10n.debtAdd),
           ),
         ),
-        SizedBox(height: tokens.spaceSm),
+        SizedBox(height: tokens.spaceXs),
         debts.when(
           loading: () => const Center(child: CircularProgressIndicator()),
           error: (error, _) => _SectionError(

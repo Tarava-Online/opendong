@@ -292,9 +292,12 @@ class _TransferSheetState extends ConsumerState<TransferSheet> {
     final scheme = Theme.of(context).colorScheme;
     final tokens = Theme.of(context).extension<AppTokens>()!;
     final names = LedgerNames(l10n, widget.people);
+    // The custodian may also put their own money into the fund: the server
+    // confirms such a deposit at once (ADR-0007, Transfers).
+    final selfAllowed = widget.sheetKind == TransferSheetKind.depositReceived;
     final candidates = [
       for (final person in activeMembers(widget.people))
-        if (person.id != widget.myPersonId) person,
+        if (selfAllowed || person.id != widget.myPersonId) person,
     ];
     final showAccount = widget.account != null ||
         widget.sheetKind == TransferSheetKind.pay ||
@@ -328,7 +331,11 @@ class _TransferSheetState extends ConsumerState<TransferSheet> {
                       for (final person in candidates)
                         DropdownMenuItem(
                           value: person.id,
-                          child: Text(personName(l10n, person)),
+                          child: Text(
+                            person.id == widget.myPersonId
+                                ? '${personName(l10n, person)} (${l10n.youBadge})'
+                                : personName(l10n, person),
+                          ),
                         ),
                     ],
                     onChanged: _busy || _locked
@@ -495,9 +502,12 @@ class _DebtSheetState extends ConsumerState<DebtSheet> {
     final l10n = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     final tokens = Theme.of(context).extension<AppTokens>()!;
+    // The custodian may also put their own money into the fund: the server
+    // confirms such a deposit at once (ADR-0007, Transfers).
+    final selfAllowed = widget.sheetKind == TransferSheetKind.depositReceived;
     final candidates = [
       for (final person in activeMembers(widget.people))
-        if (person.id != widget.myPersonId) person,
+        if (selfAllowed || person.id != widget.myPersonId) person,
     ];
     return PopScope(
       onPopInvokedWithResult: (didPop, _) => _onPop(didPop),
