@@ -6,6 +6,7 @@ import 'package:dongino/auth/auth_providers.dart';
 import 'package:dongino/auth/session_store.dart';
 import 'package:dongino/groups/group_providers.dart';
 import 'package:dongino/push/push_platform.dart';
+import 'package:dongino/push/push_registration.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -223,6 +224,19 @@ void main() {
       expect(push.distributor.unregistrations, greaterThan(0));
       expect(push.notifications.cancels, greaterThan(0));
       expect(push.profile.kv.data[SessionStore.refreshTokenKey], isNull);
+    });
+
+    testWidgets('no upload once the session is ending', (tester) async {
+      final push = await _open(tester, _subscribed());
+      final registration = containerOf(tester).read(pushRegistrationProvider)!;
+      await registration.endSession(deleteSubscription: true);
+      push.log.clear();
+      final sent = await registration.upload(
+        const PushEndpointData(url: 'https://ntfy.sh/upX', p256dh: 'k', auth: 'a'),
+        epoch: registration.epoch,
+      );
+      expect(sent, isFalse);
+      expect(push.log, isNot(contains(_put)));
     });
 
     testWidgets('a failure never blocks logout', (tester) async {

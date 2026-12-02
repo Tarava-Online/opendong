@@ -289,7 +289,7 @@ class AuthController extends Notifier<AuthState> {
     final session = _session..beginLogout();
     // While the session is still valid.
     final push = ref.read(pushRegistrationProvider);
-    if (push != null) await push.release(deleteSubscription: true);
+    if (push != null) await push.endSession(deleteSubscription: true);
     try {
       await _api.logout();
     } on ApiException {
@@ -313,7 +313,7 @@ class AuthController extends Notifier<AuthState> {
   Future<void> _releasePush() async {
     await ref
         .read(pushRegistrationProvider)
-        ?.release(deleteSubscription: false);
+        ?.endSession(deleteSubscription: false);
   }
 
   /// Called by the interceptor when the refresh token was rejected.

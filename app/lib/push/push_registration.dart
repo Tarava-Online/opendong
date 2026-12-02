@@ -30,6 +30,7 @@ class PushRegistration {
   final PushPlatform _platform;
   final PushApi _api;
   int _epoch = 0;
+  bool _ending = false;
   Future<void> _queue = Future<void>.value();
 
   /// Changes with every [release]: an upload prepared before is dropped.
@@ -47,7 +48,7 @@ class PushRegistration {
   /// read.
   Future<bool> upload(PushEndpointData endpoint, {required int epoch}) =>
       _serialized(() async {
-        if (epoch != _epoch) return false;
+        if (_ending || epoch != _epoch) return false;
         await _api.subscribe(
           endpoint: endpoint.url,
           p256dh: endpoint.p256dh,
@@ -58,6 +59,16 @@ class PushRegistration {
 
   /// Deletes the server subscription; throws when the server did not do it.
   Future<void> unsubscribe() => _serialized(_api.unsubscribe);
+
+  /// [release] for a session that is ending: nothing is uploaded afterwards,
+  /// also not an endpoint that arrives while the delete is still running.
+  Future<void> endSession({required bool deleteSubscription}) {
+    _ending = true;
+    return release(deleteSubscription: deleteSubscription);
+  }
+
+  /// A user is signed in again: uploads are allowed.
+  void open() => _ending = false;
 
   /// Unregisters from the distributor and, with [deleteSubscription] (the
   /// session must still be valid), deletes the server subscription. Never

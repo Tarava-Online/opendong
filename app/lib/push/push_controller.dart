@@ -91,6 +91,7 @@ class PushController extends Notifier<PushState>
     if (!_signedIn) {
       return const PushState(availability: PushAvailability.unsupported);
     }
+    ref.read(pushRegistrationProvider)?.open();
     Future.microtask(refresh);
     return const PushState(availability: PushAvailability.loading);
   }
