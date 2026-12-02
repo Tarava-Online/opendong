@@ -58,7 +58,9 @@ class PushNotice {
     if (json is! Map<String, Object?>) return null;
     final version = json['v'];
     if (version is! int || version != 1) return null;
-    final kind = PushKind.values.where((k) => k.wire == json['kind']);
+    // Read outside the closure: the type promotion of [json] does not reach into it.
+    final wire = json['kind'];
+    final kind = PushKind.values.where((k) => k.wire == wire);
     final groupId = json['group_id'];
     final id = json['id'];
     if (kind.isEmpty || groupId is! String || id is! String) return null;
