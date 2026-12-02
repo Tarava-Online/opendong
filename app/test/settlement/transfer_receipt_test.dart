@@ -32,6 +32,8 @@ class _Server {
   final String status;
   String? receiptId;
   bool exists = true;
+  String? nextCursor;
+  bool listFails = false;
 
   /// What the upload answers instead of 201; null means it succeeds.
   ResponseBody? uploadAnswer;
@@ -75,6 +77,23 @@ class _Server {
       receiptId = null;
       return jsonBody(200, transfer);
     }
+    if (r.path == _path) {
+      if (listFails) return errorBody(503, 'unavailable');
+      final cursor = r.uri.queryParameters['cursor'];
+      if (cursor != null) {
+        return jsonBody(200, [
+          transferJson(id: 't2', status: status, canAddReceipt: true),
+        ]);
+      }
+      final wanted = r.uri.queryParameters['status'] ?? status;
+      return jsonBody(
+        200,
+        [if (exists && wanted == status) transfer],
+        headers: {
+          'next-cursor': [?nextCursor],
+        },
+      );
+    }
     return switch (r.path) {
       '$_path/t1/receipt' when receiptId != null => jsonBody(200, {
         'id': receiptId,
@@ -90,11 +109,6 @@ class _Server {
       '/v1/groups/g1/ledger/me' => jsonBody(200, myBalanceJson()),
       '/v1/groups/g1/settlement' => jsonBody(200, mySettlementJson()),
       '/v1/groups/g1/fund' => jsonBody(200, fundJson()),
-      _path => jsonBody(200, [
-        if (exists &&
-            (r.uri.queryParameters['status'] ?? status) == status)
-          transfer,
-      ]),
       '/v1/groups/g1/debts' => jsonBody(200, <Object>[]),
       '/v1/groups/g1/ledger/me/entries' => jsonBody(200, <Object>[]),
       _ => errorBody(500, 'unexpected ${r.method} ${r.path}'),
@@ -239,6 +253,30 @@ void main() {
     expect(find.text(_view), findsOneWidget);
     // A decided transfer keeps it.
     expect(find.text(_remove), findsNothing);
+  });
+
+  testWidgets('the list loads older rows and survives a failed refresh', (
+    tester,
+  ) async {
+    final server = _Server(status: 'confirmed')..nextCursor = 'c2';
+    await _open(tester, server);
+    await _tap(tester, find.text(_list));
+
+    await _tap(tester, find.text('نمایش بیشتر'));
+
+    expect(
+      server.log.where((r) => r.uri.queryParameters['cursor'] == 'c2'),
+      hasLength(1),
+    );
+    expect(find.text(_attach), findsNWidgets(2));
+    expect(find.text('نمایش بیشتر'), findsNothing);
+
+    server.listFails = true;
+    await tester.fling(find.byType(ListView).last, const Offset(0, 600), 1000);
+    await tester.pumpAndSettle();
+
+    expect(find.text('تلاش دوباره'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('saying no to that question uploads nothing', (tester) async {

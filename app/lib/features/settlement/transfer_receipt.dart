@@ -389,7 +389,14 @@ class _TransfersScreenState extends ConsumerState<TransfersScreen> {
             }
             final rows = [...data.transfers, ..._more];
             return RefreshIndicator(
-              onRefresh: () => ref.refresh(allTransfersProvider.future),
+              onRefresh: () async {
+                ref.invalidate(allTransfersProvider);
+                try {
+                  await ref.read(allTransfersProvider.future);
+                } on Object {
+                  // The screen shows the error.
+                }
+              },
               child: ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: EdgeInsets.all(tokens.pageMargin),
