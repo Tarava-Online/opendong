@@ -1987,6 +1987,35 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "404": { $ref: "#/components/responses/GroupNotFound" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+  /v1/groups/{group_id}/ledger/me/statement:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+    get:
+      operationId: myStatementGet
+      tags: [ledger]
+      x-opendong-since: "0.5.1"
+      summary: The caller's own statement as a PDF
+      description: |
+        The caller's balance and deposit, their journal lines, the transfers and the personal
+        debts they are a side of, each with the names of the people on it. Nothing of anyone
+        else's: the rows are those `ledgerMyEntries`, `transfersList` and `debtsList` give.
+        409 `limit_reached` past 10,000 rows.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: lang
+          in: query
+          required: false
+          schema: { type: string, enum: [fa, en], default: fa }
+      responses:
+        "200":
+          description: The statement as a PDF document.
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        "400": { $ref: "#/components/responses/BadInput" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
   /v1/groups/{group_id}/settlement:
     parameters:
       - $ref: "#/components/parameters/GroupId"
@@ -2029,6 +2058,36 @@ paths:
               schema: { $ref: "#/components/schemas/Fund" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "404": { $ref: "#/components/responses/GroupNotFound" }
+  /v1/groups/{group_id}/fund/statement:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+    get:
+      operationId: fundStatementGet
+      tags: [ledger]
+      x-opendong-since: "0.5.1"
+      summary: The custodian's fund statement as a PDF
+      description: |
+        The current custodian only (403 `not_custodian`, admins included). A summary sheet with
+        cash, free cash and every person's deposit, then one sheet per person with the deposits,
+        refunds and payouts recorded under the custodian's name. It carries no balance, debt or
+        payment between members: the custodian may not see those (ADR-0007, "Who sees what").
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: lang
+          in: query
+          required: false
+          schema: { type: string, enum: [fa, en], default: fa }
+      responses:
+        "200":
+          description: The statement as a PDF document.
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        "400": { $ref: "#/components/responses/BadInput" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/LedgerForbidden" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
   /v1/groups/{group_id}/fund/custodian-offer:
     parameters:
       - $ref: "#/components/parameters/GroupId"
