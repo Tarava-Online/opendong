@@ -229,13 +229,17 @@ void main() {
     testWidgets('no upload once the session is ending', (tester) async {
       final push = await _open(tester, _subscribed());
       final registration = containerOf(tester).read(pushRegistrationProvider)!;
-      await registration.endSession(deleteSubscription: true);
+      // Awaited only after pumping: the clock of a widget test does not run by itself.
+      final ending = registration.endSession(deleteSubscription: true);
+      await tester.pumpAndSettle();
+      await ending;
       push.log.clear();
-      final sent = await registration.upload(
+      final upload = registration.upload(
         const PushEndpointData(url: 'https://ntfy.sh/upX', p256dh: 'k', auth: 'a'),
         epoch: registration.epoch,
       );
-      expect(sent, isFalse);
+      await tester.pumpAndSettle();
+      expect(await upload, isFalse);
       expect(push.log, isNot(contains(_put)));
     });
 
