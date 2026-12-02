@@ -313,8 +313,8 @@ void main() {
 
     expect(find.text('موجودی صندوق: ۹۰۰,۰۰۰ تومان'), findsOneWidget);
     expect(find.text('آزاد: ۴۰۰,۰۰۰ تومان'), findsOneWidget);
-    expect(find.text('ثبت سپرده دریافتی'), findsOneWidget);
-    expect(find.text('بازپرداخت سپرده'), findsOneWidget);
+    expect(find.text('دریافت سپرده'), findsOneWidget);
+    expect(find.text('بازپرداخت'), findsOneWidget);
     expect(find.text('افزایش سپرده'), findsNothing);
   });
 
@@ -324,9 +324,10 @@ void main() {
     await _open(tester, server);
 
     expect(find.text('صندوق‌داری به علی پیشنهاد شده است'), findsOneWidget);
-    expect(find.text('پذیرفتن صندوق‌داری'), findsOneWidget);
-    expect(find.text('رد پیشنهاد'), findsOneWidget);
-    expect(find.text('پس گرفتن پیشنهاد'), findsNothing);
+    // The answers are two icons next to the title; their text is the tooltip.
+    expect(find.byTooltip('پذیرفتن صندوق‌داری'), findsOneWidget);
+    expect(find.byTooltip('رد پیشنهاد'), findsOneWidget);
+    expect(find.byTooltip('پس گرفتن پیشنهاد'), findsNothing);
   });
 
   testWidgets('pending transfers: confirm and reject only when allowed',
