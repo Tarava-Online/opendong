@@ -157,3 +157,36 @@ async def test_the_fund_statement_leaves_out_balances_debts_and_payments(
     # One summary sheet and one sheet per active member (Alice, Bob, Carol, Dan and the child's
     # guardian are members; the child has no account).
     assert len(seen) >= 1 + 4
+
+
+async def test_a_custodians_own_statement_has_only_their_own_rows(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await set_custodian(world, "carol")
+    group = f"/v1/groups/{world.group['id']}"
+    # Carol records Bob's deposit: she can read it as custodian, but it is not hers.
+    r = await world.carol.post(
+        f"{group}/transfers",
+        {"id": new_id(), "kind": "deposit", "from_person_id": world.pid["bob"], "amount": 5000},
+    )
+    assert r.status_code == 201, r.text
+    seen: list[Page] = []
+    real = statements.render_pdf
+
+    def spy(title, footer, pages, lang="fa"):  # noqa: ANN001, ANN202
+        seen.extend(pages)
+        return real(title, footer, pages, lang)
+
+    monkeypatch.setattr(statements, "render_pdf", spy)
+    for user, expected in ((world.carol, False), (world.bob, True)):
+        seen.clear()
+        r = await user.get(f"{mine(world)}?lang=en")
+        assert r.status_code == 200, r.text
+        cells = [c for page in seen for s in page.sections for row in s.rows for c in row]
+        assert ("5,000" in cells) is expected
+
+
+async def test_the_statements_are_rate_limited(world: World) -> None:
+    for _ in range(5):
+        assert (await world.bob.get(mine(world))).status_code == 200
+    assert error(await world.bob.get(mine(world))) == (429, "rate_limited")

@@ -422,7 +422,10 @@ and policies as the lists, so no new privacy path exists:
   this narrower form was chosen and approved the same day, and the full form stays rejected
   unless the privacy text of the site changes first.
 
-Both refuse past 10,000 rows (409 `limit_reached`) and are sent with `Cache-Control: no-store`.
+Both refuse past 3,000 rows in all (409 `limit_reached`, checked before drawing), allow 5 a
+hour per user (429, like the data export), draw off the event loop and are sent with
+`Cache-Control: no-store`. A member's statement keeps only rows the caller is a side of: a
+custodian can read every fund transfer, but those are in the fund statement.
 Dates are Solar Hijri in `fa`. A preview of an event that is not finalized never enters a
 statement or the plan: the settlement tab only points at such events.
 

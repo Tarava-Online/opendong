@@ -28,8 +28,8 @@ _MARGIN = 40.0
 _ROW = 17.0
 _PERSIAN_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
 
-# Rows a statement may hold: a page is 40 rows, so this is about 250 pages in all.
-MAX_ROWS = 10_000
+# Rows a statement may hold: a sheet is 40 rows, so this is about 75 sheets in all.
+MAX_ROWS = 3_000
 
 
 @dataclass(frozen=True)
@@ -108,6 +108,7 @@ def day_text(moment: datetime | date, lang: Lang) -> str:
     return day.isoformat()
 
 
+@lru_cache(maxsize=8192)
 def _shape(text: str, lang: Lang) -> str:
     """Logical text to what is drawn left to right."""
     if lang != "fa":
@@ -117,12 +118,28 @@ def _shape(text: str, lang: Lang) -> str:
 
 def _fit(text: str, font: str, size: float, width: float, lang: Lang) -> str:
     """The shaped text, cut with an ellipsis when it is wider than ``width``."""
-    shaped = _shape(text, lang)
-    if pdfmetrics.stringWidth(shaped, font, size) <= width:
-        return shaped
-    while text and pdfmetrics.stringWidth(_shape(text + "…", lang), font, size) > width:
-        text = text[:-1]
-    return _shape(text + "…", lang)
+    return _shape(_cut(text, font, size, width, lang), lang)
+
+
+def _cut(text: str, font: str, size: float, width: float, lang: Lang) -> str:
+    """Logical text cut with an ellipsis to ``width``.
+
+    Shaping is the slow part, so the text is first cut to what could fit at all (no glyph is
+    narrower than 0.15 em), then the cut is found by bisection: a few passes per long cell.
+    """
+    most = int(width / (size * 0.15)) + 1
+    clipped = len(text) > most
+    text = text[:most]
+    if not clipped and pdfmetrics.stringWidth(_shape(text, lang), font, size) <= width:
+        return text
+    low, high = 0, len(text)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if pdfmetrics.stringWidth(_shape(text[:middle] + "…", lang), font, size) <= width:
+            low = middle
+        else:
+            high = middle - 1
+    return text[:low] + "…"
 
 
 class _Drawer:
@@ -158,7 +175,13 @@ class _Drawer:
         self.sheets += 1
         self.y = self.height - _MARGIN - 6
         start, _ = self._start_end()
-        self._text(start, heading, _BOLD, 15, "right" if self.lang == "fa" else "left")
+        self._text(
+            start,
+            _cut(heading, _BOLD, 15, self.width - 2 * _MARGIN, self.lang),
+            _BOLD,
+            15,
+            "right" if self.lang == "fa" else "left",
+        )
         self.y -= 26
 
     def _finish_sheet(self) -> None:
@@ -175,12 +198,21 @@ class _Drawer:
             self.new_sheet(heading)
 
     def line(self, label: str, value: str) -> None:
-        start, end = self._start_end()
-        align = "right" if self.lang == "fa" else "left"
-        self._text(start, label, _REGULAR, 10, align)
-        # The value is at the other end of the first third of the line.
-        value_x = start - 120 if self.lang == "fa" else start + 120
-        self._text(value_x, value, _BOLD, 10, align)
+        start, _ = self._start_end()
+        right = self.lang == "fa"
+        sign = -1 if right else 1
+        self.canvas.setFont(_REGULAR, 10)
+        shaped = _fit(label, _REGULAR, 10, 300, self.lang)
+        if right:
+            self.canvas.drawRightString(start, self.y, shaped)
+        else:
+            self.canvas.drawString(start, self.y, shaped)
+        self.canvas.setFont(_BOLD, 10)
+        value_shaped = _fit(value, _BOLD, 10, self.width - 2 * _MARGIN - 310, self.lang)
+        if right:
+            self.canvas.drawRightString(start + sign * 310, self.y, value_shaped)
+        else:
+            self.canvas.drawString(start + sign * 310, self.y, value_shaped)
         self.y -= _ROW
 
     def section(self, heading: str, section: Section) -> None:

@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import text
+from starlette.concurrency import run_in_threadpool
 
 from app.auth.service import AuthService
 from app.db import tenant_session
@@ -30,11 +31,13 @@ from app.ledger.statement import (
     Page,
     Section,
     day_text,
+    digits,
     money,
     render_pdf,
 )
 
 PAGE = 100  # rows asked from a service at a time (its maximum)
+STATEMENT_PER_USER = (5, 3600)  # like the data export; one counter for both statements
 _GROUP_NAME = text("SELECT name FROM groups WHERE id = :g")
 
 _TEXT: dict[Lang, dict[str, str]] = {
@@ -70,7 +73,7 @@ _TEXT: dict[Lang, dict[str, str]] = {
         "debtor": "بدهکار",
         "creditor": "طلبکار",
         "fund": "صندوق",
-        "deleted": "عضو حذف‌شده",
+        "deleted": "عضو سابق",
         "you": "تو",
         "(deposit)": "(سپرده)",
         "event_": "هزینهٔ دورهمی",
@@ -119,7 +122,7 @@ _TEXT: dict[Lang, dict[str, str]] = {
         "debtor": "Debtor",
         "creditor": "Creditor",
         "fund": "The fund",
-        "deleted": "Deleted member",
+        "deleted": "Former member",
         "you": "you",
         "(deposit)": "(deposit)",
         "event_": "Event expenses",
@@ -139,19 +142,39 @@ _TEXT: dict[Lang, dict[str, str]] = {
 }
 
 
+async def _draw(title: str, footer: str, pages: list[Page], lang: Lang) -> bytes:
+    """Drawing is CPU work: off the event loop. The row cap is also checked inside."""
+    try:
+        return await run_in_threadpool(render_pdf, title, footer, pages, lang)
+    except ValueError:
+        raise ApiError(409, "limit_reached") from None
+
+
+class _Budget:
+    """One row cap for the whole statement, so that too much is refused before any drawing."""
+
+    def __init__(self) -> None:
+        self.left = MAX_ROWS
+
+    def take(self, rows: int) -> None:
+        self.left -= rows
+        if self.left < 0:
+            raise ApiError(409, "limit_reached")
+
+
 async def _all(
     fetch: Callable[[int, str | None], Awaitable[tuple[list[dict[str, Any]], str | None]]],
+    budget: _Budget,
 ) -> list[dict[str, Any]]:
-    """Every row of a paged service, up to the cap of one statement."""
+    """Every row of a paged service, within the cap of one statement."""
     rows: list[dict[str, Any]] = []
     cursor: str | None = None
     while True:
         page, cursor = await fetch(PAGE, cursor)
+        budget.take(len(page))
         rows.extend(page)
         if cursor is None:
             return rows
-        if len(rows) >= MAX_ROWS:
-            raise ApiError(409, "limit_reached")
 
 
 class StatementService:
@@ -181,11 +204,20 @@ class StatementService:
     # ------------------------------------------------------------------ a member's own
     async def mine(self, member: Membership, lang: Lang) -> bytes:
         t = _TEXT[lang]
+        await self.auth.limiter.hit("statement:usr", str(member.user_id), *STATEMENT_PER_USER)
         group, me, names = await self._people(member)
         balance = await self.ledger.my_balance(member)
-        entries = await _all(lambda n, c: self.ledger.my_entries(member, n, c))
-        transfers = await _all(lambda n, c: self.fund.transfers(member, None, n, c))
-        debts = await _all(lambda n, c: self.debts.debts(member, None, n, c))
+        budget = _Budget()
+        entries = await _all(lambda n, c: self.ledger.my_entries(member, n, c), budget)
+        # The custodian reads every fund transfer of the group (row-level security), a former
+        # custodian those recorded under their name: only the caller's own rows belong here.
+        # The fund movements as custodian are in the fund statement.
+        transfers = [
+            r
+            for r in await _all(lambda n, c: self.fund.transfers(member, None, n, c), budget)
+            if me in (r["from_person_id"], r["to_person_id"])
+        ]
+        debts = await _all(lambda n, c: self.debts.debts(member, None, n, c), budget)
         now = datetime.now(UTC)
 
         def who(person: uuid.UUID | None) -> str:
@@ -289,7 +321,7 @@ class StatementService:
             ],
         )
         footer = t["footer"].format(day=day_text(now, lang))
-        return render_pdf(page.heading, footer, [page], lang)
+        return await _draw(page.heading, footer, [page], lang)
 
     # ------------------------------------------------------------------ the custodian's
     async def custodian(self, member: Membership, lang: Lang) -> bytes:
@@ -299,7 +331,9 @@ class StatementService:
         overview = fund["overview"]
         if overview is None:
             raise ApiError(403, "not_custodian")
-        transfers = await _all(lambda n, c: self.fund.transfers(member, None, n, c))
+        await self.auth.limiter.hit("statement:usr", str(member.user_id), *STATEMENT_PER_USER)
+        budget = _Budget()
+        transfers = await _all(lambda n, c: self.fund.transfers(member, None, n, c), budget)
         now = datetime.now(UTC)
         deposits = {d["person_id"]: d["deposit"] for d in overview["deposits"]}
 
@@ -325,8 +359,14 @@ class StatementService:
             Column(t["note"], 2.2),
         ]
 
+        unknown: dict[uuid.UUID, int] = {}
+
         def label(person: uuid.UUID) -> str:
-            return names.get(person) or t["deleted"]
+            if person in names:
+                return names[person] or ""
+            # Somebody who left: no name, so a number tells their sheets apart.
+            number = unknown.setdefault(person, len(unknown) + 1)
+            return f"{t['deleted']} {digits(str(number), lang)}"
 
         summary = Page(
             t["fund_title"],
@@ -382,4 +422,4 @@ class StatementService:
                 )
             )
         footer = t["footer"].format(day=day_text(now, lang))
-        return render_pdf(t["fund_title"], footer, pages, lang)
+        return await _draw(t["fund_title"], footer, pages, lang)
