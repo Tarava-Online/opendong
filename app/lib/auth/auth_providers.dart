@@ -11,6 +11,7 @@ import '../api/auth_api.dart';
 import '../api/auth_interceptor.dart';
 import '../config/app_config.dart';
 import '../events/map_cache.dart';
+import '../push/push_registration.dart';
 import 'session_store.dart';
 
 final secureKeyValueStoreProvider = Provider<SecureKeyValueStore>(
@@ -122,6 +123,8 @@ class AuthController extends Notifier<AuthState> {
     final refreshToken = await _session.readRefreshToken();
     if (!ref.mounted) return;
     if (refreshToken == null) {
+      // A logout cut short may have left the distributor registered.
+      unawaited(_releasePush());
       state = const AuthState.signedOut();
       return;
     }
@@ -284,6 +287,9 @@ class AuthController extends Notifier<AuthState> {
   /// session makes any later result stale.
   Future<void> logout() async {
     final session = _session..beginLogout();
+    // While the session is still valid.
+    final push = ref.read(pushRegistrationProvider);
+    if (push != null) await push.release(deleteSubscription: true);
     try {
       await _api.logout();
     } on ApiException {
@@ -298,7 +304,16 @@ class AuthController extends Notifier<AuthState> {
   void _endSession() {
     if (!ref.mounted) return;
     unawaited(ref.read(mapTileCacheProvider).clear());
+    // Expiry and account deletion: the server drops the subscription with the
+    // session (or the sender does), only the phone is left to do.
+    unawaited(_releasePush());
     state = const AuthState.signedOut();
+  }
+
+  Future<void> _releasePush() async {
+    await ref
+        .read(pushRegistrationProvider)
+        ?.release(deleteSubscription: false);
   }
 
   /// Called by the interceptor when the refresh token was rejected.

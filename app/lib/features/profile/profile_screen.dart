@@ -5,11 +5,13 @@ import 'package:go_router/go_router.dart';
 import '../../api/api_error.dart';
 import '../../auth/auth_providers.dart';
 import '../../l10n/gen/app_localizations.dart';
+import '../../push/push_controller.dart';
 import '../../router/app_router.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
 import 'avatar_section.dart';
+import 'notification_section.dart';
 import 'platform_services.dart';
 import 'profile_widgets.dart';
 
@@ -70,7 +72,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       body: user == null
           ? const SizedBox.expand()
           : RefreshIndicator(
-              onRefresh: _auth.refreshProfile,
+              onRefresh: () => Future.wait([
+                _auth.refreshProfile(),
+                ref.read(pushControllerProvider.notifier).refresh(),
+              ]),
               child: ListView(
                 padding: EdgeInsets.all(tokens.pageMargin),
                 children: [
@@ -120,6 +125,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       ],
                     ),
                   ),
+                  const NotificationSection(),
                   SizedBox(height: tokens.spaceLg),
                   OutlinedButton.icon(
                     onPressed: _auth.logout,
