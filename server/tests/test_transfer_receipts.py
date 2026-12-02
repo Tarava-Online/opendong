@@ -419,7 +419,7 @@ async def test_former_and_current_custodian(world: World) -> None:
     transfer = await made(world.carol, world, "deposit", frm="bob")
     await attach(world.bob, world, transfer)
     await _hand_the_fund_to_dan(world)
-    assert (await read(world.dan, world, transfer)).status_code == 200
+    assert error(await read(world.dan, world, transfer)) == NOT_FOUND
     assert (await read(world.carol, world, transfer)).status_code == 200
     assert flags(await listed(world.dan, world, transfer)) == (False, False, False)
     assert error(await upload(world.dan, world, transfer)) == (403, "not_transfer_side")
