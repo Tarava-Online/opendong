@@ -2240,8 +2240,9 @@ paths:
       x-opendong-since: "0.5.1"
       summary: The receipt photo of a transfer, with a fresh URL
       description: |
-        For whoever may read the transfer: its two sides and, for fund kinds, the recorded and
-        the current custodian. A transfer without a receipt, and one the caller may not read,
+        For the sides only: `from_person_id`, `to_person_id` and the recorded
+        `custodian_person_id`. The current custodian who is not the recorded one reads the
+        transfer but not its photo. A transfer without a receipt, and a caller who is no side,
         answer 404 `not_found`.
       security: [{ bearerAuth: [] }]
       responses:
@@ -2263,7 +2264,7 @@ paths:
         longer side of 2048 px first. The server re-encodes to JPEG (longer side at most
         2048 px, all metadata incl. EXIF/GPS removed) and stores it under a random key. A side
         is `from_person_id`, `to_person_id` or the recorded `custodian_person_id`; others who
-        may read the transfer get 403 `not_transfer_side`. One receipt per transfer (409
+        may read the transfer get 403 `not_transfer_side`, with or without a receipt on it. One receipt per transfer (409
         `limit_reached`), none on a rejected or cancelled one (409 `not_editable`). Uploads
         count with those of expense receipts, 30 per user per hour (429). Not idempotent: after
         a lost answer read the transfer before retrying.
@@ -2315,8 +2316,9 @@ paths:
       x-opendong-since: "0.5.1"
       summary: Remove the receipt photo (its uploader, while the transfer is pending)
       description: |
-        Deletes the image. A receipt that is not (or no longer) on this transfer answers 404
-        `not_found`; another person's 403 `not_receipt_uploader`; after the transfer was
+        Deletes the image. A receipt that is not (or no longer) on this transfer, and a caller
+        who is no side of it, answer 404 `not_found`; the other side's 403
+        `not_receipt_uploader`; after the transfer was
         decided 409 `not_pending`.
       security: [{ bearerAuth: [] }]
       responses:
@@ -3526,7 +3528,10 @@ components:
         receipt_id:
           type: [string, "null"]
           format: uuid
-          description: Its receipt photo, if any; read it with transferReceiptGet. Since 0.5.1.
+          description: >-
+            Its receipt photo, if any; read it with transferReceiptGet. Null also for a caller
+            who may read the transfer but is no side of it (a current custodian who is not the
+            recorded one). Since 0.5.1.
         can_add_receipt: { type: boolean, description: The caller may add a receipt now. Since 0.5.1. }
         can_remove_receipt: { type: boolean, description: The caller may remove the receipt now. Since 0.5.1. }
     TransferReceipt:

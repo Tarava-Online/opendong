@@ -379,14 +379,49 @@ async def _hand_the_fund_to_dan(world: World) -> None:
     await set_custodian(world, "dan")
 
 
+async def test_a_new_custodian_does_not_see_the_photos_of_the_one_before(
+    db_env: DbEnv, world: World, app_sessionmaker: Sm
+) -> None:
+    """A deposit and a refund of Bob recorded under Carol, then Dan holds the fund. Dan reads
+    both transfers and learns nothing of their photos; Bob and Carol still see them."""
+    deposit = await made(world.carol, world, "deposit", frm="bob")
+    await attach(world.carol, world, deposit)
+    refund = await _refund(world)
+    await attach(world.carol, world, refund)
+    r = await world.bob.post(url(world, f"/{refund['id']}/confirm"))
+    assert r.status_code == 200, r.text
+    await set_custodian(world, "dan")
+    before = await _everything(db_env, world)
+    for transfer in (deposit, refund):
+        for side in (world.bob, world.carol):
+            assert flags(await listed(side, world, transfer)) == (True, False, False)
+            got = await read(side, world, transfer)
+            assert got.status_code == 200 and got.json()["url"]
+        receipt_id = got.json()["id"]
+        assert flags(await listed(world.dan, world, transfer)) == (False, False, False)
+        r = await read(world.dan, world, transfer)
+        assert (r.status_code, r.content) == (404, b'{"error":"not_found"}')
+        assert error(await drop(world.dan, world, transfer, receipt_id)) == NOT_FOUND
+        assert error(await upload(world.dan, world, transfer)) == (403, "not_transfer_side")
+        remove = {"t": transfer["id"], "r": receipt_id}
+        await refused(world, app_sessionmaker, "dan", REMOVE, remove, UNSEEN)
+        await refused(world, app_sessionmaker, "dan", ADD, values(transfer), PARTY)
+    query = text("SELECT transfer_id::text FROM transfer_receipts ORDER BY 1")
+    both = sorted([deposit["id"], refund["id"]])
+    for name, expected in (("bob", both), ("carol", both), ("dan", [])):
+        async with tenant(world, app_sessionmaker, name) as s:
+            assert (await s.execute(query)).scalars().all() == expected, name
+    assert await _everything(db_env, world) == before
+
+
 async def test_former_and_current_custodian(world: World) -> None:
-    """Recorded under Carol, then Dan holds the fund. Carol stays a side; Dan reads only."""
+    """Recorded under Carol, then Dan holds the fund. Carol stays a side; Dan is none."""
     transfer = await made(world.carol, world, "deposit", frm="bob")
     await attach(world.bob, world, transfer)
     await _hand_the_fund_to_dan(world)
     assert (await read(world.dan, world, transfer)).status_code == 200
     assert (await read(world.carol, world, transfer)).status_code == 200
-    assert flags(await listed(world.dan, world, transfer)) == (True, False, False)
+    assert flags(await listed(world.dan, world, transfer)) == (False, False, False)
     assert error(await upload(world.dan, world, transfer)) == (403, "not_transfer_side")
     # Without a receipt: the former custodian still adds, the current one does not.
     other = await made(world.bob, world, "deposit", frm="bob")

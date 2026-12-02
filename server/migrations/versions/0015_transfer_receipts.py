@@ -4,8 +4,10 @@ Design: docs/adr/0007-ledger-fund-settlement.md, amendment "Receipts of transfer
 key rules are those of 0009. Run as ``opendong_owner``.
 
 - ``transfer_receipts`` with forced RLS, at most one row per transfer. The application role may
-  only read it, and only a row of a transfer it may read: the policy asks ``ledger_transfers``,
-  whose own policy applies to that subquery, so no rule of "who sees what" is written twice.
+  only read it, and only as a side of the transfer (``from``, ``to`` or the recorded custodian).
+  This is narrower than who reads the transfer: the current custodian reads a fund transfer of
+  an earlier one, but not its photo. The policy asks ``ledger_transfers``, whose own policy
+  applies to that subquery too.
 - ``object_key`` is ``transfer-receipts/<uuid>.jpg``, a form of its own: no row here can make
   the server sign or delete an avatar or the receipt of an expense, and no key of this table
   can be put into those columns.
@@ -13,7 +15,8 @@ key rules are those of 0009. Run as ``opendong_owner``.
   Like the decisions of 0011 they lock the group and read the transfer in a later statement,
   so a removal cannot pass beside a confirmation. A side of the transfer (``from``, ``to`` or
   the recorded custodian) adds while it is pending or confirmed; the uploader removes while it
-  is pending. The functions run as the owner, so they repeat the read rule of 0011 first.
+  is pending. The functions run as the owner, so they repeat the read rule of 0011 first; to
+  the removal, a caller who is no side gets the answer for a receipt that is not there.
 - ``transfer_receipts_queue_object`` queues the object of every deleted row.
 - ``object_delete_pending`` never returns the key of a transfer receipt: every column that
   points to a stored object is protected there. A migration that adds such a column must add
@@ -126,6 +129,11 @@ _LOCK_AND_READ = f"""  v_me := public.ledger_lock_group();
     {_NOT_FOUND}
   END IF;"""
 
+# Who sees the photo, and who may add one.
+_SIDE = """(v_me IS NOT DISTINCT FROM v_transfer.from_person_id
+      OR v_me IS NOT DISTINCT FROM v_transfer.to_person_id
+      OR v_me IS NOT DISTINCT FROM v_transfer.custodian_person_id)"""
+
 _DECLARE = """
 DECLARE
   v_group uuid := public.app_current_group_id();
@@ -144,9 +152,7 @@ def _create_writers() -> None:
         f"""{_DECLARE}
 BEGIN
 {_LOCK_AND_READ}
-  IF NOT (v_me IS NOT DISTINCT FROM v_transfer.from_person_id
-      OR v_me IS NOT DISTINCT FROM v_transfer.to_person_id
-      OR v_me IS NOT DISTINCT FROM v_transfer.custodian_person_id) THEN
+  IF NOT {_SIDE} THEN
     {_refuse("only a side adds a receipt", "opendong_transfer_receipt_party")}
   END IF;
   IF v_transfer.status NOT IN ('pending', 'confirmed') THEN
@@ -170,6 +176,10 @@ END""",
   v_receipt public.transfer_receipts%ROWTYPE;
 BEGIN
 {_LOCK_AND_READ}
+  -- No side, no photo: nothing is said about whether there is one.
+  IF NOT {_SIDE} THEN
+    {_NOT_FOUND}
+  END IF;
   SELECT * INTO v_receipt FROM public.transfer_receipts r
     WHERE r.group_id = v_group AND r.transfer_id = p_transfer_id AND r.id = p_receipt_id;
   IF NOT FOUND THEN
@@ -200,11 +210,14 @@ def _attach_triggers() -> None:
 
 def _create_policies() -> None:
     # The subquery runs as the caller, so the select policy of ledger_transfers applies to it.
+    # The condition on the sides leaves out the current custodian who is not the recorded one.
+    me = "(SELECT app_current_person_id())"
     visible = (
         "group_id = app_current_group_id() AND (SELECT app_is_group_member()) "
         "AND EXISTS (SELECT 1 FROM ledger_transfers t "
         "WHERE t.group_id = transfer_receipts.group_id "
-        "AND t.id = transfer_receipts.transfer_id)"
+        "AND t.id = transfer_receipts.transfer_id "
+        f"AND {me} IN (t.from_person_id, t.to_person_id, t.custodian_person_id))"
     )
     op.execute("ALTER TABLE transfer_receipts ENABLE ROW LEVEL SECURITY")
     op.execute("ALTER TABLE transfer_receipts FORCE ROW LEVEL SECURITY")

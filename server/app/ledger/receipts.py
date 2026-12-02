@@ -4,7 +4,8 @@ with bound parameters.
 The upload follows the receipts of expenses (app/expenses/service.py): everything that can
 refuse it is checked before the body is read, no lock is held while the image is decoded, and
 the database judges again in the write. The write door is two definer functions; reads use
-row-level security, which shows the receipt of a transfer the caller may read and no other.
+row-level security, which shows a receipt to the sides of its transfer (``from``, ``to`` and the
+recorded custodian) and to nobody else, also not to others who may read the transfer.
 
 An object key is no secret from a client: it is the path of the presigned URL. No response has
 it as a field of its own and it is never logged.
@@ -73,8 +74,8 @@ class TransferReceiptService:
             yield s, {"g": member.group_id, "me": roster.me.id}
 
     async def receipt(self, member: Membership, transfer_id: uuid.UUID) -> dict[str, Any]:
-        """With a fresh URL. 404 for a transfer without one and for one the caller may not
-        read alike."""
+        """With a fresh URL. 404 for a transfer without one and for a caller who is no side of
+        it alike."""
         async with self._me(member) as (s, keys):
             result = await s.execute(_RECEIPT, {"g": keys["g"], "t": transfer_id})
             row = result.mappings().first()

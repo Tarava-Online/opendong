@@ -604,7 +604,7 @@
   "transferReceiptRemove": "Remove receipt",
   "transferReceiptAdded": "Receipt photo attached",
   "transferReceiptRemoved": "Receipt photo removed",
-  "transferReceiptHint": "Optional. Only the two sides see the photo (for fund transfers, also the fund keeper). Once the transfer is confirmed it cannot be removed.",
+  "transferReceiptHint": "Optional. Only the two sides see the photo (for fund transfers, also the fund keeper it was recorded with). Once the transfer is confirmed it cannot be removed.",
   "transferReceiptFinal": "This transfer is already decided. The photo cannot be removed or replaced later.",
   "transferReceiptNotAttached": "The transfer is recorded, but the photo may not have been attached. Check it in Payments and deposits.",
   "transferReceiptClosed": "This transfer no longer takes a receipt photo",

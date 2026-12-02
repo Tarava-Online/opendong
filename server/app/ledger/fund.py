@@ -51,6 +51,7 @@ _SELECT = (
     f"{CALLER_CONFIRMS} AS can_confirm, "
     "t.status = 'pending' AND t.created_by_person_id = :me AS can_cancel, "
     # The receipt: what ledger_add_transfer_receipt and its removal would allow (0015).
+    # Row-level security joins it for a side only: to others the transfer has none.
     "r.id AS receipt_id, "
     "r.id IS NULL AND t.status IN ('pending', 'confirmed') AND COALESCE("
     ":me IN (t.from_person_id, t.to_person_id, t.custodian_person_id), false) "

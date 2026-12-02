@@ -5,6 +5,7 @@ import 'package:dongino/expenses/receipt_services.dart';
 import 'package:dongino/features/expenses/receipt_widgets.dart';
 import 'package:dongino/features/profile/platform_services.dart';
 import 'package:dongino/features/settlement/settlement_screen.dart';
+import 'package:dongino/features/settlement/transfer_receipt.dart';
 import 'package:dongino/ledger/ledger_providers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
@@ -27,9 +28,13 @@ const _path = '/v1/groups/g1/transfers';
 
 /// A fake ledger with one transfer, t1, of the caller (Ali, p1).
 class _Server {
-  _Server({this.status = 'pending'});
+  _Server({this.status = 'pending', this.isSide = true});
 
   final String status;
+
+  /// False: the caller reads the transfer but is no side of it, so the server
+  /// names no photo and offers nothing.
+  final bool isSide;
   String? receiptId;
   bool exists = true;
   String? nextCursor;
@@ -49,8 +54,8 @@ class _Server {
     status: status,
     canCancel: status == 'pending',
     receiptId: receiptId,
-    canAddReceipt: receiptId == null,
-    canRemoveReceipt: receiptId != null && status == 'pending',
+    canAddReceipt: isSide && receiptId == null,
+    canRemoveReceipt: isSide && receiptId != null && status == 'pending',
   );
 
   ResponseBody handle(RecordedRequest r) {
@@ -177,6 +182,17 @@ void main() {
     expect(transfer.receiptId, isNull);
     expect(transfer.canAddReceipt, isFalse);
     expect(transfer.canRemoveReceipt, isFalse);
+  });
+
+  testWidgets('a row of someone who is no side has no photo actions', (
+    tester,
+  ) async {
+    await _open(tester, _Server(isSide: false));
+
+    expect(find.byType(TransferReceiptButtons), findsOneWidget);
+    for (final label in [_attach, _view, _remove]) {
+      expect(find.text(label), findsNothing);
+    }
   });
 
   testWidgets('a pending row takes a photo, shows it and removes it', (

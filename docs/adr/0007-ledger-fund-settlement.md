@@ -548,12 +548,15 @@ Amended 2026-12-02 (owner decision, DONG-75): **receipts of transfers.** A trans
 takes one optional photo (`0015_transfer_receipts`, table `transfer_receipts`), with the image
 rules, limits and object key rules of ADR-0006.
 
-- **Who sees it:** whoever may read the transfer, and nobody else: its two sides and, for fund
-  kinds, the recorded and the current custodian. The row-level policy asks `ledger_transfers`,
-  so the rule is that of the transfer.
+- **Who sees it:** a side, and nobody else (owner decision 2026-12-02). This is narrower than
+  who reads the transfer: the current custodian who is not the recorded one reads a fund
+  transfer of an earlier custodian, but is told of no photo (`receipt_id` is null, the photo
+  answers 404) and gets no URL. A fund receipt is often a bank slip, and a new custodian needs
+  the amounts, not the earlier images. The row-level policy asks `ledger_transfers` and adds
+  the condition on the sides.
 - **Who adds it:** a side, while the transfer is `pending` or `confirmed`. A side is
   `from_person_id`, `to_person_id` or the recorded `custodian_person_id` (also a former
-  custodian). The current custodian who is not the recorded one reads it and adds nothing.
+  custodian). The current custodian who is not the recorded one adds nothing.
 - **Who removes it:** its uploader, while the transfer is `pending`. After a decision the photo
   is part of the record and stays, also when the transfer was rejected or cancelled and after
   an account is deleted. A transfer that is `confirmed` at once keeps its photo from the start.
