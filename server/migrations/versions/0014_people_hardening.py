@@ -4,14 +4,18 @@
 A direct UPDATE could clear ``left_at`` and set it again later, and the second step would be
 judged against the state of that day, not of the day the person left. The two writers of the
 service only ever set ``left_at`` on an active row, so no legitimate path has to change a value
-that is already set; this trigger refuses that for every role, the owner included.
+that is already set; this trigger refuses that for every role through DML. (The table owner can
+still drop or disable a trigger, and a superuser can skip it with session_replication_role, as
+with every guard of this schema.)
 
 - ``group_people_left_is_final()`` is an invoker trigger function. It reads no table; its search
   path is pinned all the same, with ``pg_temp`` last (an invoker function is also reachable
   through a temporary object of the caller).
-- ``group_people_left_is_final`` fires before every UPDATE of ``left_at`` that changes a value
-  which is already set. Setting a value on an active row, or writing the same value again, is
-  not affected. The API cannot reach it; the name is not mapped (no API error).
+- ``group_people_left_is_final`` fires before every UPDATE that changes a ``left_at`` which is
+  already set. It has no column list (a change by any means is a change, as in 0011), so a
+  later BEFORE trigger that rewrites ``left_at`` is judged as well. Setting a value on an active
+  row, or writing the same value again, is not affected. The API cannot reach it; the name is
+  not mapped (no API error).
 - Account deletion keeps counting only the active rows (owner decision 2026-12-02): a person
   who has left can call nothing, so a later balance on that row could never be cleared.
 
@@ -43,7 +47,7 @@ $fn$"""
     )
     op.execute("REVOKE ALL ON FUNCTION public.group_people_left_is_final() FROM PUBLIC")
     op.execute(
-        "CREATE TRIGGER group_people_left_is_final BEFORE UPDATE OF left_at ON group_people "
+        "CREATE TRIGGER group_people_left_is_final BEFORE UPDATE ON group_people "
         "FOR EACH ROW WHEN (OLD.left_at IS NOT NULL AND NEW.left_at IS DISTINCT FROM OLD.left_at) "
         "EXECUTE FUNCTION public.group_people_left_is_final()"
     )

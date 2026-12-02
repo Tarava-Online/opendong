@@ -535,7 +535,7 @@ needed. The synthetic vectors suffice, and the epic does not wait for them.
 
 Amended 2026-12-02 (follow-up of the `0013` review, DONG-68): `0014_people_hardening` adds a
 trigger that refuses every UPDATE changing a `left_at` which is already set (to NULL or to
-another value), for every role. The open-state guard judges only the step from active to left,
+another value), for every role through DML. The open-state guard judges only the step from active to left,
 so clearing the time and setting it again would have been judged against a later state. The
 two writers of the service only set `left_at` on an active row. Owner decision: account
 deletion keeps counting only the active memberships. A person who has left can call nothing,
