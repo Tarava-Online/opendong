@@ -34,7 +34,7 @@ they can see, and physical attacks on a server host.
 | --- | --- | --- |
 | B1 Phone and API | Internet, TLS | TLS only, cleartext disabled, short-lived tokens (E1) |
 | B2 API and Postgres/Redis/object store | Private network | RLS with non-owner role, least-privilege credentials, presigned URLs (E3, E13) |
-| B3 API and push provider | Outbound notification | Content-free payloads (E6) |
+| B3 API and push provider | Outbound notification to a user-supplied URL | Content-free encrypted payloads, origin allowlist (ADR-0008) |
 | B4 Self-hosting operator and users | Operator controls the server | Honest disclosure, no secrets in app, data export and delete (E1, E14) |
 | B5 CI/GitHub and the public | Pull requests, releases | SHA-pinned actions, CODEOWNERS, DCO, protected environments (E0) |
 
@@ -128,16 +128,19 @@ bank SMS (never leaves the phone), and the phone's local encryption key.
 | Eavesdrop on WebSocket chat or location (I) | Disclosure | WSS only; auth on connect; subscription checks | API (E8, E10) | planned E8, E10 |
 | Intercept presigned media URLs (I) | Media leak | HTTPS object store, URLs of 5 minutes or less | Object store (E9) | planned E9 |
 
-### 3.7 Push-provider snooping
+### 3.7 Push notifications
 
-The provider (a UnifiedPush distributor or FCM) sees device tokens, timing and payload.
+The provider (a UnifiedPush server, later FCM) sees endpoints, timing and an encrypted payload.
+The endpoint URL comes from the user's phone and the server calls it. Design: ADR-0008.
 
 | Threat | Impact | Mitigation | Enforced in | Status |
 | --- | --- | --- | --- | --- |
-| Read amounts or names from payloads (I) | Financial disclosure | Payload only says "open event X"; content fetched over the authenticated API | `Notifier` interface (E6) | planned E6 |
-| Infer the social graph from notification timing and volume (I) | Metadata leak | Accepted; `foss` flavor avoids Google services | Flavors (E0, E6) | planned E0, E6 |
-| Spoof a notification to the user (S) | Phishing | Payload carries only an id; app fetches real content and ignores unknown ids | App (E6) | planned E6 |
-| Redirect pushes by registering a rogue token (E) | Notification hijack | Token registration requires authentication and is bound to the device id | API (E6) | planned E6 |
+| Read amounts or names from payloads (I) | Financial disclosure | Payload holds only a kind and ids, encrypted with Web Push (RFC 8291); content fetched over the authenticated API | Sender (E6) | planned E6 |
+| Infer the social graph from notification timing and volume (I) | Metadata leak | Accepted; no Google services in this phase | Flavors (E0, E6) | planned E6 |
+| Spoof a notification to the user (S) | Phishing | Fixed generic text; unreadable or unknown messages are ignored; the app fetches real content and ignores ids it cannot see | App (E6) | planned E6 |
+| Redirect another user's pushes (E) | Notification hijack | A subscription belongs to the caller's own session and is removed when the session is revoked | Database functions and trigger (E6) | planned E6 |
+| Make the server call an internal or foreign host with a crafted endpoint (T, E) | Server-side request forgery | `https` only, exact origin allowlist set by the operator, restricted path, checked again before each send, no redirects, certificate verification | API and sender (E6) | planned E6 |
+| Flood a member with notices by repeating an action (D) | Nuisance | Identical notices are coalesced and held back for 10 minutes; subscribe and ledger actions are rate limited | Database functions, API (E6) | planned E6 |
 
 ### 3.8 Map services and the location permission
 
