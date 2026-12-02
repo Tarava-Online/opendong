@@ -413,6 +413,7 @@ all their memberships, without any other person's id or name.
 | `0011_fund` | transfers (fund kinds), cover, custodian offer and guard, fund overview, fund checks in reopen |
 | `0012_debts_payments` | personal debts, `payment` transfers |
 | `0013_settlement_access` | settlement inputs, payee account, open-state guards, export functions |
+| `0014_people_hardening` | a set `left_at` of `group_people` cannot change again |
 
 Every downgrade refuses while the data it would drop exists. They are rolled out together.
 The server version and contract become 0.4.0 with the change that serves the last route.
@@ -531,6 +532,16 @@ through only for a member it has released (`ledger_released_at` of this transact
 
 Amended 2026-11-29 (owner decision): golden vectors from the owner's spreadsheet are not
 needed. The synthetic vectors suffice, and the epic does not wait for them.
+
+Amended 2026-12-02 (follow-up of the `0013` review, DONG-68): `0014_people_hardening` adds a
+trigger that refuses every UPDATE changing a `left_at` which is already set (to NULL or to
+another value), for every role through DML. The open-state guard judges only the step from active to left,
+so clearing the time and setting it again would have been judged against a later state. The
+two writers of the service only set `left_at` on an active row. Owner decision: account
+deletion keeps counting only the active memberships. A person who has left can call nothing,
+so a balance recorded on that row later (for example by a reopen) could never be cleared by
+them; the active side settles with a "deleted member" by the rule above. The migration ships
+with `0010` to `0013`.
 
 ## Consequences
 

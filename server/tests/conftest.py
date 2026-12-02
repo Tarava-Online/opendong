@@ -78,6 +78,8 @@ async def _setup_roles(admin_url: str, owner_pw: str, app_pw: str) -> None:
 
 
 RESET_STATEMENTS = [
+    # 0014_people_hardening
+    "DROP FUNCTION IF EXISTS group_people_left_is_final() CASCADE",  # trigger on group_people
     # 0013_settlement_access
     "DROP FUNCTION IF EXISTS ledger_open_state_guard() CASCADE",  # its trigger is on group_people
     "DROP FUNCTION IF EXISTS ledger_adjusted_state(uuid)",
