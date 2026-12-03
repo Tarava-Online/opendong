@@ -83,11 +83,21 @@ CHECK_VIOLATIONS: dict[str, tuple[int, str]] = {
     # 0014_people_hardening has no API error: opendong_left_is_final.
     # 0013_settlement_access. Leaving and removal; an admin learns only that something is open.
     "opendong_member_open_state": (409, "open_balance"),
+    # 0018_event_files.
+    "opendong_file_not_found": (404, "not_found"),
+    "opendong_file_not_attendee": (403, "not_attendee"),
+    "opendong_file_not_editor": (403, "not_file_editor"),
+    "opendong_file_not_editable": (409, "not_editable"),
+    "opendong_file_limit": (409, "limit_reached"),
+    "opendong_file_event_full": (409, "event_storage_full"),
+    "opendong_file_group_full": (409, "group_storage_full"),
+    "opendong_file_server_full": (409, "server_storage_full"),
+    "opendong_file_upload_id": (409, "upload_id_conflict"),
 }
 _CHECK_VIOLATION_SQLSTATE = "23514"
 
 
-def _named_check_violation(exc: DBAPIError) -> tuple[int, str] | None:
+def named_check_violation(exc: DBAPIError) -> tuple[int, str] | None:
     """The API error of a known check violation. SQLAlchemy keeps the SQLSTATE on ``orig``,
     its asyncpg adapter keeps the driver's exception, which has the name, as the cause."""
     if getattr(exc.orig, "sqlstate", None) != _CHECK_VIOLATION_SQLSTATE:
@@ -100,7 +110,7 @@ def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(DBAPIError)
     async def _database_error(_: Request, exc: DBAPIError) -> JSONResponse:
         """Also for a violation that surfaces at ``COMMIT``. Everything else stays a 500."""
-        known = _named_check_violation(exc)
+        known = named_check_violation(exc)
         if known is None:
             raise exc
         status, code = known

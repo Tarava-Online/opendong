@@ -13,6 +13,7 @@ from app.db import make_engine, user_session
 from app.errors import CHECK_VIOLATIONS
 from app.storage.outbox import enqueue
 from tests import test_event_covers as covers
+from tests import test_event_files as shared
 from tests import test_transfer_receipts as transfers
 from tests.conftest import DbEnv, admin_query, alembic_config
 from tests.events_helpers import FixedClock, World, make_world
@@ -680,7 +681,7 @@ async def test_the_downgrade_is_refused_while_there_is_a_receipt(
     assert "cannot downgrade 0009_expense_receipts: expense_receipts is not empty" in message
     assert "Nothing was changed" in message
     # The head: the refusal also rolls back the downgrade of the later, empty migrations.
-    assert database[0] == [("0017_event_cover",)]
+    assert database[0] == [("0018_event_files",)]
     assert await _database(db_env) == database
     assert await stored(db_env) == data and await queued(db_env) == []
     assert world.alice.api.store.objects == objects
@@ -728,6 +729,7 @@ STORED_KEYS = {
     ("expense_receipts", "object_key"),
     ("transfer_receipts", "object_key"),
     ("event_covers", "object_key"),
+    ("event_files", "object_key"),
 }
 # Matches the name pattern but names no stored object: the uuid of an event or a transfer.
 NOT_STORED_KEYS = {("push_outbox", "object_id")}
@@ -757,6 +759,7 @@ async def _referenced_keys(db_env: DbEnv, world: World, event: dict) -> dict:
     paid = await transfers.payment(world.bob, world)
     await transfers.attach(world.bob, world, paid)
     await covers.set_cover(world.alice, world, event)
+    await shared.share(world.alice, world, event)
     result = {}
     for table, column in sorted(STORED_KEYS):
         ((key,),) = await admin_query(
