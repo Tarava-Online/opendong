@@ -679,7 +679,7 @@ async def test_the_downgrade_is_refused_while_there_is_a_receipt(
     assert "cannot downgrade 0009_expense_receipts: expense_receipts is not empty" in message
     assert "Nothing was changed" in message
     # The head: the refusal also rolls back the downgrade of the later, empty migrations.
-    assert database[0] == [("0015_transfer_receipts",)]
+    assert database[0] == [("0016_push",)]
     assert await _database(db_env) == database
     assert await stored(db_env) == data and await queued(db_env) == []
     assert world.alice.api.store.objects == objects
@@ -727,6 +727,8 @@ STORED_KEYS = {
     ("expense_receipts", "object_key"),
     ("transfer_receipts", "object_key"),
 }
+# Matches the name pattern but names no stored object: the uuid of an event or a transfer.
+NOT_STORED_KEYS = {("push_outbox", "object_id")}
 
 
 async def test_these_are_all_the_columns_that_store_an_object_key(db_env: DbEnv) -> None:
@@ -738,7 +740,8 @@ async def test_these_are_all_the_columns_that_store_an_object_key(db_env: DbEnv)
         "WHERE table_schema = 'public' "
         "AND column_name ~ '(^|_)(key|keys|url|path|object|file)($|_)'",
     )
-    assert set(rows) == STORED_KEYS | {("pending_object_deletes", "key")}
+    queue = {("pending_object_deletes", "key")}
+    assert set(rows) == STORED_KEYS | queue | NOT_STORED_KEYS
 
 
 async def _referenced_keys(db_env: DbEnv, world: World, event: dict) -> dict:

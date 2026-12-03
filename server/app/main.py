@@ -5,6 +5,7 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import httpx
 from argon2 import PasswordHasher
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -34,6 +35,12 @@ from app.me import routes as me_routes
 from app.me.balance import BalanceGuard, LedgerBalanceGuard
 from app.me.images import ImageDecoder
 from app.me.profile import ProfileService
+from app.push import routes as push_routes
+from app.push.notices import PushNotices
+from app.push.sender import INTERVAL_SECONDS as PUSH_INTERVAL_SECONDS
+from app.push.sender import PushSender
+from app.push.service import PushService
+from app.push.setup import build_push_origins
 from app.security import SecurityHeadersMiddleware
 from app.settings import Settings
 from app.storage import ObjectStore
@@ -52,6 +59,8 @@ def create_app(
     store: ObjectStore | None = None,
     balance_guard: BalanceGuard | None = None,
     clock: Clock = system_clock,
+    push_transport: httpx.AsyncBaseTransport | None = None,
+    push_interval: float = PUSH_INTERVAL_SECONDS,
 ) -> FastAPI:
     """The keyword arguments are injection points for tests. ``clock`` decides what "today" is
     for events."""
@@ -64,6 +73,8 @@ def create_app(
         # Fails fast (StartupConfigError, never echoing values) on missing/invalid settings.
         created_redis = None
         sweeper = None
+        sender = None
+        sending = None
         try:
             app.state.auth, created_redis = build_auth(
                 settings,
@@ -73,10 +84,13 @@ def create_app(
                 mailer=mailer,
                 store=store,
             )
+            origins = build_push_origins(settings)
+            notices = PushNotices(origins.enabled)
+            app.state.push = PushService(app.state.auth, origins)
             app.state.groups = GroupService(app.state.auth, build_invite_codes(settings))
-            app.state.events = EventService(app.state.auth, clock)
+            app.state.events = EventService(app.state.auth, clock, notices)
             app.state.ledger = LedgerService(app.state.auth)
-            app.state.fund = FundService(app.state.auth)
+            app.state.fund = FundService(app.state.auth, notices)
             app.state.debts = DebtService(app.state.auth)
             app.state.statements = StatementService(
                 app.state.auth, app.state.ledger, app.state.fund, app.state.debts
@@ -98,19 +112,29 @@ def create_app(
                 deletes.run(settings.object_sweep_interval_seconds), name="object-sweeper"
             )
             app.state.object_sweeper = sweeper
+            # Not started when push is off.
+            app.state.push_sender = app.state.push_task = None
+            if origins.enabled:
+                sender = PushSender(sessionmaker, origins, transport=push_transport)
+                sending = asyncio.create_task(sender.run(push_interval), name="push-sender")
+                app.state.push_sender, app.state.push_task = sender, sending
             yield
         finally:
-            if sweeper is not None:
-                sweeper.cancel()
-                # wait() does not raise the task's CancelledError.
-                await asyncio.wait([sweeper])
+            tasks = [task for task in (sweeper, sending) if task is not None]
+            for task in tasks:
+                task.cancel()
+            if tasks:
+                # wait() does not raise the tasks' CancelledError.
+                await asyncio.wait(tasks)
+            if sender is not None:
+                await sender.aclose()
             if created_redis is not None:
                 await created_redis.aclose()
             await engine.dispose()
 
     app = FastAPI(
         title="Open Dong API",
-        version="0.4.0",
+        version="0.5.0",
         lifespan=lifespan,
         docs_url="/docs" if settings.debug else None,
         redoc_url="/redoc" if settings.debug else None,
@@ -122,6 +146,7 @@ def create_app(
     install_error_handlers(app)
     app.include_router(auth_routes.router)
     app.include_router(me_routes.router)
+    app.include_router(push_routes.router)
     app.include_router(group_routes.router)
     app.include_router(event_routes.router)
     app.include_router(expense_routes.router)

@@ -751,7 +751,7 @@ wheels = [
 
 [[package]]
 name = "opendong-server"
-version = "0.4.0"
+version = "0.5.0"
 source = { virtual = "." }
 dependencies = [
     { name = "alembic" },
@@ -759,8 +759,10 @@ dependencies = [
     { name = "argon2-cffi" },
     { name = "asyncpg" },
     { name = "boto3" },
+    { name = "cryptography" },
     { name = "email-validator" },
     { name = "fastapi" },
+    { name = "httpx" },
     { name = "phonenumbers" },
     { name = "pillow" },
     { name = "pydantic-settings" },
@@ -778,7 +780,6 @@ dependencies = [
 dev = [
     { name = "bandit" },
     { name = "fakeredis", extra = ["lua"] },
-    { name = "httpx" },
     { name = "openapi-spec-validator" },
     { name = "pip-audit" },
     { name = "pytest" },
@@ -794,8 +795,10 @@ requires-dist = [
     { name = "argon2-cffi", specifier = ">=25.1.0" },
     { name = "asyncpg", specifier = ">=0.29" },
     { name = "boto3", specifier = ">=1.36" },
+    { name = "cryptography", specifier = ">=45" },
     { name = "email-validator", specifier = ">=2.4.0" },
     { name = "fastapi", specifier = ">=0.115" },
+    { name = "httpx", specifier = ">=0.27" },
     { name = "phonenumbers", specifier = ">=9.0.44" },
     { name = "pillow", specifier = ">=11" },
     { name = "pydantic-settings", specifier = ">=2.4" },
@@ -813,7 +816,6 @@ requires-dist = [
 dev = [
     { name = "bandit", specifier = ">=1.7" },
     { name = "fakeredis", extras = ["lua"], specifier = ">=2.41.0" },
-    { name = "httpx", specifier = ">=0.27" },
     { name = "openapi-spec-validator", specifier = ">=0.7" },
     { name = "pip-audit", specifier = ">=2.7" },
     { name = "pytest", specifier = ">=8" },

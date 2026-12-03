@@ -39,6 +39,7 @@ from app.events.validation import (
 from app.groups.membership import Roster, locked_roster, not_found, read_roster
 from app.groups.service import Membership, invalid_person, limit_reached, not_admin
 from app.ledger import dong
+from app.push.notices import PushNotices
 
 logger = logging.getLogger("opendong.events")
 
@@ -260,9 +261,15 @@ async def _write_attendees(
 
 
 class EventService:
-    def __init__(self, auth: AuthService, clock: Clock = system_clock) -> None:
+    def __init__(
+        self,
+        auth: AuthService,
+        clock: Clock = system_clock,
+        notices: PushNotices | None = None,
+    ) -> None:
         self.auth = auth
         self.clock = clock
+        self.notices = notices or PushNotices()
 
     # ------------------------------------------------------------------ helpers
     @asynccontextmanager
@@ -520,6 +527,7 @@ class EventService:
                 await self._attendees(event.s, event.id),
                 await self._guests(event.s, event.id),
             )
+            await self.notices.event_finalized(event.s, event.id)
             return await self._detail(event.s, event.roster, event.id)
 
     async def reopen(self, member: Membership, event_id: uuid.UUID) -> dict[str, Any] | None:

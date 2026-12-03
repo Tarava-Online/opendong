@@ -78,6 +78,7 @@ Every value comes from an environment variable, or from a file named by `<VARIAB
 | `OPENDONG_S3_SECRET_KEY` | yes | secret key; normally `OPENDONG_S3_SECRET_KEY_FILE=<path>` |
 | `OPENDONG_INVITE_CODE_KEY` | yes | secret of at least 32 bytes (`openssl rand -hex 32`) that keys the stored invite codes; normally `OPENDONG_INVITE_CODE_KEY_FILE=<path>`. Changing it voids every outstanding invite code |
 | `OPENDONG_OBJECT_SWEEP_INTERVAL_SECONDS` | no | how often queued object deletions are retried (default `300`, 1 to 86400) |
+| `OPENDONG_PUSH_ALLOWED_ORIGINS` | no | comma-separated `https` origins of the UnifiedPush servers the API may call, e.g. `https://push.example.org`; empty (default) means push is off (see Push notifications) |
 | `OPENDONG_ENV_FILE` | no | path of a dotenv file to load |
 | `OPENDONG_<NAME>_FILE` | no | read `OPENDONG_<NAME>` from this file instead |
 
@@ -238,6 +239,22 @@ under the `groups` tag.
 - Invite codes are shown once and stored as HMAC-SHA256 under `OPENDONG_INVITE_CODE_KEY`.
 - Leaving or removal sets `left_at`; when the last member goes, the group's invites are revoked.
   Deleting an account leaves every group and promotes the longest-standing member where needed.
+
+## Push notifications
+
+Design: [ADR-0008](../docs/adr/0008-push-notifications.md); migration `0016_push`.
+
+- Each entry of `OPENDONG_PUSH_ALLOWED_ORIGINS` is `https://host` or `https://host:port`,
+  lowercase, without a path or a trailing slash or dot. Anything else stops the start. An
+  endpoint is accepted, and later called, only as `<origin>/<token>` or `<origin>/<token>?up=1`.
+- With at least one origin, every API process runs a sender that takes queued notices every 5
+  seconds. It sends a kind and two ids, encrypted for the device (RFC 8291). Removing an origin
+  stops delivery to it.
+- The sender ignores proxy environment variables and follows no redirect, so the API needs a
+  direct route to the listed origins.
+- Subscribing is limited to 20 per user per hour (503 if Redis is down). Endpoints and keys are
+  not logged, returned or exported.
+- A user keeps at most 10 subscribed devices, the newest.
 
 ## Run
 
