@@ -36,7 +36,7 @@ String fileSizeText(AppLocalizations l10n, int bytes) {
 }
 
 /// Keeps a name of the other direction from reordering the line around it.
-String _isolated(String text) => '⁨$text⁩';
+String _isolated(String text) => '\u2068$text\u2069';
 
 /// The shared files of one event (ADR-0009). Lists metadata only: a file is
 /// downloaded when it is tapped, never before.
