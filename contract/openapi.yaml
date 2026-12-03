@@ -2291,6 +2291,116 @@ paths:
         "403": { $ref: "#/components/responses/LedgerForbidden" }
         "404": { $ref: "#/components/responses/GroupNotFound" }
         "409": { $ref: "#/components/responses/LedgerConflict" }
+  /v1/groups/{group_id}/transfers/{transfer_id}/receipt:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/TransferId"
+    get:
+      operationId: transferReceiptGet
+      tags: [ledger]
+      x-opendong-since: "0.5.1"
+      summary: The receipt photo of a transfer, with a fresh URL
+      description: |
+        For the sides only: `from_person_id`, `to_person_id` and the recorded
+        `custodian_person_id`. The current custodian who is not the recorded one reads the
+        transfer but not its photo. A transfer without a receipt, and a caller who is no side,
+        answer 404 `not_found`.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: The receipt.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TransferReceipt" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    post:
+      operationId: transferReceiptCreate
+      tags: [ledger]
+      x-opendong-since: "0.5.1"
+      summary: Add the receipt photo of a transfer (a side, while it is pending or confirmed)
+      description: |
+        JPEG, PNG or WebP, at most 5 MiB, detected from the content. The app downscales to a
+        longer side of 2048 px first. The server re-encodes to JPEG (longer side at most
+        2048 px, all metadata incl. EXIF/GPS removed) and stores it under a random key. A side
+        is `from_person_id`, `to_person_id` or the recorded `custodian_person_id`; others who
+        may read the transfer get 403 `not_transfer_side`, with or without a receipt on it. One receipt per transfer (409
+        `limit_reached`), none on a rejected or cancelled one (409 `not_editable`). Uploads
+        count with those of expense receipts, 30 per user per hour (429). Not idempotent: after
+        a lost answer read the transfer before retrying.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        "201":
+          description: Stored; the transfer.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Transfer" }
+        "400": { $ref: "#/components/responses/BadInput" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403":
+          description: "`not_transfer_side`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
+        "409":
+          description: "`not_editable` or `limit_reached`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "413":
+          description: "`too_large`: more than 5 MiB."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/groups/{group_id}/transfers/{transfer_id}/receipt/{receipt_id}:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/TransferId"
+      - $ref: "#/components/parameters/ReceiptId"
+    delete:
+      operationId: transferReceiptDelete
+      tags: [ledger]
+      x-opendong-since: "0.5.1"
+      summary: Remove the receipt photo (its uploader, while the transfer is pending)
+      description: |
+        Deletes the image. A receipt that is not (or no longer) on this transfer, and a caller
+        who is no side of it, answer 404 `not_found`; the other side's 403
+        `not_receipt_uploader`; after the transfer was
+        decided 409 `not_pending`.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: The transfer without a receipt.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Transfer" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403":
+          description: "`not_receipt_uploader`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
+        "409":
+          description: "`not_pending`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
   /v1/groups/{group_id}/debts:
     parameters:
       - $ref: "#/components/parameters/GroupId"
@@ -3461,7 +3571,7 @@ components:
         note: { $ref: "#/components/schemas/LedgerNote" }
     Transfer:
       type: object
-      required: [id, kind, from_person_id, to_person_id, custodian_person_id, amount, note, status, created_by_person_id, created_at, decided_at, can_confirm, can_cancel]
+      required: [id, kind, from_person_id, to_person_id, custodian_person_id, amount, note, status, created_by_person_id, created_at, decided_at, can_confirm, can_cancel, receipt_id, can_add_receipt, can_remove_receipt]
       properties:
         id: { type: string, format: uuid }
         kind: { $ref: "#/components/schemas/TransferKind" }
@@ -3476,6 +3586,29 @@ components:
         decided_at: { type: [string, "null"], format: date-time }
         can_confirm: { type: boolean, description: The caller may confirm or reject it now. }
         can_cancel: { type: boolean }
+        receipt_id:
+          type: [string, "null"]
+          format: uuid
+          description: >-
+            Its receipt photo, if any; read it with transferReceiptGet. Null also for a caller
+            who may read the transfer but is no side of it (a current custodian who is not the
+            recorded one). Since 0.5.1.
+        can_add_receipt: { type: boolean, description: The caller may add a receipt now. Since 0.5.1. }
+        can_remove_receipt: { type: boolean, description: The caller may remove the receipt now. Since 0.5.1. }
+    TransferReceipt:
+      type: object
+      required: [id, url, width, height, byte_size, uploaded_by_person_id, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        url:
+          type: string
+          format: uri
+          description: Presigned URL of the JPEG, valid at most 5 minutes; read the receipt again for a new one. Never stored by the app.
+        width: { type: integer }
+        height: { type: integer }
+        byte_size: { type: integer }
+        uploaded_by_person_id: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
     DebtCreate:
       type: object
       required: [id, debtor_person_id, creditor_person_id, amount]

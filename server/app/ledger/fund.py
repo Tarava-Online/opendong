@@ -49,8 +49,18 @@ _SELECT = (
     "SELECT t.id, t.kind, t.from_person_id, t.to_person_id, t.custodian_person_id, t.amount, "  # noqa: S608  # nosec B608
     "t.note, t.status, t.created_by_person_id, t.created_at, t.decided_at, "
     f"{CALLER_CONFIRMS} AS can_confirm, "
-    "t.status = 'pending' AND t.created_by_person_id = :me AS can_cancel "
-    "FROM ledger_transfers t JOIN groups g ON g.id = t.group_id WHERE t.group_id = :g "
+    "t.status = 'pending' AND t.created_by_person_id = :me AS can_cancel, "
+    # The receipt: what ledger_add_transfer_receipt and its removal would allow (0015).
+    # Row-level security joins it for a side only: to others the transfer has none.
+    "r.id AS receipt_id, "
+    "r.id IS NULL AND t.status IN ('pending', 'confirmed') AND COALESCE("
+    ":me IN (t.from_person_id, t.to_person_id, t.custodian_person_id), false) "
+    "AS can_add_receipt, "
+    "COALESCE(t.status = 'pending' AND r.uploaded_by_person_id = :me, false) "
+    "AS can_remove_receipt "
+    "FROM ledger_transfers t JOIN groups g ON g.id = t.group_id "
+    "LEFT JOIN transfer_receipts r ON r.group_id = t.group_id AND r.transfer_id = t.id "
+    "WHERE t.group_id = :g "
 )
 # Constants only: no caller input reaches the text.
 _TRANSFER = text(_SELECT + "AND t.id = :id")  # nosemgrep: avoid-sqlalchemy-text
@@ -127,9 +137,10 @@ class FundService:
             "overview": overview,
         }
 
-    async def _transfer(
+    async def read_transfer(
         self, s: AsyncSession, keys: Keys, transfer_id: uuid.UUID
     ) -> dict[str, Any]:
+        """The transfer as the caller may read it now, in their transaction."""
         row = (await s.execute(_TRANSFER, {**keys, "id": transfer_id})).mappings().first()
         if row is None:
             raise not_found()
@@ -192,7 +203,7 @@ class FundService:
         }
         async with self._me(member) as (s, keys):
             created = (await s.execute(_CREATE, params)).scalar_one()
-            return await self._transfer(s, keys, body.id), created
+            return await self.read_transfer(s, keys, body.id), created
 
     async def decide(
         self, member: Membership, transfer_id: uuid.UUID, action: str
@@ -200,4 +211,4 @@ class FundService:
         """``action``: confirm, reject or cancel."""
         async with self._me(member) as (s, keys):
             await s.execute(_DECIDE[action], {"id": transfer_id})
-            return await self._transfer(s, keys, transfer_id)
+            return await self.read_transfer(s, keys, transfer_id)

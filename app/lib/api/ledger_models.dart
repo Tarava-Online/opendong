@@ -356,6 +356,9 @@ class Transfer {
     required this.decidedAt,
     required this.canConfirm,
     required this.canCancel,
+    this.receiptId,
+    this.canAddReceipt = false,
+    this.canRemoveReceipt = false,
   });
 
   factory Transfer.fromJson(Map<String, Object?> json) => Transfer(
@@ -372,6 +375,10 @@ class Transfer {
     decidedAt: _instantOrNull(json['decided_at']),
     canConfirm: json['can_confirm']! as bool,
     canCancel: json['can_cancel']! as bool,
+    // Absent on a server from before transfer receipts (migration 0015).
+    receiptId: json['receipt_id'] as String?,
+    canAddReceipt: json['can_add_receipt'] as bool? ?? false,
+    canRemoveReceipt: json['can_remove_receipt'] as bool? ?? false,
   );
 
   final String id;
@@ -391,6 +398,22 @@ class Transfer {
   /// The caller may confirm or reject it now.
   final bool canConfirm;
   final bool canCancel;
+
+  /// Its receipt photo, if it has one the caller may see.
+  final String? receiptId;
+  final bool canAddReceipt;
+  final bool canRemoveReceipt;
+}
+
+/// `TransferReceipt`: the photo of a transfer behind a short-lived URL.
+class TransferReceipt {
+  const TransferReceipt({required this.id, required this.url});
+
+  factory TransferReceipt.fromJson(Map<String, Object?> json) =>
+      TransferReceipt(id: json['id']! as String, url: json['url']! as String);
+
+  final String id;
+  final String url;
 }
 
 /// One page of [Transfer]s.

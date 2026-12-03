@@ -110,6 +110,19 @@ class TransferOut(BaseModel):
     decided_at: datetime | None
     can_confirm: bool
     can_cancel: bool
+    receipt_id: uuid.UUID | None
+    can_add_receipt: bool
+    can_remove_receipt: bool
+
+
+class TransferReceiptOut(BaseModel):
+    id: uuid.UUID
+    url: str
+    width: int
+    height: int
+    byte_size: int
+    uploaded_by_person_id: uuid.UUID
+    created_at: datetime
 
 
 class DebtCreateIn(Strict):

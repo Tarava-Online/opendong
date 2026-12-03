@@ -14,6 +14,7 @@ from app.events.schemas import EventDetailOut
 from app.groups.routes import Member
 from app.ledger.debts import DebtService
 from app.ledger.fund import FundService
+from app.ledger.receipts import TransferReceiptService
 from app.ledger.schemas import (
     CustodianOfferIn,
     DebtCreateIn,
@@ -27,10 +28,12 @@ from app.ledger.schemas import (
     MySettlementOut,
     TransferCreateIn,
     TransferOut,
+    TransferReceiptOut,
 )
 from app.ledger.service import LedgerService
 from app.ledger.statement import Lang
 from app.ledger.statements import StatementService
+from app.me.upload import UPLOAD_BODY, read_upload
 
 router = APIRouter(prefix="/v1/groups/{group_id}", tags=["ledger"])
 
@@ -177,6 +180,49 @@ async def transfer_reject(transfer_id: uuid.UUID, svc: Funds, member: Member) ->
 )
 async def transfer_cancel(transfer_id: uuid.UUID, svc: Funds, member: Member) -> dict:
     return await svc.decide(member, transfer_id, "cancel")
+
+
+# ---------------------------------------------------------------- the receipt of a transfer
+def receipt_service(request: Request) -> TransferReceiptService:
+    return request.app.state.transfer_receipts
+
+
+Receipts = Annotated[TransferReceiptService, Depends(receipt_service)]
+
+
+@router.get(
+    "/transfers/{transfer_id}/receipt",
+    operation_id="transferReceiptGet",
+    response_model=TransferReceiptOut,
+)
+async def transfer_receipt_get(transfer_id: uuid.UUID, svc: Receipts, member: Member) -> dict:
+    return await svc.receipt(member, transfer_id)
+
+
+@router.post(
+    "/transfers/{transfer_id}/receipt",
+    operation_id="transferReceiptCreate",
+    status_code=201,
+    response_model=TransferOut,
+    openapi_extra=UPLOAD_BODY,
+)
+async def transfer_receipt_create(
+    request: Request, transfer_id: uuid.UUID, svc: Receipts, member: Member
+) -> dict:
+    # Rate limit and every check of the transfer before any of the body is read.
+    await svc.check_upload(member, transfer_id)
+    return await svc.add(member, transfer_id, await read_upload(request))
+
+
+@router.delete(
+    "/transfers/{transfer_id}/receipt/{receipt_id}",
+    operation_id="transferReceiptDelete",
+    response_model=TransferOut,
+)
+async def transfer_receipt_delete(
+    transfer_id: uuid.UUID, receipt_id: uuid.UUID, svc: Receipts, member: Member
+) -> dict:
+    return await svc.remove(member, transfer_id, receipt_id)
 
 
 # ---------------------------------------------------------------- personal debts

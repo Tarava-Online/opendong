@@ -222,9 +222,12 @@ class _ExpenseDetailScreenState extends ConsumerState<ExpenseDetailScreen> {
     Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (context) => ReceiptViewerScreen(
-          receipt: receipt,
+          url: receipt.url,
           caption: caption,
-          refresh: _refreshReceipts,
+          renew: () async => (await _refreshReceipts())
+              ?.where((r) => r.id == receipt.id)
+              .firstOrNull
+              ?.url,
         ),
       ),
     );

@@ -40,6 +40,8 @@ enum ApiErrorCode {
   invalidOrganizer('invalid_organizer'),
   invalidTransition('invalid_transition'),
   notEditable('not_editable'),
+  notTransferSide('not_transfer_side'),
+  notReceiptUploader('not_receipt_uploader'),
   eventNotStarted('event_not_started'),
   noAttendees('no_attendees'),
   wouldLoseAccess('would_lose_access'),

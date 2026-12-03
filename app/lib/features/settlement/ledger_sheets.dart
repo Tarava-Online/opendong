@@ -14,12 +14,14 @@ import '../../theme/app_icons.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
 import '../auth/auth_error_text.dart';
+import '../expenses/receipt_widgets.dart';
 import '../groups/group_services.dart';
 import '../groups/group_widgets.dart';
 import '../groups/permissions.dart';
 import '../profile/platform_services.dart';
 import '../profile/profile_widgets.dart';
 import 'settlement_format.dart';
+import 'transfer_receipt.dart';
 
 /// The longest note the contract accepts.
 const int kLedgerNoteMax = 120;
@@ -172,6 +174,11 @@ class _TransferSheetState extends ConsumerState<TransferSheet> {
   bool _locked = false;
   ApiException? _error;
 
+  /// The optional receipt photo, uploaded after the transfer is recorded.
+  Uint8List? _photo;
+  bool _picking = false;
+  bool _uploading = false;
+
   bool get _needsPick => widget.otherPersonId == null;
 
   bool _seeded = false;
@@ -232,26 +239,46 @@ class _TransferSheetState extends ConsumerState<TransferSheet> {
       TransferSheetKind.refund || TransferSheetKind.payout => (null, other),
     };
     final note = _note.text.trim();
+    // The sheet can be swiped away while a request runs; what follows must
+    // not need it.
+    final api = ref.read(ledgerApiProvider);
+    final container = ProviderScope.containerOf(context, listen: false);
+    final messenger = ScaffoldMessenger.of(context);
+    final photo = _photo;
     setState(() {
       _busy = true;
       _amountInvalid = false;
       _error = null;
     });
     try {
-      await ref
-          .read(ledgerApiProvider)
-          .createTransfer(
-            widget.groupId,
-            id: _id,
-            kind: _kind,
-            amount: amount,
-            fromPersonId: from,
-            toPersonId: to,
-            note: note.isEmpty ? null : note,
-          );
-      refreshLedger(ref.invalidate);
+      final transfer = await api.createTransfer(
+        widget.groupId,
+        id: _id,
+        kind: _kind,
+        amount: amount,
+        fromPersonId: from,
+        toPersonId: to,
+        note: note.isEmpty ? null : note,
+      );
+      var message = l10n.ledgerRecorded;
+      // A replayed create may already have it.
+      if (photo != null && transfer.receiptId == null) {
+        if (mounted) setState(() => _uploading = true);
+        try {
+          await api.addTransferReceipt(widget.groupId, transfer.id, photo);
+        } on ApiException {
+          // The money is recorded either way, and an upload is never repeated
+          // by itself: the answer may have been lost after it landed.
+          message = l10n.transferReceiptNotAttached;
+        }
+      }
+      refreshLedger(container.invalidate);
+      if (messenger.mounted) {
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text(message)));
+      }
       if (!mounted) return;
-      showMessage(context, l10n.ledgerRecorded);
       Navigator.of(context).pop(true);
     } on ApiException catch (e) {
       if (!mounted) return;
@@ -262,6 +289,17 @@ class _TransferSheetState extends ConsumerState<TransferSheet> {
         _locked = _outcomeUnknown(e);
       });
     }
+  }
+
+  Future<void> _pickPhoto() async {
+    if (_picking) return;
+    setState(() => _picking = true);
+    final bytes = await pickTransferReceipt(context, ref);
+    if (!mounted) return;
+    setState(() {
+      _picking = false;
+      if (bytes != null) _photo = bytes;
+    });
   }
 
   String _title(AppLocalizations l10n) => switch (widget.sheetKind) {
@@ -277,7 +315,14 @@ class _TransferSheetState extends ConsumerState<TransferSheet> {
   /// means an earlier try of this sheet did land.
   void _alreadyRecorded(ApiException e) {
     refreshLedger(ref.invalidate);
-    showApiError(context, e);
+    if (_photo == null) {
+      showApiError(context, e);
+    } else {
+      showMessage(
+        context,
+        AppLocalizations.of(context).transferReceiptNotAttached,
+      );
+    }
     Navigator.of(context).pop(true);
   }
 
@@ -303,6 +348,7 @@ class _TransferSheetState extends ConsumerState<TransferSheet> {
         widget.sheetKind == TransferSheetKind.pay ||
         widget.sheetKind == TransferSheetKind.deposit;
     return PopScope(
+      canPop: !_uploading,
       onPopInvokedWithResult: (didPop, _) => _onPop(didPop),
       child: SecureScreen(
       child: Padding(
@@ -369,6 +415,38 @@ class _TransferSheetState extends ConsumerState<TransferSheet> {
                   ],
                   decoration: InputDecoration(labelText: l10n.ledgerNoteLabel),
                 ),
+                if (_photo case final photo?)
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: ReceiptThumb.memory(
+                      bytes: photo,
+                      label: l10n.receiptTitle,
+                      onRemove: _busy
+                          ? null
+                          : () => setState(() => _photo = null),
+                    ),
+                  )
+                else
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: TextButton.icon(
+                      onPressed: _busy || _picking ? null : _pickPhoto,
+                      icon: const Icon(AppIcons.camera),
+                      label: Text(l10n.transferReceiptAdd),
+                    ),
+                  ),
+                Padding(
+                  padding: EdgeInsets.only(
+                    top: tokens.spaceXs,
+                    bottom: tokens.spaceSm,
+                  ),
+                  child: Text(
+                    l10n.transferReceiptHint,
+                    style: AppTypography.bodySm.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
                 if (_error case final error?)
                   Padding(
                     padding: EdgeInsets.only(bottom: tokens.spaceSm),
@@ -383,7 +461,7 @@ class _TransferSheetState extends ConsumerState<TransferSheet> {
                     child: Text(l10n.ledgerRetryLocked),
                   ),
                 FilledButton(
-                  onPressed: _busy ? null : _submit,
+                  onPressed: _busy || _picking ? null : _submit,
                   child: _busy
                       ? const SizedBox.square(
                           dimension: 20,

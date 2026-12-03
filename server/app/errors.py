@@ -66,6 +66,11 @@ CHECK_VIOLATIONS: dict[str, tuple[int, str]] = {
     "opendong_transfer_not_confirmer": (403, "not_confirmer"),
     "opendong_transfer_not_creator": (403, "not_creator"),
     "opendong_transfer_not_pending": (409, "not_pending"),
+    # 0015_transfer_receipts.
+    "opendong_transfer_receipt_party": (403, "not_transfer_side"),
+    "opendong_transfer_receipt_closed": (409, "not_editable"),
+    "opendong_transfer_receipt_limit": (409, "limit_reached"),
+    "opendong_transfer_receipt_uploader": (403, "not_receipt_uploader"),
     "opendong_no_custodian": (409, "no_custodian"),
     "opendong_fund_insufficient": (409, "fund_insufficient"),
     "opendong_pending_limit": (409, "limit_reached"),

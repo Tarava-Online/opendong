@@ -12,6 +12,7 @@ from sqlalchemy.exc import DBAPIError
 from app.db import make_engine, user_session
 from app.errors import CHECK_VIOLATIONS
 from app.storage.outbox import enqueue
+from tests import test_transfer_receipts as transfers
 from tests.conftest import DbEnv, admin_query, alembic_config
 from tests.events_helpers import FixedClock, World, make_world
 from tests.expenses_helpers import (
@@ -678,7 +679,7 @@ async def test_the_downgrade_is_refused_while_there_is_a_receipt(
     assert "cannot downgrade 0009_expense_receipts: expense_receipts is not empty" in message
     assert "Nothing was changed" in message
     # The head: the refusal also rolls back the downgrade of the later, empty migrations.
-    assert database[0] == [("0014_people_hardening",)]
+    assert database[0] == [("0015_transfer_receipts",)]
     assert await _database(db_env) == database
     assert await stored(db_env) == data and await queued(db_env) == []
     assert world.alice.api.store.objects == objects
@@ -721,7 +722,11 @@ async def test_an_empty_receipt_table_is_downgraded_and_nothing_gets_stuck(
 
 
 # Every column that points to a stored object; pending_object_deletes.key is the queue itself.
-STORED_KEYS = {("users", "avatar_key"), ("expense_receipts", "object_key")}
+STORED_KEYS = {
+    ("users", "avatar_key"),
+    ("expense_receipts", "object_key"),
+    ("transfer_receipts", "object_key"),
+}
 
 
 async def test_these_are_all_the_columns_that_store_an_object_key(db_env: DbEnv) -> None:
@@ -744,6 +749,8 @@ async def _referenced_keys(db_env: DbEnv, world: World, event: dict) -> dict:
         db_env.admin_url, "UPDATE users SET avatar_key = :k WHERE id = :u", k=avatar, u=world.bob.id
     )
     await world.alice.api.store.put(avatar, b"x", "image/jpeg")
+    paid = await transfers.payment(world.bob, world)
+    await transfers.attach(world.bob, world, paid)
     result = {}
     for table, column in sorted(STORED_KEYS):
         ((key,),) = await admin_query(

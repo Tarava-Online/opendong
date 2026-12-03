@@ -101,6 +101,9 @@ Map<String, Object?> transferJson({
   String? decidedAt,
   bool canConfirm = false,
   bool canCancel = true,
+  String? receiptId,
+  bool canAddReceipt = false,
+  bool canRemoveReceipt = false,
 }) => {
   'id': id,
   'kind': kind,
@@ -115,6 +118,9 @@ Map<String, Object?> transferJson({
   'decided_at': decidedAt,
   'can_confirm': canConfirm,
   'can_cancel': canCancel,
+  'receipt_id': receiptId,
+  'can_add_receipt': canAddReceipt,
+  'can_remove_receipt': canRemoveReceipt,
 };
 
 Map<String, Object?> debtJson({

@@ -431,26 +431,7 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
 
   Future<void> _addReceipt() async {
     final l10n = AppLocalizations.of(context);
-    final source = await showModalBottomSheet<PhotoSource>(
-      context: context,
-      builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(AppIcons.gallery),
-              title: Text(l10n.chooseFromGallery),
-              onTap: () => Navigator.of(context).pop(PhotoSource.gallery),
-            ),
-            ListTile(
-              leading: const Icon(AppIcons.camera),
-              title: Text(l10n.takePhoto),
-              onTap: () => Navigator.of(context).pop(PhotoSource.camera),
-            ),
-          ],
-        ),
-      ),
-    );
+    final source = await choosePhotoSource(context);
     if (source == null || !mounted || _picking) return;
     final pick = ref.read(pickPhotoProvider);
     final prepare = ref.read(prepareReceiptProvider);

@@ -428,7 +428,10 @@ async def test_the_inputs_are_apply_pending(
     rng = random.Random(13)  # noqa: S311 - repeatable test data
     changed = 0
     for _ in range(25):
-        await wipe(db_env.admin_url, "TRUNCATE ledger_lines, ledger_entries, ledger_transfers")
+        await wipe(
+            db_env.admin_url,
+            "TRUNCATE ledger_lines, ledger_entries, transfer_receipts, ledger_transfers",
+        )
         for _ in range(rng.randint(1, 8)):
             a, b = rng.sample(MEMBERS, 2)
             amount = rng.randint(1, 20) * 5

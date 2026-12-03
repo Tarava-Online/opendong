@@ -78,6 +78,13 @@ async def _setup_roles(admin_url: str, owner_pw: str, app_pw: str) -> None:
 
 
 RESET_STATEMENTS = [
+    # 0015_transfer_receipts
+    "DROP TABLE IF EXISTS transfer_receipts CASCADE",
+    "DROP FUNCTION IF EXISTS transfer_receipts_stamp()",
+    "DROP FUNCTION IF EXISTS transfer_receipts_queue_object()",
+    "DROP FUNCTION IF EXISTS ledger_add_transfer_receipt(uuid, uuid, text, integer, integer, "
+    "integer)",
+    "DROP FUNCTION IF EXISTS ledger_remove_transfer_receipt(uuid, uuid)",
     # 0014_people_hardening
     "DROP FUNCTION IF EXISTS group_people_left_is_final() CASCADE",  # trigger on group_people
     # 0013_settlement_access
@@ -258,13 +265,13 @@ async def wipe(admin_url: str, statement: str) -> None:
 @pytest.fixture
 def no_receipts(db_env: DbEnv) -> None:
     """For tests that downgrade: 0009 refuses while a receipt exists, 0010 while the ledger
-    has a row, 0011 while the fund has one and 0012 while there is a debt, and earlier tests
-    leave some."""
+    has a row, 0011 while the fund has one, 0012 while there is a debt and 0015 while a
+    transfer has a receipt, and earlier tests leave some."""
     asyncio.run(
         wipe(
             db_env.admin_url,
             "TRUNCATE expense_receipts, event_guest_dues, ledger_lines, ledger_entries, "
-            "ledger_transfers, fund_custodian_offers, ledger_debts",
+            "ledger_transfers, fund_custodian_offers, ledger_debts, transfer_receipts",
         )
     )
 

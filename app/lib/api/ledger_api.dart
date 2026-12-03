@@ -159,6 +159,43 @@ class LedgerApi {
   Future<Transfer> cancelTransfer(String groupId, String transferId) =>
       _transfer(groupId, transferId, 'cancel');
 
+  /// The receipt of a transfer with a fresh URL; `not_found` when it has none.
+  Future<TransferReceipt> transferReceipt(String groupId, String transferId) =>
+      _object(
+        'GET',
+        _receipt(groupId, transferId),
+        TransferReceipt.fromJson,
+      );
+
+  /// Not idempotent: after a lost answer read the transfer before retrying.
+  /// The file name is a fixed one and says nothing about the original file.
+  Future<Transfer> addTransferReceipt(
+    String groupId,
+    String transferId,
+    Uint8List bytes,
+  ) => _guard(() async {
+    final response = await _dio.post<Object?>(
+      _receipt(groupId, transferId),
+      data: FormData.fromMap({
+        'file': MultipartFile.fromBytes(bytes, filename: 'receipt'),
+      }),
+      options: Options(sendTimeout: const Duration(minutes: 2)),
+    );
+    return Transfer.fromJson(
+      Map<String, Object?>.from(_decode(response.data)! as Map),
+    );
+  });
+
+  Future<Transfer> deleteTransferReceipt(
+    String groupId,
+    String transferId,
+    String receiptId,
+  ) => _object(
+    'DELETE',
+    '${_receipt(groupId, transferId)}/${Uri.encodeComponent(receiptId)}',
+    Transfer.fromJson,
+  );
+
   /// Personal debts where the caller is debtor or creditor, newest first.
   Future<DebtPage> debts(
     String groupId, {
@@ -259,6 +296,9 @@ class LedgerApi {
       '/v1/groups/${Uri.encodeComponent(groupId)}';
 
   static String _fund(String groupId) => '${_group(groupId)}/fund';
+
+  static String _receipt(String groupId, String transferId) =>
+      '${_group(groupId)}/transfers/${Uri.encodeComponent(transferId)}/receipt';
 
   static String _event(String groupId, String eventId) =>
       '${_group(groupId)}/events/${Uri.encodeComponent(eventId)}';
