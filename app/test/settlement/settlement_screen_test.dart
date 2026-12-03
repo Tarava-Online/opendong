@@ -85,8 +85,9 @@ class _Server {
             : jsonBody(
                 200,
                 entries,
+                // No header on the last page, as the server does.
                 headers: {
-                  'next-cursor': [?entriesNext],
+                  if (entriesNext case final next?) 'next-cursor': [next],
                 },
               ),
       _ => errorBody(500, 'unexpected $key'),
