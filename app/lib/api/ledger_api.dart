@@ -38,6 +38,42 @@ class LedgerApi {
     );
   });
 
+  /// The caller's own statement as a PDF. It holds names and amounts: never log
+  /// or keep it.
+  Future<Uint8List> myStatement(String groupId, {required String lang}) =>
+      _pdf('${_group(groupId)}/ledger/me/statement', lang);
+
+  /// The fund statement as a PDF, for the current custodian only (403
+  /// `not_custodian` for anyone else).
+  Future<Uint8List> fundStatement(String groupId, {required String lang}) =>
+      _pdf('${_group(groupId)}/fund/statement', lang);
+
+  Future<Uint8List> _pdf(String path, String lang) => _guard(() async {
+    try {
+      final response = await _dio.request<List<int>>(
+        path,
+        queryParameters: {'lang': lang},
+        options: Options(method: 'GET', responseType: ResponseType.bytes),
+      );
+      final bytes = response.data;
+      if (bytes == null || bytes.isEmpty) {
+        throw const ApiException(ApiErrorCode.unknown);
+      }
+      return Uint8List.fromList(bytes);
+    } on DioException catch (e) {
+      // An error body is JSON, but arrives as bytes here.
+      final raw = e.response?.data;
+      if (raw is List<int> && raw.isNotEmpty) {
+        try {
+          e.response!.data = jsonDecode(utf8.decode(raw));
+        } on FormatException {
+          // Not JSON: the status alone decides.
+        }
+      }
+      rethrow;
+    }
+  });
+
   /// The suggested transfers that concern the caller.
   Future<MySettlement> settlement(String groupId) => _object(
     'GET',

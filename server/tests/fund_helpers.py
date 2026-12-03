@@ -21,6 +21,7 @@ CANCEL = "SELECT ledger_cancel_transfer(:id)"
 # cases are in test_fund_api.py.
 FUND_ROUTES = {
     "fundGet": ("GET", "/fund"),
+    "fundStatementGet": ("GET", "/fund/statement"),
     "custodianOfferPut": ("PUT", "/fund/custodian-offer"),
     "custodianOfferDelete": ("DELETE", "/fund/custodian-offer"),
     "custodianOfferAccept": ("POST", "/fund/custodian-offer/accept"),

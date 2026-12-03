@@ -168,13 +168,14 @@ List<Override> fakeBackendOverrides(
   MemoryKeyValueStore? kv,
   bool liveGroups = false,
   MapTileCache? mapCache,
+  GroupsController Function()? groups,
 }) => [
   mapTileCacheProvider.overrideWithValue(mapCache ?? FakeMapTileCache()),
   secureKeyValueStoreProvider.overrideWithValue(kv ?? MemoryKeyValueStore()),
   dioProvider.overrideWithValue(fakeDio(adapter)),
   deviceNameProvider.overrideWithValue(() async => 'Pixel Test'),
   if (!liveGroups) ...[
-    groupsControllerProvider.overrideWith(FixedGroupsController.new),
+    groupsControllerProvider.overrideWith(groups ?? FixedGroupsController.new),
     eventListProvider.overrideWith(EmptyEventListController.new),
   ],
 ];

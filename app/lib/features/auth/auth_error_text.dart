@@ -149,6 +149,10 @@ String authErrorText(AppLocalizations l10n, ApiException e) {
       return l10n.errorNotFinalized;
     case ApiErrorCode.openBalance:
       return l10n.errorOpenBalance;
+    case ApiErrorCode.pushDisabled:
+      return l10n.pushUnavailable;
+    case ApiErrorCode.invalidPushEndpoint:
+      return l10n.errorInvalidPushEndpoint;
     case ApiErrorCode.validation:
       return l10n.errorValidation;
     case ApiErrorCode.unknown:

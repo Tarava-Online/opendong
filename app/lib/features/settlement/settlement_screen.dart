@@ -1,19 +1,26 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../api/api_error.dart';
+import '../../api/event_models.dart';
 import '../../api/group_models.dart';
+import '../../api/ledger_api.dart';
 import '../../api/ledger_models.dart';
 import '../../core/formatting.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../../groups/group_providers.dart';
 import '../../ledger/ledger_providers.dart';
+import '../../router/app_router.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
 import '../auth/auth_error_text.dart';
 import '../expenses/expense_format.dart';
 import '../groups/group_widgets.dart';
+import '../profile/platform_services.dart';
 import '../profile/profile_widgets.dart';
 import 'ledger_sheets.dart';
 import 'settlement_format.dart';
@@ -60,6 +67,7 @@ class SettlementScreen extends ConsumerWidget {
                     if (people != null) ...[
                       FundCard(group: group, people: people),
                       SizedBox(height: tokens.spaceLg),
+                      const UnfinalizedEventsHint(),
                       SuggestionsSection(group: group, people: people),
                       SizedBox(height: tokens.spaceLg),
                       PendingSection(group: group, people: people),
@@ -114,16 +122,14 @@ class _SectionError extends StatelessWidget {
 }
 
 class _SectionTitle extends StatelessWidget {
-  const _SectionTitle(this.text, {this.trailing});
+  const _SectionTitle(this.text);
 
   final String text;
-  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) => Row(
     children: [
       Expanded(child: Text(text, style: AppTypography.headlineMd)),
-      ?trailing,
     ],
   );
 }
@@ -188,6 +194,12 @@ class BalanceCard extends ConsumerWidget {
                         : scheme.error,
                   ),
                 ),
+                SizedBox(height: tokens.spaceXs),
+                _StatementButton(
+                  label: l10n.statementDownload,
+                  fileStem: 'dongino-statement',
+                  fetch: (api, lang) => api.myStatement(group.id, lang: lang),
+                ),
                 if (mine.waitingForMe > 0) ...[
                   SizedBox(height: tokens.spaceSm),
                   Pill(
@@ -243,7 +255,51 @@ class FundCard extends ConsumerWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(l10n.fundTitle, style: AppTypography.headlineMd),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          l10n.fundTitle,
+                          style: AppTypography.headlineMd,
+                        ),
+                      ),
+                      // Answer to an offer of the custodian role: two small
+                      // icons opposite the title.
+                      if (offered == me) ...[
+                        IconButton.filled(
+                          tooltip: l10n.fundOfferAccept,
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => runLedgerAction(
+                            context,
+                            ref,
+                            () => api.acceptCustodianOffer(group.id),
+                          ),
+                          icon: const Icon(AppIcons.check),
+                        ),
+                        IconButton.outlined(
+                          tooltip: l10n.fundOfferDecline,
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => runLedgerAction(
+                            context,
+                            ref,
+                            () => api.deleteCustodianOffer(group.id),
+                          ),
+                          icon: const Icon(AppIcons.close),
+                        ),
+                      ],
+                      if (group.isAdmin && offered != null && offered != me)
+                        IconButton.outlined(
+                          tooltip: l10n.fundOfferWithdraw,
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => runLedgerAction(
+                            context,
+                            ref,
+                            () => api.deleteCustodianOffer(group.id),
+                          ),
+                          icon: const Icon(AppIcons.close),
+                        ),
+                    ],
+                  ),
                   SizedBox(height: tokens.spaceXs),
                   Text(
                     l10n.fundMyDeposit(moneyText(l10n, data.myDeposit)),
@@ -272,13 +328,28 @@ class FundCard extends ConsumerWidget {
                       style: AppTypography.labelLg,
                     ),
                   ],
+                  if (isCustodian && data.overview != null) ...[
+                    SizedBox(height: tokens.spaceSm),
+                    Text(
+                      l10n.fundDepositsTitle,
+                      style: AppTypography.labelLg,
+                    ),
+                    for (final deposit in data.overview!.deposits)
+                      Text(
+                        '${names.name(deposit.personId)}: '
+                        '${moneyText(l10n, deposit.deposit)}',
+                        style: AppTypography.bodyMd,
+                      ),
+                  ],
                   SizedBox(height: tokens.spaceSm),
-                  Wrap(
-                    spacing: tokens.spaceSm,
-                    runSpacing: tokens.spaceSm,
+                  // One row: the buttons share the width and shrink their
+                  // short labels instead of wrapping to a second line.
+                  Row(
                     children: [
                       if (hasCustodian && !isCustodian)
-                        FilledButton(
+                        _FundAction(
+                          filled: true,
+                          label: l10n.fundAddDeposit,
                           onPressed: () => _sheet(
                             context,
                             TransferSheet(
@@ -290,10 +361,10 @@ class FundCard extends ConsumerWidget {
                               account: data.custodianAccount,
                             ),
                           ),
-                          child: Text(l10n.fundAddDeposit),
                         ),
                       if (isCustodian) ...[
-                        OutlinedButton(
+                        _FundAction(
+                          label: l10n.fundRecordDeposit,
                           onPressed: () => _sheet(
                             context,
                             TransferSheet(
@@ -303,9 +374,9 @@ class FundCard extends ConsumerWidget {
                               people: people,
                             ),
                           ),
-                          child: Text(l10n.fundRecordDeposit),
                         ),
-                        OutlinedButton(
+                        _FundAction(
+                          label: l10n.fundRefund,
                           onPressed: () => _sheet(
                             context,
                             TransferSheet(
@@ -315,38 +386,11 @@ class FundCard extends ConsumerWidget {
                               people: people,
                             ),
                           ),
-                          child: Text(l10n.fundRefund),
                         ),
                       ],
-                      if (offered == me)
-                        FilledButton(
-                          onPressed: () => runLedgerAction(
-                            context,
-                            ref,
-                            () => api.acceptCustodianOffer(group.id),
-                          ),
-                          child: Text(l10n.fundOfferAccept),
-                        ),
-                      if (offered == me)
-                        OutlinedButton(
-                          onPressed: () => runLedgerAction(
-                            context,
-                            ref,
-                            () => api.deleteCustodianOffer(group.id),
-                          ),
-                          child: Text(l10n.fundOfferDecline),
-                        ),
-                      if (group.isAdmin && offered != null && offered != me)
-                        OutlinedButton(
-                          onPressed: () => runLedgerAction(
-                            context,
-                            ref,
-                            () => api.deleteCustodianOffer(group.id),
-                          ),
-                          child: Text(l10n.fundOfferWithdraw),
-                        ),
                       if (group.isAdmin && hasCustodian && offered == null)
-                        OutlinedButton(
+                        _FundAction(
+                          label: l10n.fundOfferCreate,
                           onPressed: () async {
                             final person = await pickCustodianCandidate(
                               context,
@@ -360,15 +404,113 @@ class FundCard extends ConsumerWidget {
                               () => api.offerCustodian(group.id, person),
                             );
                           },
-                          child: Text(l10n.fundOfferCreate),
                         ),
                     ],
                   ),
+                  if (isCustodian)
+                    _StatementButton(
+                      label: l10n.fundStatementDownload,
+                      fileStem: 'dongino-fund-statement',
+                      fetch: (api, lang) =>
+                          api.fundStatement(group.id, lang: lang),
+                    ),
                 ],
               ),
             );
           },
         ),
+      ),
+    );
+  }
+}
+
+/// Downloads a statement and hands it to the "save as" screen. The bytes stay
+/// in memory: nothing is written anywhere the user did not choose.
+class _StatementButton extends ConsumerStatefulWidget {
+  const _StatementButton({
+    required this.label,
+    required this.fileStem,
+    required this.fetch,
+  });
+
+  final String label;
+  final String fileStem;
+  final Future<Uint8List> Function(LedgerApi api, String lang) fetch;
+
+  @override
+  ConsumerState<_StatementButton> createState() => _StatementButtonState();
+}
+
+class _StatementButtonState extends ConsumerState<_StatementButton> {
+  bool _busy = false;
+
+  Future<void> _download() async {
+    if (_busy) return;
+    final l10n = AppLocalizations.of(context);
+    final api = ref.read(ledgerApiProvider);
+    final save = ref.read(saveFileProvider);
+    final now = DateTime.now();
+    String two(int n) => n.toString().padLeft(2, '0');
+    final name =
+        '${widget.fileStem}-${now.year}-${two(now.month)}-${two(now.day)}.pdf';
+    setState(() => _busy = true);
+    try {
+      final bytes = await widget.fetch(api, l10n.localeName);
+      if (!mounted) return;
+      final saved = await save(name, bytes);
+      if (saved && mounted) showMessage(context, l10n.statementSaved);
+    } on ApiException catch (e) {
+      if (mounted) showApiError(context, e);
+    } on Exception {
+      // The save screen or the chosen storage failed.
+      if (mounted) showMessage(context, l10n.statementSaveFailed);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Align(
+    alignment: AlignmentDirectional.centerStart,
+    child: TextButton.icon(
+      onPressed: _busy ? null : _download,
+      icon: const Icon(AppIcons.download),
+      label: Text(widget.label),
+    ),
+  );
+}
+
+/// A compact action of the fund card. Equal width, one line, so that up to
+/// three of them fit in a row.
+class _FundAction extends StatelessWidget {
+  const _FundAction({
+    required this.label,
+    required this.onPressed,
+    this.filled = false,
+  });
+
+  final String label;
+  final VoidCallback onPressed;
+  final bool filled;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<AppTokens>()!;
+    const style = ButtonStyle(
+      visualDensity: VisualDensity.compact,
+      minimumSize: WidgetStatePropertyAll(Size(0, 40)),
+      padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 8)),
+    );
+    final text = FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Text(label, maxLines: 1, softWrap: false),
+    );
+    return Expanded(
+      child: Padding(
+        padding: EdgeInsetsDirectional.only(end: tokens.spaceSm),
+        child: filled
+            ? FilledButton(style: style, onPressed: onPressed, child: text)
+            : OutlinedButton(style: style, onPressed: onPressed, child: text),
       ),
     );
   }
@@ -381,6 +523,54 @@ Future<void> _sheet(BuildContext context, Widget child) =>
       useSafeArea: true,
       builder: (context) => child,
     );
+
+/// Events that are not finalized yet: why a share is not in the suggestions.
+/// Nothing shows while there are none, or when the list cannot be loaded.
+class UnfinalizedEventsHint extends ConsumerWidget {
+  const UnfinalizedEventsHint({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final events = ref.watch(unfinalizedEventsProvider).value;
+    if (events == null || events.isEmpty) return const SizedBox.shrink();
+    final l10n = AppLocalizations.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final tokens = Theme.of(context).extension<AppTokens>()!;
+    return Padding(
+      padding: EdgeInsets.only(bottom: tokens.spaceLg),
+      child: Card(
+        color: scheme.surfaceContainerHighest,
+        child: Padding(
+          padding: EdgeInsets.all(tokens.spaceLg),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                l10n.settlementUnfinalizedTitle,
+                style: AppTypography.titleMd,
+              ),
+              SizedBox(height: tokens.spaceXs),
+              Text(
+                l10n.settlementUnfinalizedNote,
+                style: AppTypography.bodySm.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              for (final EventSummary event in events.take(3))
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  title: Text(event.name),
+                  trailing: const Icon(AppIcons.chevron),
+                  onTap: () => context.push(AppRoutes.event(event.id)),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 /// The suggested transfers that concern the caller.
 class SuggestionsSection extends ConsumerWidget {
@@ -647,9 +837,10 @@ class DebtsSection extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _SectionTitle(
-          l10n.debtsTitle,
-          trailing: TextButton.icon(
+        _SectionTitle(l10n.debtsTitle),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: TextButton.icon(
             onPressed: () => _sheet(
               context,
               DebtSheet(groupId: group.id, myPersonId: me, people: people),
@@ -658,7 +849,7 @@ class DebtsSection extends ConsumerWidget {
             label: Text(l10n.debtAdd),
           ),
         ),
-        SizedBox(height: tokens.spaceSm),
+        SizedBox(height: tokens.spaceXs),
         debts.when(
           loading: () => const Center(child: CircularProgressIndicator()),
           error: (error, _) => _SectionError(

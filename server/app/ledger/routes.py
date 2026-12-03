@@ -31,6 +31,8 @@ from app.ledger.schemas import (
     TransferReceiptOut,
 )
 from app.ledger.service import LedgerService
+from app.ledger.statement import Lang
+from app.ledger.statements import StatementService
 from app.me.upload import UPLOAD_BODY, read_upload
 
 router = APIRouter(prefix="/v1/groups/{group_id}", tags=["ledger"])
@@ -269,3 +271,41 @@ async def debt_reject(debt_id: uuid.UUID, svc: Debts, member: Member) -> dict:
 @router.post("/debts/{debt_id}/cancel", operation_id="debtCancel", response_model=DebtOut)
 async def debt_cancel(debt_id: uuid.UUID, svc: Debts, member: Member) -> dict:
     return await svc.decide(member, debt_id, "cancel")
+
+
+# ---------------------------------------------------------------- statements (PDF)
+def statement_service(request: Request) -> StatementService:
+    return request.app.state.statements
+
+
+Statements = Annotated[StatementService, Depends(statement_service)]
+_PDF_HEADERS = {
+    "Cache-Control": "no-store",
+    "Content-Disposition": 'attachment; filename="statement.pdf"',
+}
+
+
+@router.get(
+    "/ledger/me/statement",
+    operation_id="myStatementGet",
+    response_class=Response,
+    responses={200: {"content": {"application/pdf": {}}}},
+)
+async def my_statement(
+    svc: Statements, member: Member, lang: Annotated[Lang, Query()] = "fa"
+) -> Response:
+    pdf = await svc.mine(member, lang)
+    return Response(pdf, media_type="application/pdf", headers=_PDF_HEADERS)
+
+
+@router.get(
+    "/fund/statement",
+    operation_id="fundStatementGet",
+    response_class=Response,
+    responses={200: {"content": {"application/pdf": {}}}},
+)
+async def fund_statement(
+    svc: Statements, member: Member, lang: Annotated[Lang, Query()] = "fa"
+) -> Response:
+    pdf = await svc.custodian(member, lang)
+    return Response(pdf, media_type="application/pdf", headers=_PDF_HEADERS)

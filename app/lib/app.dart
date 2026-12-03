@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'auth/auth_providers.dart';
 import 'expenses/receipt_services.dart';
 import 'l10n/gen/app_localizations.dart';
+import 'push/push_controller.dart';
+import 'push/push_opener.dart';
 import 'router/app_router.dart';
 import 'theme/app_theme.dart';
 
@@ -24,6 +26,10 @@ class DonginoApp extends ConsumerWidget {
         ..addPostFrameCallback((_) => clearImageMemory())
         ..ensureVisualUpdate();
     });
+    // Alive from the start: a new push endpoint and a tapped notification are
+    // handled whichever screen is open.
+    ref.listen(pushControllerProvider, (_, _) {});
+    ref.listen(pushOpenerProvider, (_, _) {});
     return MaterialApp.router(
       onGenerateTitle: (context) => AppLocalizations.of(context).appName,
       theme: AppTheme.light,

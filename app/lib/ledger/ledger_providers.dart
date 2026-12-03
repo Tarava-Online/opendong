@@ -2,10 +2,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show ProviderOrFamily;
 import 'package:uuid/uuid.dart';
 
+import '../api/event_models.dart';
 import '../api/group_models.dart';
 import '../api/ledger_api.dart';
 import '../api/ledger_models.dart';
 import '../auth/auth_providers.dart';
+import '../events/event_providers.dart';
 import '../groups/group_providers.dart';
 
 final ledgerApiProvider = Provider<LedgerApi>((ref) {
@@ -95,6 +97,22 @@ final eventDongProvider = FutureProvider.autoDispose.family<EventDong?, String>(
       _forCurrentGroup(ref, (api, g) => api.eventDong(g, eventId)),
 );
 
+/// Events that are under way or over but not finalized yet. Their shares are
+/// in no balance until the organizer finalizes them (ADR-0007), so the
+/// settlement tab points at them.
+final unfinalizedEventsProvider =
+    FutureProvider.autoDispose<List<EventSummary>>((ref) async {
+      ref.watch(authControllerProvider.select((auth) => auth.user?.id));
+      final groupId = ref.watch(currentGroupProvider.select((g) => g?.id));
+      if (groupId == null) return const [];
+      final page = await ref.watch(eventsApiProvider).events(
+        groupId,
+        phases: const [EventPhase.active, EventPhase.past],
+        limit: 10,
+      );
+      return page.events;
+    });
+
 /// What a money action (a payment, a deposit, a confirmation, a reopen)
 /// changes. Invalidate each with `ref.invalidate`.
 final List<ProviderOrFamily> ledgerProviders = [
@@ -106,6 +124,7 @@ final List<ProviderOrFamily> ledgerProviders = [
   pendingDebtsProvider,
   myEntriesProvider,
   eventDongProvider,
+  unfinalizedEventsProvider,
 ];
 
 /// Makes the id of a new transfer or debt: once per form, reused on a retry

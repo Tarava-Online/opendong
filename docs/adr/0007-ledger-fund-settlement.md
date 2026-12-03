@@ -405,6 +405,30 @@ idempotent by a client UUID as for expenses (200 on an exact replay by the same 
 (group, kind, amount, direction, status, times, and the note when the caller wrote it), for
 all their memberships, without any other person's id or name.
 
+### Statements
+
+Amended 2026-12-02 (owner decision, DONG-74). Two PDF downloads, drawn by the server
+(`app/ledger/statement.py`, reportlab with the Vazirmatn font and Arabic shaping, because the
+Dart `pdf` package could not be checked for Persian here). They read through the same services
+and policies as the lists, so no new privacy path exists:
+
+- `GET /v1/groups/{g}/ledger/me/statement?lang=fa|en`: the caller's own balance and deposit,
+  journal lines, transfers and personal debts, with the names of the people on them.
+- `GET /v1/groups/{g}/fund/statement?lang=fa|en`: the current custodian only (403
+  `not_custodian`, admins included). A summary sheet (cash, free cash, every person's deposit)
+  and one sheet per person with the deposits, refunds and payouts recorded under the custodian's
+  name. It has **no** balance, personal debt or payment between other members: the custodian
+  may not see those (table above). The owner asked for a custodian statement with everything;
+  this narrower form was chosen and approved the same day, and the full form stays rejected
+  unless the privacy text of the site changes first.
+
+Both refuse past 3,000 rows in all (409 `limit_reached`, checked before drawing), allow 5 a
+hour per user (429, like the data export), draw off the event loop and are sent with
+`Cache-Control: no-store`. A member's statement keeps only rows the caller is a side of: a
+custodian can read every fund transfer, but those are in the fund statement.
+Dates are Solar Hijri in `fa`. A preview of an event that is not finalized never enters a
+statement or the plan: the settlement tab only points at such events.
+
 ### Migrations
 
 | Migration | Content |

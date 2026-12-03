@@ -47,6 +47,9 @@ abstract final class AppIcons {
   /// `download`
   static const IconData download = IconData(0xf090, fontFamily: _family);
 
+  /// `notifications`
+  static const IconData notifications = IconData(0xe7f5, fontFamily: _family);
+
   /// `logout`
   static const IconData logout = IconData(0xe9ba, fontFamily: _family);
 
