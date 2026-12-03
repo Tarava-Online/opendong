@@ -351,7 +351,8 @@ class StatementService:
         budget = _Budget()
         transfers = await _all(lambda n, c: self.fund.transfers(member, None, n, c), budget)
         now = datetime.now(UTC)
-        deposits = {d["person_id"]: d["deposit"] for d in overview["deposits"]}
+        # From jsonb, so the ids are text; the rows of the transfers carry UUIDs.
+        deposits = {uuid.UUID(str(d["person_id"])): d["deposit"] for d in overview["deposits"]}
 
         def moved(row: dict[str, Any]) -> uuid.UUID | None:
             return row["from_person_id"] if row["kind"] == "deposit" else row["to_person_id"]

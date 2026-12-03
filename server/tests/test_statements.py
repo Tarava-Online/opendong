@@ -238,6 +238,10 @@ async def test_the_statements_print_the_names_of_the_people(
     summary, *sheets = seen
     people = {"Alice", "Bob", "Carol", "Dan"}
     assert {row[0] for row in summary.sections[0].rows} == people
+    # Each deposit stands beside the name of its owner.
+    held = dict(summary.sections[0].rows)
+    assert held["Bob"] == statements.money(5000, "en")
+    assert held["Alice"] == statements.money(0, "en")
     assert {sheet.heading for sheet in sheets} == {f"Fund: {name}" for name in people}
 
 
