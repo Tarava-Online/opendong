@@ -12,6 +12,7 @@ We use the format described by Michael Nygard: one short file per decision.
 | [0006](0006-expenses-receipts.md) | Expenses and receipts | Accepted; amended by 0007 | 2026-11-27 |
 | [0007](0007-ledger-fund-settlement.md) | Ledger, fund, dong engine and settlement | Accepted | 2026-11-28 |
 | [0008](0008-push-notifications.md) | Push notifications over UnifiedPush | Accepted; amended by 0013 | 2026-12-02 |
+| [0009](0009-event-shared-files.md) | Shared files of an event | Proposed | 2026-12-03 |
 | [0010](0010-chat-module.md) | Chat as a reusable module | Accepted | 2026-12-04 |
 | [0011](0011-paid-modules-bazaar.md) | Paid modules on Cafe Bazaar: purchases and entitlements | Proposed | 2026-12-05 |
 | [0012](0012-event-guest.md) | Event guest with an account: one event, no group membership | Proposed | 2026-12-06 |
