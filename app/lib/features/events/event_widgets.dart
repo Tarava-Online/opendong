@@ -63,6 +63,29 @@ class PhaseChip extends StatelessWidget {
   }
 }
 
+/// The rounded square with an icon in front of a card or list entry.
+class IconBadge extends StatelessWidget {
+  const IconBadge({required this.icon, super.key});
+
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final tokens = Theme.of(context).extension<AppTokens>()!;
+    return Container(
+      width: 40,
+      height: 40,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(tokens.radiusMd),
+      ),
+      child: Icon(icon, size: 22, color: scheme.primary),
+    );
+  }
+}
+
 /// An icon followed by a line of text.
 class IconLine extends StatelessWidget {
   const IconLine({required this.icon, required this.text, super.key});

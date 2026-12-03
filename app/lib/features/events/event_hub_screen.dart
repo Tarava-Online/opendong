@@ -418,7 +418,7 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
                     clipBehavior: Clip.antiAlias,
                     child: ListTile(
                       key: const Key('expenses-tile'),
-                      leading: const Icon(AppIcons.expenses),
+                      leading: const IconBadge(icon: AppIcons.expenses),
                       title: Text(l10n.expensesTile),
                       subtitle: switch (_expenseTotal) {
                         final total? => Text(
@@ -445,7 +445,7 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
                       clipBehavior: Clip.antiAlias,
                       child: ListTile(
                         enabled: false,
-                        leading: Icon(icon),
+                        leading: IconBadge(icon: icon),
                         title: Text(label),
                         subtitle: Text(l10n.comingSoon),
                       ),
@@ -611,7 +611,7 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               ColoredBox(
-                color: scheme.surfaceContainer,
+                color: scheme.surfaceContainerLow,
                 child: Padding(
                   padding: EdgeInsets.symmetric(
                     horizontal: tokens.spaceLg,

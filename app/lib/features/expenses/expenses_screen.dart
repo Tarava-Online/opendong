@@ -10,6 +10,7 @@ import '../../theme/app_icons.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
 import '../events/event_format.dart';
+import '../events/event_widgets.dart';
 import '../profile/platform_services.dart';
 import '../profile/profile_widgets.dart';
 import 'expense_detail_screen.dart';
@@ -188,6 +189,7 @@ class _ExpensesScreenState extends ConsumerState<ExpensesScreen> {
       clipBehavior: Clip.antiAlias,
       child: ListTile(
         key: Key('expense-${expense.id}'),
+        leading: const IconBadge(icon: AppIcons.expenses),
         title: Text(expense.title, style: AppTypography.titleMd),
         subtitle: Column(
           crossAxisAlignment: CrossAxisAlignment.start,

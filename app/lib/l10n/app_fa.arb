@@ -278,6 +278,8 @@
   "phaseCancelled": "لغوشده",
   "phaseFinalized": "نهایی‌شده",
   "phaseSettled": "تسویه‌شده",
+  "homeGreeting": "سلام {name}، خوش آمدی",
+  "@homeGreeting": {"placeholders": {"name": {"type": "String"}}},
   "attendeeCount": "{count} حاضر",
   "@attendeeCount": {"placeholders": {"count": {"type": "int", "format": "decimalPattern"}}},
 
