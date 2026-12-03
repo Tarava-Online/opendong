@@ -1,5 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Push notifications; asked only when the user turns them on. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <!-- "My location" on the map picker, only while it is open. Never in the background. -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>

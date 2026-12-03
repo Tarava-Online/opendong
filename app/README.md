@@ -49,6 +49,12 @@ The map picker asks for the location permission to move the map to the user (And
 own location service, no Google Play services). The position is not stored or sent to
 the Dongino server; the tile server still learns which area is then shown.
 
+Push notifications use [UnifiedPush](https://unifiedpush.org/), with no Google service:
+the phone needs a distributor app such as ntfy, set to a server the operator allows
+(see [ADR-0008](../docs/adr/0008-push-notifications.md)). The user turns them on per
+device in the profile screen, which also asks for the notification permission. The
+notification text is fixed and carries no content.
+
 An empty `API_BASE_URL` shows a "server not configured" banner in debug builds.
 Anything compiled into an APK can be read by whoever has the APK: never put a secret
 in the env file.
