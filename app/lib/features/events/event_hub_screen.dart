@@ -7,7 +7,6 @@ import '../../api/event_models.dart';
 import '../../api/expense_models.dart';
 import '../../api/events_api.dart';
 import '../../api/group_models.dart';
-import '../../core/jalali_format.dart';
 import '../../events/event_logic.dart';
 import '../../events/event_providers.dart';
 import '../../expenses/receipt_services.dart';
@@ -554,8 +553,8 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
     final editable = canEditParticipants(event);
     final frozen = event.isFrozen || event.attendees.any((a) => a.frozen);
     final weight =
-        event.attendees.fold(0, (sum, a) => sum + a.weightPermille) +
-        event.guests.fold(0, (sum, g) => sum + g.weightPermille);
+        event.attendees.fold<int>(0, (sum, a) => sum + a.weightPermille) +
+        event.guests.fold<int>(0, (sum, g) => sum + g.weightPermille);
     final note = AppTypography.bodySm.copyWith(color: scheme.onSurfaceVariant);
     return [
       PrivacyStrip(

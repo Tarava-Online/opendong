@@ -3,12 +3,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../api/event_models.dart';
 import '../../api/group_models.dart';
+import '../../core/jalali_format.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
 import '../../events/event_logic.dart';
-import '../expenses/expense_format.dart';
 import '../groups/group_widgets.dart';
 import 'event_format.dart';
 import 'event_widgets.dart';
