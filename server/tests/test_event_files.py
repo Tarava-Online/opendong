@@ -522,10 +522,7 @@ async def test_the_application_role_only_reads(
         assert (await s.execute(count)).scalar_one() == 0
     async with app_sessionmaker() as s, s.begin():  # empty settings match no row
         await s.execute(
-            text(
-                "SELECT set_config('app.user_id', '', true), "
-                "set_config('app.group_id', '', true)"
-            )
+            text("SELECT set_config('app.user_id', '', true), set_config('app.group_id', '', true)")
         )
         assert (await s.execute(count)).scalar_one() == 0
     row = {"g": world.group["id"], "e": event["id"], "me": world.pid["bob"], "size": 1}
