@@ -47,6 +47,9 @@
 Amended 2026-11-28 by [ADR-0007](0007-ledger-fund-settlement.md): a finalized event can be
 reopened; a `self` guest gets a guest due, not a ledger account; `settled` is unused in v1.
 
+Amended 2026-12-03 (DONG-86, migration `0017_event_cover`): an event has an optional cover
+image and the list carries a few more fields; see "Cover image and card fields" below.
+
 ## Context
 
 Epic E3 adds the event (a gathering or trip) to the group of ADR-0004. An event has a name,
@@ -295,6 +298,30 @@ effective bearer of an attending person, gets 404; (f) a finalized event does no
 the group's weights or bearers change, and its snapshot bearers keep seeing it.
 
 Amended 2026-11-26 (DONG-53): (c) to (f) restated for the new rule 3.
+
+### Cover image and card fields (DONG-86)
+
+**Cover.** `PUT` and `DELETE .../events/{event_id}/cover`. The organizer or an admin who sees
+the event writes it in every status but `cancelled` (409 `not_editable`), also after finalize;
+others who see it get 403 `not_admin`, everyone else 404. A cancelled event keeps its cover.
+The image is checked, re-encoded and stripped of metadata exactly as a receipt of
+[ADR-0006](0006-expenses-receipts.md), under the same upload limit.
+
+It lives in `event_covers` (one row per event, forced RLS), not in `events`, whose guard keeps a
+finalized event read-only. The policies are the write door; there is no definer function for
+it. The key is `event-covers/<random uuid>.jpg` (`CHECK` and `UNIQUE`). A trigger queues the key
+of every deleted row in `pending_object_deletes`, and the foreign key to `events` cascades, so
+every path that deletes an event (a deleted draft, and a draft that goes with its organizer on
+leave, removal or account deletion) queues it. `object_delete_pending` protects live keys.
+
+**Card fields.** The event summary and detail carry `cover_url` (signed, 300 s),
+`expense_total`, `weight_total_permille` (attendees and guests), `attendee_preview` (the first
+four) and `my_net` (finalized only: paid minus charged of the caller from the posted lines).
+They come from `app_event_cards()`, a `SECURITY DEFINER` function for up to 100 events that
+judges visibility once per event, like `app_event_counts()`; reading the same tables under the
+policies would judge it for every row of a page. It returns nothing for an event the caller
+cannot see, and of the ledger only the caller's own result. The downgrade of 0017 refuses while
+a cover exists.
 
 ## Consequences
 
