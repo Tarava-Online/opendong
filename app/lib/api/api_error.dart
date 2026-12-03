@@ -71,6 +71,8 @@ enum ApiErrorCode {
   guestDueReceived('guest_due_received'),
   notFinalized('not_finalized'),
   openBalance('open_balance'),
+  pushDisabled('push_disabled'),
+  invalidPushEndpoint('invalid_push_endpoint'),
 
   /// 422: the body did not match the schema (FastAPI `detail` list).
   validation('validation'),
@@ -118,7 +120,11 @@ class ApiException implements Exception {
     final data = response.data;
     var code = ApiErrorCode.unknown;
     if (status == 422) {
-      code = ApiErrorCode.validation;
+      // The one 422 with a code of its own (ADR-0008).
+      code =
+          data is Map && data['error'] == ApiErrorCode.invalidPushEndpoint.wire
+          ? ApiErrorCode.invalidPushEndpoint
+          : ApiErrorCode.validation;
     } else if (data is Map && data['error'] is String) {
       code = ApiErrorCode.fromWire(data['error']);
     }

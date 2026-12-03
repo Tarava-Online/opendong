@@ -1,7 +1,8 @@
 # Running your own Open Dong server
 
 `compose.yaml` runs one server: the API, PostgreSQL 16, Redis and a single-node Garage object
-store for profile photos and receipts. You bring a host with Docker Compose v2, a domain, an
+store for profile photos and receipts, plus an optional ntfy server for
+[push notifications](#push-notifications). You bring a host with Docker Compose v2, a domain, an
 HTTPS reverse proxy and an SMTP account. Every value specific to your server lives in two
 untracked places: `deploy/.env` (settings) and `deploy/secrets/` (one file per secret). The meaning of each
 `OPENDONG_*` variable is in [server/README.md](../server/README.md#configuration).
@@ -51,8 +52,63 @@ URLs, and the server uploads to it, so `OPENDONG_S3_ENDPOINT_URL` is that HTTPS 
   `X-Forwarded-For` (1 for one proxy, 2 for a CDN in front of it). Rate limits use that
   address.
 - Add HSTS at the proxy. The API sets its other security headers itself.
-- Only the proxy should reach ports 8000 and 3900: keep `BIND_ADDRESS=127.0.0.1`, or the
-  Docker bridge gateway if the proxy runs in a container.
+- Only the proxy should reach ports 8000 and 3900 (and 8090 with push): keep
+  `BIND_ADDRESS=127.0.0.1`, or the Docker bridge gateway if the proxy runs in a container.
+
+## Push notifications
+
+Push is off while `OPENDONG_PUSH_ALLOWED_ORIGINS` is empty. It uses UnifiedPush: each phone needs
+a distributor app such as [ntfy](https://ntfy.sh), and the API posts a short encrypted message to
+the address that app hands out. The API accepts and calls only addresses on the origins you list
+([ADR-0008](../docs/adr/0008-push-notifications.md)). It needs a server version that has push.
+
+To run your own ntfy next to the API:
+
+1. Publish a third HTTPS host, for example `push.example.org` → port 8090.
+2. Set these in `.env`. Both addresses are the same, without a path or trailing slash.
+   `COMPOSE_PROFILES` makes every later `docker compose` command include ntfy.
+
+   ```sh
+   NTFY_BASE_URL=https://push.example.org
+   OPENDONG_PUSH_ALLOWED_ORIGINS=https://push.example.org
+   COMPOSE_PROFILES=push
+   ```
+
+3. `docker compose up -d ntfy api`
+4. `curl -fsS https://push.example.org/v1/health` should report `"healthy":true`. The API
+   container must be able to reach this public address too.
+
+The proxy in front of ntfy:
+
+- must allow long-lived connections: pass WebSocket upgrades, do not buffer streaming responses,
+  and keep idle timeouts well above ntfy's 45 second keepalive (a few minutes);
+- must set `X-Forwarded-For` and be the only way to reach port 8090. Otherwise all clients share
+  one rate limit, or can pick their own address. With a second proxy or a CDN in front, also set
+  `NTFY_PROXY_TRUSTED_HOSTS` to its addresses on the `ntfy` service (in a
+  `compose.override.yaml`), or its address counts as the client's.
+
+On each phone, the user installs the ntfy app, sets its **default server** to your URL, and then
+turns notifications on in Open Dong.
+
+The bundled ntfy allows anonymous reading and writing of topics `up*` only, so anyone who finds
+it can use it for UnifiedPush. It has no web UI, sign-up, login or attachments. It keeps messages
+for 6 hours: a phone that is offline longer misses them. The per-address limits are in
+`compose.yaml`; the API sends everything from one address, so raise them if ntfy answers it with
+`429`. The `ntfydata` volume needs no backup.
+
+**The public server.** A user who changes nothing in the ntfy app gets an address on
+`https://ntfy.sh`, which your API refuses unless you list it:
+
+```sh
+OPENDONG_PUSH_ALLOWED_ORIGINS=https://push.example.org,https://ntfy.sh
+```
+
+Then those users receive notices too. Tell them that the public server sees when a notice is sent,
+the addresses that connect and the encrypted message, though not its content. Its own usage limits
+apply to your server. You can also list only `https://ntfy.sh` and run no ntfy yourself.
+
+To switch push off, empty `OPENDONG_PUSH_ALLOWED_ORIGINS` and remove `COMPOSE_PROFILES`, then run
+`docker compose up -d api` and `docker compose --profile push stop ntfy`.
 
 ## Backups
 

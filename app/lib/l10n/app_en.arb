@@ -603,5 +603,17 @@
   "fundStatementDownload": "Fund statement (PDF)",
   "statementSaved": "The statement was saved",
   "statementSaveFailed": "The file could not be saved; try again",
-  "fundDepositsTitle": "Deposit of each person"
+  "fundDepositsTitle": "Deposit of each person",
+  "pushSettingTitle": "Notifications on this device",
+  "pushSettingHint": "News about finalized events and payments, without names or amounts",
+  "pushUnavailable": "Notifications are not available on this server",
+  "pushStatusFailed": "Could not check notifications; tap to try again",
+  "pushPermissionDenied": "Notifications are not allowed; enable them in the phone settings",
+  "pushNoDistributor": "Notifications need a UnifiedPush distributor app. Install ntfy, set its server to the address below and turn this on again:\n{servers}",
+  "pushWrongServer": "The distributor app uses a server that is not allowed. Set its server (for example in ntfy) to one of these and turn this on again:\n{servers}",
+  "pushRegistrationFailed": "The distributor app did not register this device; try again",
+  "pushPickDistributor": "Choose the app that delivers notifications",
+  "pushChannelName": "Dongino news",
+  "pushNotificationBody": "You have something new in Dongino",
+  "errorInvalidPushEndpoint": "The notification server of the distributor app is not allowed"
 }
