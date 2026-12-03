@@ -266,7 +266,9 @@ class _EventCard extends ConsumerWidget {
         ? l10n.peopleCountWeight(people, weightText(l10n, weight))
         : l10n.peopleCount(people);
     final total = event.expenseTotal;
-    final net = event.myNet;
+    // From the stored finalize result: once settled it would still read as
+    // money owed.
+    final net = event.phase == EventPhase.finalized ? event.myNet : null;
     return Card(
       key: Key('event-${event.id}'),
       margin: EdgeInsets.only(bottom: tokens.spaceMd),
