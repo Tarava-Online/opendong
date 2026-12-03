@@ -66,8 +66,9 @@ _COLUMNS = (
     "SELECT id, kind, name, content_type, byte_size, uploaded_by_person_id, created_at, preview "
     "FROM event_files WHERE group_id = :g AND event_id = :e "
 )
-_ONE = text(_COLUMNS + "AND id = :f")
-_LIST = text(
+# Constant parts only, values are bound.
+_ONE = text(_COLUMNS + "AND id = :f")  # nosemgrep: avoid-sqlalchemy-text
+_LIST = text(  # nosemgrep: avoid-sqlalchemy-text
     _COLUMNS + "AND (CAST(:at AS timestamptz) IS NULL OR created_at < CAST(:at AS timestamptz) "
     "OR (created_at = CAST(:at AS timestamptz) AND id > CAST(:after AS uuid))) "
     "ORDER BY created_at DESC, id LIMIT :n"
