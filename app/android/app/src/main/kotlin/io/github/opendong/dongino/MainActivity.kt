@@ -8,6 +8,7 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private var location: LocationFetcher? = null
+    private var files: SharedFiles? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -26,6 +27,10 @@ class MainActivity : FlutterActivity() {
             }
         // Store billing: registers a channel in the bazaar flavor, does nothing elsewhere.
         BillingBridge.attach(this, flutterEngine)
+        // The shared files of events (FilePlatform in Dart).
+        val files = SharedFiles(this).also { files = it }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dongino/shared_files")
+            .setMethodCallHandler { call, result -> files.handle(call, result) }
         // FLAG_SECURE for the screens that show account details (SecureWindow in Dart).
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dongino/secure_window")
             .setMethodCallHandler { call, result ->
@@ -47,11 +52,15 @@ class MainActivity : FlutterActivity() {
         location?.cancel()
         location = null
         BillingBridge.detach()
+        files?.cancel()
+        files = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
 
-    @Deprecated("The store's purchase screen answers through the activity result.")
+    // The store's purchase screen and the file picker both answer through the activity result.
+    @Deprecated("The store's purchase screen and the file picker answer through the activity result.")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (files?.onActivityResult(requestCode, resultCode, data) == true) return
         if (!BillingBridge.onActivityResult(requestCode, resultCode, data)) {
             @Suppress("DEPRECATION")
             super.onActivityResult(requestCode, resultCode, data)
@@ -71,5 +80,6 @@ class MainActivity : FlutterActivity() {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         location?.onPermissionResult(requestCode, grantResults)
+        files?.onRequestPermissionsResult(requestCode)
     }
 }
