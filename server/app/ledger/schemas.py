@@ -70,6 +70,11 @@ class LedgerEventOut(BaseModel):
     name: str
 
 
+class LedgerPartiesOut(BaseModel):
+    from_person_id: uuid.UUID | None
+    to_person_id: uuid.UUID | None
+
+
 class MyLedgerLineOut(BaseModel):
     id: uuid.UUID
     kind: EntryKind
@@ -79,6 +84,7 @@ class MyLedgerLineOut(BaseModel):
     event: LedgerEventOut | None
     transfer_id: uuid.UUID | None
     debt_id: uuid.UUID | None
+    parties: LedgerPartiesOut | None
     created_at: datetime
 
 

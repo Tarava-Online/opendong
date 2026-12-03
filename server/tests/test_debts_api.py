@@ -346,6 +346,10 @@ async def test_a_payment_is_confirmed_by_the_receiver(db_env: DbEnv, world: Worl
     assert await balances(db_env, world) == {"bob": 70, "alice": -70}
     (line,) = await ok(await world.bob.get(url(world, "/ledger/me/entries")))
     assert (line["kind"], line["transfer_id"], line["amount"]) == ("payment", sent["id"], 70)
+    sides = {"from_person_id": world.pid["bob"], "to_person_id": world.pid["alice"]}
+    assert line["parties"] == sides
+    (other,) = await ok(await world.alice.get(url(world, "/ledger/me/entries")))
+    assert other["parties"] == sides
     assert await broken(db_env) == []
 
 

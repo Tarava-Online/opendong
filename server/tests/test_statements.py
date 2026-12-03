@@ -186,6 +186,61 @@ async def test_a_custodians_own_statement_has_only_their_own_rows(
         assert ("5,000" in cells) is expected
 
 
+async def test_the_statements_print_the_names_of_the_people(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A member's name is on their account, not on their group row."""
+    await set_custodian(world, "carol")
+    group = f"/v1/groups/{world.group['id']}"
+
+    async def record(user, path: str, **body: object) -> None:  # noqa: ANN001
+        r = await user.post(f"{group}/{path}", {"id": new_id(), **body})
+        assert r.status_code == 201, r.text
+
+    bob, alice = world.pid["bob"], world.pid["alice"]
+    await record(world.carol, "transfers", kind="deposit", from_person_id=bob, amount=5000)
+    # Recorded by the receiver: confirmed at once, so it is in the journal.
+    await record(
+        world.alice,
+        "transfers",
+        kind="payment",
+        from_person_id=bob,
+        to_person_id=alice,
+        amount=70,
+    )
+    await record(world.bob, "debts", debtor_person_id=bob, creditor_person_id=alice, amount=30)
+    seen: list[Page] = []
+    real = statements.render_pdf
+
+    def spy(title, footer, pages, lang="fa"):  # noqa: ANN001, ANN202
+        seen.extend(pages)
+        return real(title, footer, pages, lang)
+
+    monkeypatch.setattr(statements, "render_pdf", spy)
+    r = await world.bob.get(f"{mine(world)}?lang=en")
+    assert r.status_code == 200, r.text
+    (page,) = seen
+    assert page.heading == "Statement of Bob"
+    entries, transfers, debts = (section.rows for section in page.sections)
+    # (type, from, to) of the journal lines that have a counterpart.
+    sides = {(row[1], row[3], row[4]) for row in entries}
+    assert ("Payment", "Bob (you)", "Alice") in sides
+    assert ("Deposit (deposit)", "Bob (you)", "The fund") in sides
+    assert {(row[1], row[2], row[3]) for row in transfers} == {
+        ("Payment", "Bob (you)", "Alice"),
+        ("Deposit", "Bob (you)", "The fund"),
+    }
+    assert [(row[1], row[2]) for row in debts] == [("Bob (you)", "Alice")]
+
+    seen.clear()
+    r = await world.carol.get(f"{fund(world)}?lang=en")
+    assert r.status_code == 200, r.text
+    summary, *sheets = seen
+    people = {"Alice", "Bob", "Carol", "Dan"}
+    assert {row[0] for row in summary.sections[0].rows} == people
+    assert {sheet.heading for sheet in sheets} == {f"Fund: {name}" for name in people}
+
+
 async def test_the_statements_are_rate_limited(world: World) -> None:
     for _ in range(5):
         assert (await world.bob.get(mine(world))).status_code == 200
