@@ -11,7 +11,7 @@ dependencies:
     sdk: flutter
   flutter_localizations:
     sdk: flutter
-  intl: ^0.20.2
+  intl: ^0.20.3
   flutter_riverpod: ^3.0.0
   go_router: ^17.0.0
   dio: ^5.11.1
@@ -25,7 +25,7 @@ dependencies:
   url_launcher: ^6.3.2
   flutter_map: ^8.3.0
   path_provider: ^2.1.6
-  latlong2: ^0.9.1
+  latlong2: ^0.10.1
   # Push notifications without Google services (ADR-0008).
   unifiedpush: ^6.2.1
   # 23.x needs compileSdk 37.
