@@ -1657,7 +1657,7 @@ paths:
       description: |
         One part `file`, at most 20 MiB (20971520 bytes). The type is decided from the content,
         never from the file name or the part's `Content-Type`. Accepted: JPEG, PNG or WebP
-        (re-encoded to JPEG, longer side at most 2560 px, all metadata incl. EXIF/GPS removed);
+        (re-encoded to JPEG, longer side at most 2560 px; of the metadata only the place (GPS) and time of capture are kept);
         MP3, M4A (audio tracks only), Ogg Vorbis or Opus; PDF, UTF-8 text, DOCX, XLSX, PPTX.
         Plain ZIP archives, executables, APK and other application packages, documents with
         macros and video are refused (400 `unsupported_file`); a photo that cannot be decoded

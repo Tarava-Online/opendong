@@ -1,6 +1,6 @@
 # 0009. Shared files of an event
 
-- Status: Proposed (product rules approved by the owner; one open question at the end)
+- Status: Accepted (product rules approved by the owner, 2026-12-03)
 - Date: 2026-12-03
 
 ## Context
@@ -55,10 +55,16 @@ archives and video.
 
 ### Photos
 
-Re-encoded as in ADR-0006, with a longer side of at most **2560 px**: EXIF orientation applied,
-then every piece of metadata (EXIF with GPS, XMP, ICC, comments) is dropped, transparency turns
-white, only the first frame of an animation is kept, and trailing data (the video of a "motion
-photo") disappears. The decompression limit stays 25 million pixels; the app downscales to
+Re-encoded as in ADR-0006, with a longer side of at most **2560 px**: EXIF orientation applied
+(the written file says orientation 1), transparency turns white, only the first frame of an
+animation is kept, and trailing data (the video of a "motion photo") disappears. **Where and
+when a photo was taken are kept** (decided by the owner, 2026-12-03: everybody was there). The
+server writes a new EXIF block from a fixed list, read from the upload: the GPS IFD,
+`DateTime`, `DateTimeOriginal`, `DateTimeDigitized` and their offset and sub-second tags.
+Every other tag (camera make, model and serial numbers, owner name, maker note, comments, the
+embedded thumbnail), XMP and ICC are dropped. A value that cannot be parsed is dropped, never
+a reason to refuse. The app keeps the same tags when it downscales. Avatars, receipts and
+event covers are unchanged: all their metadata is removed. The decompression limit stays 25 million pixels; the app downscales to
 2560 px before it uploads, so only another client meets it. A photo that cannot be decoded or is
 too large in pixels is 400 `unsupported_image`.
 
@@ -360,7 +366,9 @@ accept about 21 MiB:
   malicious document with the others. Content sniffing narrows types, it is not a malware scan,
   a crafted file can be valid as two types, and an office container can carry entries that are
   not inspected.
-- Photos lose their metadata; music and documents keep theirs.
+- Shared photos keep the place and time they were taken, also on every phone that saves them
+  and wherever they are forwarded. The privacy notice and the threat model must say so. Music
+  and documents keep all their metadata.
 - A group member learns from `group_storage_full` or `server_storage_full` that others use
   space, not who or what.
 - One member can fill an event, five events fill a group, five groups fill the server. The
@@ -397,8 +405,3 @@ accept about 21 MiB:
 - **Decide the type from the extension or the client's type:** both are chosen by the sender.
 - **Tar shared files daily with the images:** up to fourteen copies of the largest data.
 - **Thumbnails fetched as objects:** a download per row, which the owner ruled out.
-
-## Open questions
-
-1. Keep location metadata of shared photos? As written under "Photos", all metadata, location
-   included, is removed; this stands until the owner decides.
