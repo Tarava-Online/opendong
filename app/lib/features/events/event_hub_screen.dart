@@ -26,6 +26,7 @@ import '../profile/platform_services.dart';
 import '../profile/profile_widgets.dart';
 import '../settlement/event_dong_bar.dart';
 import 'attendee_picker_screen.dart';
+import 'cover_widgets.dart';
 import 'event_form_screen.dart';
 import 'event_format.dart';
 import 'event_services.dart';
@@ -557,6 +558,13 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
         event.guests.fold<int>(0, (sum, g) => sum + g.weightPermille);
     final note = AppTypography.bodySm.copyWith(color: scheme.onSurfaceVariant);
     return [
+      if (event.coverUrl case final cover?) ...[
+        ClipRRect(
+          borderRadius: BorderRadius.circular(tokens.radiusXl),
+          child: CoverImage(url: cover),
+        ),
+        SizedBox(height: tokens.spaceMd),
+      ],
       PrivacyStrip(
         attendeeCount: event.attendees.length,
         location: event.locationLabel,
