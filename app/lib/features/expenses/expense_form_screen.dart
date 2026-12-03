@@ -637,6 +637,7 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
     final tokens = Theme.of(context).extension<AppTokens>()!;
     return [
       SegmentedButton<ExpenseKind>(
+        showSelectedIcon: false,
         key: const Key('expense-kind'),
         segments: [
           ButtonSegment(
@@ -833,6 +834,7 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
       ),
       _label(l10n.adjustmentLabel),
       SegmentedButton<bool>(
+        showSelectedIcon: false,
         segments: [
           ButtonSegment(value: false, label: Text(l10n.adjustmentAdded)),
           ButtonSegment(value: true, label: Text(l10n.adjustmentDiscount)),
