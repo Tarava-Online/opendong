@@ -5,7 +5,7 @@ the caller is authenticated and without any limit. This runs after authenticatio
 """
 
 import logging
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, AsyncIterator
 
 from fastapi import Request
 from fastapi.exceptions import RequestValidationError
@@ -47,9 +47,9 @@ def _invalid(kind: str, message: str) -> RequestValidationError:
     return RequestValidationError([{"loc": ("body", "file"), "msg": message, "type": kind}])
 
 
-async def _limited(request: Request, max_body: int) -> AsyncGenerator[bytes, None]:
+async def _limited(chunks: AsyncIterator[bytes], max_body: int) -> AsyncGenerator[bytes, None]:
     received = 0
-    async for chunk in request.stream():
+    async for chunk in chunks:
         received += len(chunk)
         if received > max_body:
             raise too_large()
@@ -61,8 +61,11 @@ async def read_upload(request: Request) -> bytes:
     return data
 
 
-async def read_part(request: Request, max_file_bytes: int) -> tuple[bytes, str | None]:
-    """The content of the part and its file name, which is only a label."""
+async def read_part(
+    request: Request, max_file_bytes: int, chunks: AsyncIterator[bytes] | None = None
+) -> tuple[bytes, str | None]:
+    """The content of the part and its file name, which is only a label. ``chunks`` is the
+    body when the caller watches how it arrives; by default the stream of the request."""
     max_body = max_file_bytes + MAX_OVERHEAD_BYTES
     media_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
     if media_type != "multipart/form-data":
@@ -70,9 +73,8 @@ async def read_part(request: Request, max_file_bytes: int) -> tuple[bytes, str |
     declared = request.headers.get("content-length", "")
     if declared.isdecimal() and int(declared) > max_body:
         raise too_large()  # refused before any of the body is read
-    parser = MultiPartParser(
-        request.headers, _limited(request, max_body), max_files=1, max_fields=0
-    )
+    body = _limited(request.stream() if chunks is None else chunks, max_body)
+    parser = MultiPartParser(request.headers, body, max_files=1, max_fields=0)
     # Larger than any accepted body: a photo (with its EXIF location) never touches the disk.
     parser.spool_max_size = max_body + 1
     try:

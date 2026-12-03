@@ -109,6 +109,11 @@ def test_refused_content(data: bytes) -> None:
     assert sniff(data) is None
 
 
+def test_at_most_four_id3_tags() -> None:
+    assert sniff(id3() * 4 + FRAME * 3) == filetypes.MP3
+    assert sniff(id3() * 5 + FRAME * 3) is None
+
+
 def test_too_many_zip_entries_are_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(filetypes, "_MAX_ENTRIES", 3)
     assert sniff(zipped(*OFFICE, "a")) is not None

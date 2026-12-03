@@ -6,6 +6,7 @@ import asyncio
 import base64
 import io
 import uuid
+from collections.abc import AsyncIterator, Iterable
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -16,7 +17,9 @@ from alembic import command
 from PIL import Image
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
+from starlette.datastructures import Headers
 
+from app.errors import ApiError
 from app.events import files as service
 from tests.conftest import DbEnv, admin_query, alembic_config
 from tests.events_helpers import FixedClock, World, make_world
@@ -370,13 +373,64 @@ async def test_the_rate_limits(world: World) -> None:
 async def test_the_upload_slots(world: World) -> None:
     event = await world.event(world.alice, ("alice", "bob"))
     slots = world.alice.api.app.state.event_files.slots
-    with slots.take(uuid.UUID(world.alice.id)):  # one per user
+    here = "203.0.113.9"  # the address of the test client
+    with slots.take(uuid.UUID(world.alice.id), "198.51.100.1"):  # one per user
         assert error(await upload(world.alice, world, event)) == (503, "unavailable")
         await share(world.bob, world, event)
-        with slots.take(uuid.uuid4()), slots.take(uuid.uuid4()):  # three together
+        with (
+            slots.take(uuid.uuid4(), "198.51.100.2"),
+            slots.take(uuid.uuid4(), "198.51.100.3"),
+        ):  # three together
             assert error(await upload(world.bob, world, event)) == (503, "unavailable")
-    assert slots.users == set()
+    with slots.take(uuid.uuid4(), here):
+        await share(world.bob, world, event)
+        with slots.take(uuid.uuid4(), here):  # two per address
+            assert error(await upload(world.bob, world, event)) == (503, "unavailable")
+    assert slots.users == {}
     await share(world.alice, world, event)
+
+
+class SlowRequest:
+    """A multipart request whose body arrives in ``(delay, piece)`` steps."""
+
+    headers = Headers({"content-type": "multipart/form-data; boundary=b"})
+
+    def __init__(self, steps: Iterable[tuple[float, bytes]]) -> None:
+        self.steps = steps
+
+    async def stream(self) -> AsyncIterator[bytes]:
+        for delay, piece in self.steps:
+            await asyncio.sleep(delay)
+            yield piece
+
+
+PART = b'--b\r\nContent-Disposition: form-data; name="file"; filename="a.txt"\r\n\r\n'
+
+
+async def test_a_body_that_keeps_coming_is_received(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(service, "STALL_SECONDS", 1)
+    steps = [(0.01, PART), (0.01, b"hello"), (0.01, b"\r\n--b--\r\n")]
+    received = await service.receive(SlowRequest(steps))
+    assert (received.data, received.name) == (b"hello", "a.txt")
+
+
+@pytest.mark.parametrize(
+    ("limits", "steps"),
+    [
+        ({"STALL_SECONDS": 0.05}, [(0, PART), (5, b"late")]),
+        # A byte at a time: never stalled, but far below the rate after the grace time.
+        ({"STALL_SECONDS": 1, "RATE_GRACE_SECONDS": 0.1}, [(0, PART), *[(0.02, b"x")] * 200]),
+    ],
+    ids=["stalled", "too_slow"],
+)
+async def test_a_stalled_or_slow_body_is_given_up(
+    monkeypatch: pytest.MonkeyPatch, limits: dict, steps: list
+) -> None:
+    for name, value in limits.items():
+        monkeypatch.setattr(service, name, value)
+    with pytest.raises(ApiError) as excinfo:
+        await service.receive(SlowRequest(steps))
+    assert (excinfo.value.status, excinfo.value.code) == (503, "unavailable")
 
 
 # ---------------------------------------------------------------- account, export, deletion

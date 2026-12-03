@@ -1797,7 +1797,8 @@ paths:
         "503":
           description: |
             `unavailable`: a dependency is down, the server is receiving too many uploads (3 at
-            once, 1 per user) or the body took more than 600 s. Retry with the same `upload_id`.
+            once, 1 per user, 2 per client address), or the body took more than 600 s, paused
+            for 30 s or averaged under 16 KiB/s after 60 s. Retry with the same `upload_id`.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }

@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel
 
 from app.events.files import EventFileService, receive
-from app.groups.routes import Member
+from app.groups.routes import Ip, Member
 from app.me.upload import UPLOAD_BODY
 
 router = APIRouter(prefix="/v1/groups/{group_id}/events/{event_id}/files", tags=["files"])
@@ -83,10 +83,11 @@ async def file_create(
     upload_id: uuid.UUID,
     svc: Service,
     member: Member,
+    ip: Ip,
 ) -> dict:
     # In this order: the rate limit, a slot, every check that needs no body, then the body.
     await svc.check_upload_rate(member)
-    with svc.slots.take(member.user_id):
+    with svc.slots.take(member.user_id, ip):
         declared = request.headers.get("content-length", "")
         await svc.check_upload(
             member, event_id, upload_id, int(declared) if declared.isdecimal() else 0

@@ -100,16 +100,59 @@ def test_an_empty_listing_changes_nothing_unless_forced(tmp_path: Path) -> None:
     assert run(FakeS3({}), tmp_path, force_empty=True).moved == 1
 
 
-@pytest.mark.parametrize("failing", ["list_error", "read_error"])
-def test_a_failure_moves_and_removes_nothing(tmp_path: Path, failing: str) -> None:
+def test_a_failed_listing_changes_nothing(tmp_path: Path) -> None:
     old = key()
     run(FakeS3({old: b"x"}), tmp_path)
     client = FakeS3({key(): b"new"})
-    setattr(client, failing, ClientError({"Error": {"Code": "InternalError"}}, "Get"))
+    client.list_error = ClientError({"Error": {"Code": "InternalError"}}, "List")
     with pytest.raises(ClientError):
         run(client, tmp_path)
     assert names(tmp_path / "event-files") == {base(old)}
     assert names(tmp_path / "deleted") == set()
+
+
+def test_an_unreadable_object_does_not_stop_the_others(tmp_path: Path) -> None:
+    old, bad, good = key(), key(), key()
+    run(FakeS3({old: b"x"}), tmp_path)
+    client = FakeS3({bad: b"bad", good: b"good"})
+    read = client.get_object
+
+    def get_object(*, Bucket: str, Key: str) -> dict[str, Any]:
+        if Key == bad:
+            raise ClientError({"Error": {"Code": "InternalError"}}, "Get")
+        return read(Bucket=Bucket, Key=Key)
+
+    client.get_object = get_object
+    assert run(client, tmp_path) == mirror.Counts(copied=1, failed=[1])
+    assert names(tmp_path / "event-files") == {base(old), base(good)}
+    assert names(tmp_path / "deleted") == set()
+
+
+def test_a_size_mismatch_keeps_the_mirrored_copy(tmp_path: Path) -> None:
+    changed, gone = key(), key()
+    run(FakeS3({changed: b"good copy", gone: b"g"}), tmp_path)
+    client = FakeS3({changed: b"bad"})
+    assert run(client, tmp_path) == mirror.Counts(mismatched=[1])
+    assert client.reads == []
+    assert (tmp_path / "event-files" / base(changed)).read_bytes() == b"good copy"
+    assert names(tmp_path / "event-files") == {base(changed), base(gone)}
+
+
+@pytest.mark.parametrize(
+    ("total", "kept", "held"), [(22, 11, False), (23, 11, True), (10, 1, False)]
+)
+def test_too_many_missing_files_move_nothing(
+    tmp_path: Path, total: int, kept: int, held: bool
+) -> None:
+    objects = {key(): b"x" for _ in range(total)}
+    run(FakeS3(objects), tmp_path)
+    left = dict(list(objects.items())[:kept])
+    counts = run(FakeS3(left), tmp_path)
+    missing = total - kept
+    assert (counts.held_back, counts.moved) == ((missing, 0) if held else (0, missing))
+    if held:
+        assert len(names(tmp_path / "event-files")) == total
+        assert run(FakeS3(left), tmp_path, force_empty=True).moved == missing
 
 
 def test_other_keys_never_become_paths(tmp_path: Path) -> None:
@@ -143,7 +186,13 @@ def test_the_command_prints_counts_only(
         err = capsys.readouterr().err
         assert err.startswith("shared files: copied 1,") and base(name) not in err
         client.read_error = RuntimeError(f"{BUCKET} {name}")
-        client.objects[key()] = b"y"
+        added = key()
+        client.objects[added] = b"y"
+        assert mirror.main([str(tmp_path)]) == 1
+        err = capsys.readouterr().err
+        assert "error: 1 objects could not be copied (listing positions 2)\n" in err
+        assert base(added) not in err and BUCKET not in err
+        client.list_error = RuntimeError(f"{BUCKET} {name}")
         assert mirror.main([str(tmp_path)]) == 1
         assert capsys.readouterr().err == "shared file backup failed (RuntimeError)\n"
     finally:

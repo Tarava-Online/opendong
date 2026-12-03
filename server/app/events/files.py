@@ -16,7 +16,7 @@ import binascii
 import hashlib
 import logging
 import uuid
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from typing import Any, NamedTuple
@@ -53,7 +53,12 @@ MAX_EVENT_BYTES = 200 * 1024 * 1024
 MAX_GROUP_BYTES = 1024 * 1024 * 1024
 # Of one API process.
 MAX_PARALLEL_UPLOADS = 3
+MAX_UPLOADS_PER_IP = 2
 RECEIVE_TIMEOUT_SECONDS = 600
+# A slot is not held by a body that stalls, or that is too slow once the grace time is over.
+STALL_SECONDS = 30
+RATE_GRACE_SECONDS = 60
+MIN_BYTES_PER_SECOND = 16 * 1024
 URL_TTL_SECONDS = 300
 UPLOAD_STATUSES = ("scheduled", "finalized", "settled")
 
@@ -122,21 +127,26 @@ def decode_cursor(cursor: str) -> tuple[datetime, uuid.UUID]:
 
 
 class UploadSlots:
-    """The uploads this process is receiving: three together and one per user. Nobody waits."""
+    """The uploads this process is receiving: three together, one per user and two per client
+    address. Nobody waits."""
 
     def __init__(self) -> None:
-        self.users: set[uuid.UUID] = set()
+        self.users: dict[uuid.UUID, str] = {}  # user: client address
 
     @contextmanager
-    def take(self, user_id: uuid.UUID) -> Iterator[None]:
-        # No await between the test and the add: the event loop makes this atomic.
-        if user_id in self.users or len(self.users) >= MAX_PARALLEL_UPLOADS:
+    def take(self, user_id: uuid.UUID, ip: str) -> Iterator[None]:
+        # No await between the tests and the add: the event loop makes this atomic.
+        if (
+            user_id in self.users
+            or len(self.users) >= MAX_PARALLEL_UPLOADS
+            or list(self.users.values()).count(ip) >= MAX_UPLOADS_PER_IP
+        ):
             raise unavailable()
-        self.users.add(user_id)
+        self.users[user_id] = ip
         try:
             yield
         finally:
-            self.users.discard(user_id)
+            self.users.pop(user_id, None)
 
 
 class Upload(NamedTuple):
@@ -145,11 +155,31 @@ class Upload(NamedTuple):
     sha256: bytes
 
 
+async def _paced(chunks: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
+    """``chunks`` while they keep coming: 503 after ``STALL_SECONDS`` without one, and, once
+    ``RATE_GRACE_SECONDS`` have passed, when the average rate falls below the minimum."""
+    loop = asyncio.get_running_loop()
+    start = loop.time()
+    received = 0
+    while True:
+        # The moment the average gets too low if nothing more arrives.
+        too_slow = start + max(RATE_GRACE_SECONDS, received / MIN_BYTES_PER_SECOND)
+        try:
+            async with asyncio.timeout_at(min(loop.time() + STALL_SECONDS, too_slow)):
+                chunk = await anext(chunks, None)
+        except TimeoutError:
+            raise unavailable() from None
+        if chunk is None:
+            return
+        received += len(chunk)
+        yield chunk
+
+
 async def receive(request: Request) -> Upload:
     """The body, under the size limit and in a bounded time, in memory only."""
     try:
         async with asyncio.timeout(RECEIVE_TIMEOUT_SECONDS):
-            data, name = await read_part(request, MAX_FILE_BYTES)
+            data, name = await read_part(request, MAX_FILE_BYTES, _paced(request.stream()))
     except TimeoutError:
         raise unavailable() from None
     digest = await asyncio.to_thread(hashlib.sha256, data)

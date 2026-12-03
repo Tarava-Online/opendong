@@ -156,9 +156,12 @@ Three scripts, each taking the backup directory and deleting only its own files 
   in `<directory>/files`: `event-files/` holds one copy of each object, `deleted/` those that
   are gone from the bucket, for `KEEP_DAYS` more days (to undo a deletion, move the file back
   and restore). It copies only what is missing, in a one-off `api` container that runs as the
-  calling user, which must be able to use Docker. A failed or partial listing or copy moves and
-  removes nothing. So does an empty bucket while the mirror holds files; if every file really
-  was deleted, run it once with `--force-empty`. It reports counts only.
+  calling user, which must be able to use Docker. An object that cannot be copied does not stop
+  the others, and a mirrored file whose object has another size is kept: both are reported by
+  their position in the listing. Then, and after a failed listing, nothing moves or is removed
+  and the run exits non-zero. The same when the bucket is empty, or lacks more than half of the
+  mirrored files and more than 10; if they really were deleted, run it once with
+  `--force-empty`. It reports counts and positions only.
 
 Run all three daily from cron, the database first:
 

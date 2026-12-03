@@ -196,14 +196,22 @@ bound.
 | file | 20 MiB (body: file plus 16 KiB) | 413 `too_large` |
 | uploads per user per hour, replays and refusals count | 200 | 429 `rate_limited` |
 | download URLs per user per hour | 600 | 429 `rate_limited` |
-| uploads being received by one API process | 3, and 1 per user | 503 `unavailable` |
+| uploads being received by one API process | 3, 1 per user and 2 per client address | 503 `unavailable` |
 | time to receive one body | 600 s | 503 `unavailable` |
+| pause in a body | 30 s without a byte | 503 `unavailable` |
+| average rate of a body, judged after the first 60 s | at least 16 KiB/s | 503 `unavailable` |
 
 Rate limits fail closed, as before, and are counted before the body is read. The upload is read
 by `read_upload` with this size limit, in memory only, after authentication and the checks
 above. A slot is taken before the body is read. Three slots need a few hundred MiB at the peak.
 The object store client uses a read timeout of at least 60 s for these writes (10 s today).
 Deleting is never rate limited.
+
+The pause, the rate and the limit per address keep a few accounts from holding every slot with
+very slow bodies. The client address is the one the rate limits by IP use, so behind a proxy
+`OPENDONG_TRUSTED_PROXY_HOPS` must be right: otherwise all clients share one address and two
+slots. Users behind one carrier NAT share the two slots too, and a body slower than the rate
+cannot be uploaded. Several addresses can still fill the slots.
 
 ### Several files at once
 
