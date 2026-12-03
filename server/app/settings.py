@@ -78,6 +78,8 @@ class Settings(BaseSettings):
     # The operator's own push server (ADR-0013): the app's built-in receiver polls it. Empty or
     # one of push_allowed_origins; validated in app.push.setup.
     push_app_origin: str | None = None
+    # Bytes of all shared files of the server (ADR-0009); 0 switches their upload off.
+    files_server_quota_bytes: int = Field(default=5 * 1024**3, ge=0, le=2**62)
     # How often the background sweeper retries queued object deletions.
     object_sweep_interval_seconds: int = Field(default=300, ge=1, le=86400)
     # Paid modules on Cafe Bazaar (ADR-0011). The API token is read from the file named by

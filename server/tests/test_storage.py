@@ -41,6 +41,27 @@ async def test_put_and_delete_send_the_expected_requests() -> None:
         stub.assert_no_pending_responses()
 
 
+async def test_a_disposition_is_stored_with_the_longer_timeout() -> None:
+    store = _store()
+    assert store.client.meta.config.read_timeout == 10
+    assert store.upload_client.meta.config.read_timeout == 60
+    disposition = "attachment; filename*=UTF-8''a.pdf"
+    with Stubber(store.upload_client) as stub:
+        stub.add_response(
+            "put_object",
+            {},
+            {
+                "Bucket": "opendong-test",
+                "Key": "event-files/k.pdf",
+                "Body": b"pdf",
+                "ContentType": "application/pdf",
+                "ContentDisposition": disposition,
+            },
+        )
+        await store.put("event-files/k.pdf", b"pdf", "application/pdf", disposition)
+        stub.assert_no_pending_responses()
+
+
 async def test_failures_become_store_errors_without_details_in_logs(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

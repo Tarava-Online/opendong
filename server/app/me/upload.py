@@ -19,7 +19,8 @@ for _name in ("python_multipart", "multipart"):
     logging.getLogger(_name).setLevel(logging.INFO)
 
 MAX_FILE_BYTES = 5 * 1024 * 1024
-MAX_BODY_BYTES = MAX_FILE_BYTES + 16 * 1024  # room for the boundaries and part headers
+MAX_OVERHEAD_BYTES = 16 * 1024  # room for the boundaries and part headers
+MAX_BODY_BYTES = MAX_FILE_BYTES + MAX_OVERHEAD_BYTES
 
 # The upload is read by hand, so the routes declare its schema themselves.
 UPLOAD_BODY = {
@@ -38,11 +39,6 @@ UPLOAD_BODY = {
 }
 
 
-class _MemoryOnlyParser(MultiPartParser):
-    # Larger than any accepted body: a photo (with its EXIF location) never touches the disk.
-    spool_max_size = MAX_BODY_BYTES + 1
-
-
 def too_large() -> ApiError:
     return ApiError(413, "too_large")
 
@@ -51,23 +47,34 @@ def _invalid(kind: str, message: str) -> RequestValidationError:
     return RequestValidationError([{"loc": ("body", "file"), "msg": message, "type": kind}])
 
 
-async def _limited(request: Request) -> AsyncGenerator[bytes, None]:
+async def _limited(request: Request, max_body: int) -> AsyncGenerator[bytes, None]:
     received = 0
     async for chunk in request.stream():
         received += len(chunk)
-        if received > MAX_BODY_BYTES:
+        if received > max_body:
             raise too_large()
         yield chunk
 
 
 async def read_upload(request: Request) -> bytes:
+    data, _ = await read_part(request, MAX_FILE_BYTES)
+    return data
+
+
+async def read_part(request: Request, max_file_bytes: int) -> tuple[bytes, str | None]:
+    """The content of the part and its file name, which is only a label."""
+    max_body = max_file_bytes + MAX_OVERHEAD_BYTES
     media_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
     if media_type != "multipart/form-data":
         raise _invalid("missing", "Field required")
     declared = request.headers.get("content-length", "")
-    if declared.isdecimal() and int(declared) > MAX_BODY_BYTES:
+    if declared.isdecimal() and int(declared) > max_body:
         raise too_large()  # refused before any of the body is read
-    parser = _MemoryOnlyParser(request.headers, _limited(request), max_files=1, max_fields=0)
+    parser = MultiPartParser(
+        request.headers, _limited(request, max_body), max_files=1, max_fields=0
+    )
+    # Larger than any accepted body: a photo (with its EXIF location) never touches the disk.
+    parser.spool_max_size = max_body + 1
     try:
         form = await parser.parse()
     except MultiPartException:
@@ -76,9 +83,10 @@ async def read_upload(request: Request) -> bytes:
         part = form.get("file")
         if not isinstance(part, UploadFile):
             raise _invalid("missing", "Field required")
-        data = await part.read(MAX_FILE_BYTES + 1)
+        name = part.filename
+        data = await part.read(max_file_bytes + 1)
     finally:
         await form.close()
-    if len(data) > MAX_FILE_BYTES:
+    if len(data) > max_file_bytes:
         raise too_large()
-    return data
+    return data, name

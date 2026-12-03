@@ -1044,8 +1044,9 @@ async def test_every_function_searches_the_temporary_schema_last(db_env: DbEnv) 
     # definer functions (2 of them for the app; 4 helpers and the 2 trigger functions that store
     # the unlock for the owner) and an invoker trigger function (the truncate guard), and
     # replaces chat_access and chat_audience; 0022 adds 2 definer functions (media_upload_reason
-    # for the app, media_gate_reason as its helper).
-    assert len(rows) == 97 + 28 + 13 + 8 + 1 + 2
+    # for the app, media_gate_reason as its helper); 0023 adds 4 definer functions for the app
+    # and 2 invoker trigger functions (event_files_guard, event_files_queue_object).
+    assert len(rows) == 97 + 28 + 13 + 8 + 1 + 2 + 6
 
 
 async def test_a_temporary_type_runs_no_code_as_the_owner(

@@ -111,7 +111,7 @@ so every download is an attachment with a safe type, whatever the client does.
 `ObjectStore.put` gains the disposition. Content is immutable: there is no replace and no
 rename.
 
-### Data model (migration `0018_event_files`)
+### Data model (migration `0023_event_files`)
 
 Migration number **0018**: `0017` is the event cover, built in parallel. `down_revision` is the
 revision of `0017`.

@@ -8,8 +8,11 @@ class ObjectStoreError(Exception):
 
 
 class ObjectStore(Protocol):
-    async def put(self, key: str, data: bytes, content_type: str) -> None:
-        """Create or replace one object. Raises ``ObjectStoreError``."""
+    async def put(
+        self, key: str, data: bytes, content_type: str, content_disposition: str | None = None
+    ) -> None:
+        """Create or replace one object. A ``content_disposition`` is stored with it, answered
+        on every download, and gets the longer write timeout. Raises ``ObjectStoreError``."""
         ...
 
     async def delete(self, key: str) -> None:
