@@ -75,6 +75,13 @@ enum ApiErrorCode {
   openBalance('open_balance'),
   pushDisabled('push_disabled'),
   invalidPushEndpoint('invalid_push_endpoint'),
+  unsupportedFile('unsupported_file'),
+  notAttendee('not_attendee'),
+  notFileEditor('not_file_editor'),
+  eventStorageFull('event_storage_full'),
+  groupStorageFull('group_storage_full'),
+  serverStorageFull('server_storage_full'),
+  uploadIdConflict('upload_id_conflict'),
 
   /// 422: the body did not match the schema (FastAPI `detail` list).
   validation('validation'),

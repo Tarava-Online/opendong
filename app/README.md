@@ -55,6 +55,13 @@ the phone needs a distributor app such as ntfy, set to a server the operator all
 device in the profile screen, which also asks for the notification permission. The
 notification text is fixed and carries no content.
 
+Shared files of an event ([ADR-0009](../docs/adr/0009-event-shared-files.md)) are
+downloaded only when tapped and saved to Pictures, Music or Download, in a `Dongino`
+folder, through MediaStore. Only Android 9 and older ask for the storage permission.
+Photos are picked with the system's document picker, not the photo picker, and the app
+asks for `ACCESS_MEDIA_LOCATION` so that they keep the place they were taken; Android
+can still remove it, depending on the version and where the photo was picked from.
+
 An empty `API_BASE_URL` shows a "server not configured" banner in debug builds.
 Anything compiled into an APK can be read by whoever has the APK: never put a secret
 in the env file.

@@ -153,6 +153,20 @@ String authErrorText(AppLocalizations l10n, ApiException e) {
       return l10n.pushUnavailable;
     case ApiErrorCode.invalidPushEndpoint:
       return l10n.errorInvalidPushEndpoint;
+    case ApiErrorCode.unsupportedFile:
+      return l10n.errorUnsupportedFile;
+    case ApiErrorCode.notAttendee:
+      return l10n.errorNotAttendee;
+    case ApiErrorCode.notFileEditor:
+      return l10n.errorNotFileEditor;
+    case ApiErrorCode.eventStorageFull:
+      return l10n.errorEventStorageFull;
+    case ApiErrorCode.groupStorageFull:
+      return l10n.errorGroupStorageFull;
+    case ApiErrorCode.serverStorageFull:
+      return l10n.errorServerStorageFull;
+    case ApiErrorCode.uploadIdConflict:
+      return l10n.errorUploadIdConflict;
     case ApiErrorCode.validation:
       return l10n.errorValidation;
     case ApiErrorCode.unknown:

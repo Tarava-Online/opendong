@@ -1,0 +1,612 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../api/api_error.dart';
+import '../../api/file_models.dart';
+import '../../core/jalali_format.dart';
+import '../../files/downloads.dart';
+import '../../files/file_name.dart';
+import '../../files/file_platform.dart';
+import '../../files/files_providers.dart';
+import '../../files/upload_queue.dart';
+import '../../l10n/gen/app_localizations.dart';
+import '../../theme/app_icons.dart';
+import '../../theme/app_tokens.dart';
+import '../../theme/app_typography.dart';
+import '../profile/profile_widgets.dart';
+import 'event_format.dart';
+
+/// «۱٫۵ مگابایت» / "1.5 MB"; binary units, as the server's limits.
+String fileSizeText(AppLocalizations l10n, int bytes) {
+  String number(double value) {
+    var text = value.toStringAsFixed(1);
+    if (text.endsWith('.0')) text = text.substring(0, text.length - 2);
+    if (l10n.localeName == 'fa') text = text.replaceAll('.', '٫');
+    return localDigits(l10n, text);
+  }
+
+  if (bytes < 1024 * 1024) {
+    return l10n.sizeKilobytes(
+      localDigits(l10n, '${(bytes / 1024).ceil()}'),
+    );
+  }
+  return l10n.sizeMegabytes(number(bytes / (1024 * 1024)));
+}
+
+/// Keeps a name of the other direction from reordering the line around it.
+String _isolated(String text) => '⁨$text⁩';
+
+/// The shared files of one event (ADR-0009). Lists metadata only: a file is
+/// downloaded when it is tapped, never before.
+class EventFilesScreen extends ConsumerStatefulWidget {
+  const EventFilesScreen({
+    required this.groupId,
+    required this.eventId,
+    super.key,
+  });
+
+  final String groupId;
+  final String eventId;
+
+  @override
+  ConsumerState<EventFilesScreen> createState() => _EventFilesScreenState();
+}
+
+class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
+    with WidgetsBindingObserver {
+  /// Null until the first page has arrived.
+  List<EventFile>? _files;
+  String? _nextCursor;
+  ApiException? _error;
+  ApiException? _moreError;
+
+  /// The server has no shared files yet.
+  bool _unsupported = false;
+  bool _canUpload = false;
+  int _used = 0;
+  int _quota = 0;
+  bool _loadingMore = false;
+  bool _picking = false;
+  int _epoch = 0;
+
+  /// Stored while a page was on its way.
+  final _arrived = <EventFile>[];
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _load();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // A saved file may have been deleted in another app meanwhile.
+    if (state == AppLifecycleState.resumed) _check(_files ?? const []);
+  }
+
+  void _check(List<EventFile> files) {
+    if (!mounted || files.isEmpty) return;
+    unawaited(
+      ref.read(downloadsProvider.notifier).check([for (final f in files) f.id]),
+    );
+  }
+
+  Future<void> _load() async {
+    final epoch = ++_epoch;
+    _arrived.clear();
+    try {
+      final page = await ref
+          .read(filesApiProvider)
+          .list(widget.groupId, widget.eventId);
+      if (!mounted || epoch != _epoch) return;
+      setState(() {
+        _files = page.files;
+        _nextCursor = page.nextCursor;
+        _canUpload = page.canUpload;
+        _used = page.usedBytes;
+        _quota = page.quotaBytes;
+        _error = null;
+        _moreError = null;
+        _loadingMore = false;
+        _unsupported = false;
+        _arrived.forEach(_insert);
+      });
+      _check(page.files);
+    } on ApiException catch (e) {
+      if (!mounted || epoch != _epoch) return;
+      setState(() {
+        _loadingMore = false;
+        // A server without the route answers 404 without the contract's code.
+        _unsupported = e.statusCode == 404 && e.code != ApiErrorCode.notFound;
+        _error = _unsupported ? null : e;
+        if (e.code == ApiErrorCode.notFound) _files = null;
+      });
+    }
+  }
+
+  Future<void> _loadMore() async {
+    final cursor = _nextCursor;
+    if (cursor == null || _loadingMore) return;
+    final epoch = _epoch;
+    setState(() {
+      _loadingMore = true;
+      _moreError = null;
+    });
+    try {
+      final page = await ref
+          .read(filesApiProvider)
+          .list(widget.groupId, widget.eventId, cursor: cursor);
+      if (!mounted || epoch != _epoch) return;
+      final known = {for (final f in _files!) f.id};
+      final added = [
+        for (final f in page.files)
+          if (!known.contains(f.id)) f,
+      ];
+      setState(() {
+        _files = [..._files!, ...added];
+        // A page that adds nothing ends the list.
+        _nextCursor = added.isEmpty || page.nextCursor == cursor
+            ? null
+            : page.nextCursor;
+        _used = page.usedBytes;
+        _loadingMore = false;
+      });
+      _check(added);
+    } on ApiException catch (e) {
+      if (!mounted || epoch != _epoch) return;
+      // An unusable cursor: start over.
+      if (e.code == ApiErrorCode.invalidCursor) return _load();
+      setState(() {
+        _loadingMore = false;
+        _moreError = e;
+      });
+    }
+  }
+
+  void _insert(EventFile file) {
+    final files = _files;
+    if (files == null || files.any((f) => f.id == file.id)) return;
+    _files = [file, ...files];
+    _used += file.byteSize;
+  }
+
+  void _onStored(UploadedFile? stored) {
+    if (stored == null || stored.eventId != widget.eventId) return;
+    _arrived.add(stored.file);
+    setState(() => _insert(stored.file));
+  }
+
+  Future<void> _pick({required bool photos}) async {
+    if (_picking) return;
+    _picking = true;
+    final platform = ref.read(filePlatformProvider);
+    final queue = ref.read(uploadQueueProvider.notifier);
+    try {
+      final picked = photos
+          ? await platform.pickPhotos()
+          : await platform.pickDocuments();
+      // Also when the screen was closed meanwhile: nothing picked is lost.
+      queue.add(widget.groupId, widget.eventId, picked);
+    } on Exception {
+      // The error may name a file: it is not shown or logged.
+      if (mounted) {
+        showMessage(context, AppLocalizations.of(context).filesPickFailed);
+      }
+    } finally {
+      _picking = false;
+    }
+  }
+
+  Future<void> _add() async {
+    final l10n = AppLocalizations.of(context);
+    final photos = await showModalBottomSheet<bool>(
+      context: context,
+      useRootNavigator: true,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              key: const Key('pick-photos'),
+              leading: const Icon(AppIcons.gallery),
+              title: Text(l10n.filesPickPhotos),
+              onTap: () => Navigator.of(context).pop(true),
+            ),
+            ListTile(
+              key: const Key('pick-documents'),
+              leading: const Icon(AppIcons.file),
+              title: Text(l10n.filesPickDocuments),
+              onTap: () => Navigator.of(context).pop(false),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (photos != null && mounted) await _pick(photos: photos);
+  }
+
+  Future<void> _tap(EventFile file) async {
+    final l10n = AppLocalizations.of(context);
+    final outcome = await ref
+        .read(downloadsProvider.notifier)
+        .tap(widget.groupId, widget.eventId, file);
+    if (!mounted) return;
+    final message = switch (outcome) {
+      TapOutcome.done => null,
+      TapOutcome.openFailed => l10n.filesNoAppToOpen,
+      TapOutcome.goneFromPhone => l10n.filesGoneFromPhone,
+      TapOutcome.permissionDenied => l10n.filesPermissionDenied,
+      TapOutcome.saved => l10n.filesSaved,
+    };
+    if (message != null) showMessage(context, message);
+  }
+
+  Future<void> _delete(EventFile file) async {
+    final l10n = AppLocalizations.of(context);
+    final api = ref.read(filesApiProvider);
+    final downloads = ref.read(downloadsProvider.notifier);
+    final confirmed = await confirmDialog(
+      context,
+      title: l10n.filesDeleteQuestion,
+      body: l10n.filesDeleteNote,
+      confirmLabel: l10n.filesDelete,
+    );
+    if (!confirmed || !mounted) return;
+    try {
+      await api.delete(widget.groupId, widget.eventId, file.id);
+    } on ApiException catch (e) {
+      // Already gone counts as done.
+      if (e.code != ApiErrorCode.notFound) {
+        if (mounted) showMessage(context, eventErrorText(l10n, e));
+        return;
+      }
+    }
+    downloads.cancel(file.id);
+    if (!mounted) return;
+    setState(() {
+      final files = _files;
+      if (files == null || !files.any((f) => f.id == file.id)) return;
+      _files = [
+        for (final f in files)
+          if (f.id != file.id) f,
+      ];
+      _used = (_used - file.byteSize).clamp(0, _quota);
+    });
+    // The 404 above may also mean the event is gone.
+    await _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final tokens = Theme.of(context).extension<AppTokens>()!;
+    ref.listen(
+      uploadQueueProvider.select((s) => s.last),
+      (_, stored) => _onStored(stored),
+    );
+    return Scaffold(
+      appBar: AppBar(title: Text(l10n.filesTitle)),
+      floatingActionButton: _canUpload && _files != null
+          ? FloatingActionButton.extended(
+              key: const Key('add-files'),
+              onPressed: _add,
+              icon: const Icon(AppIcons.add),
+              label: Text(l10n.filesAdd),
+            )
+          : null,
+      body: SafeArea(
+        child: RefreshIndicator(
+          onRefresh: _load,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: EdgeInsets.fromLTRB(
+              tokens.pageMargin,
+              tokens.pageMargin,
+              tokens.pageMargin,
+              // Room under the button.
+              88,
+            ),
+            children: _content(context),
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _content(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final tokens = Theme.of(context).extension<AppTokens>()!;
+    final muted = AppTypography.bodySm.copyWith(color: scheme.onSurfaceVariant);
+    final files = _files;
+    final error = _error;
+    if (_unsupported) {
+      return [Text(l10n.filesUnsupported, textAlign: TextAlign.center)];
+    }
+    return [
+      if (error != null) ...[
+        Text(
+          eventErrorText(l10n, error),
+          textAlign: TextAlign.center,
+          style: AppTypography.bodyMd.copyWith(color: scheme.error),
+        ),
+        TextButton(
+          key: const Key('retry-files'),
+          onPressed: _load,
+          child: Text(l10n.retryButton),
+        ),
+      ],
+      if (files == null && error == null)
+        const Center(child: CircularProgressIndicator()),
+      if (files != null) ...[
+        Text(l10n.filesPrivacyNote, style: muted),
+        SizedBox(height: tokens.spaceMd),
+        Text(
+          l10n.filesSpace(
+            fileSizeText(l10n, _used),
+            fileSizeText(l10n, _quota),
+          ),
+          key: const Key('files-space'),
+          style: AppTypography.labelSm,
+        ),
+        SizedBox(height: tokens.spaceXs),
+        LinearProgressIndicator(
+          value: _quota <= 0 ? 0.0 : (_used / _quota).clamp(0.0, 1.0),
+        ),
+        SizedBox(height: tokens.spaceMd),
+      ],
+      _UploadSection(eventId: widget.eventId),
+      if (files != null && files.isEmpty)
+        Padding(
+          padding: EdgeInsets.all(tokens.spaceLg),
+          child: Text(l10n.filesEmpty, textAlign: TextAlign.center),
+        ),
+      for (final file in files ?? const <EventFile>[])
+        _FileCard(
+          key: Key('file-${file.id}'),
+          file: file,
+          onTap: () => _tap(file),
+          onDelete: file.canDelete ? () => _delete(file) : null,
+        ),
+      if (_moreError case final more?)
+        Text(
+          eventErrorText(l10n, more),
+          textAlign: TextAlign.center,
+          style: AppTypography.bodyMd.copyWith(color: scheme.error),
+        ),
+      if (files != null && _nextCursor != null)
+        _loadingMore
+            ? const Center(child: CircularProgressIndicator())
+            : TextButton(
+                key: const Key('more-files'),
+                onPressed: _loadMore,
+                child: Text(l10n.filesLoadMore),
+              ),
+    ];
+  }
+}
+
+class _FileCard extends ConsumerWidget {
+  const _FileCard({
+    required this.file,
+    required this.onTap,
+    required this.onDelete,
+    super.key,
+  });
+
+  final EventFile file;
+  final VoidCallback onTap;
+
+  /// Null when the caller may not delete it.
+  final VoidCallback? onDelete;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final tokens = Theme.of(context).extension<AppTokens>()!;
+    final download = ref.watch(
+      downloadsProvider.select((s) => s.active[file.id]),
+    );
+    final saved = ref.watch(
+      downloadsProvider.select((s) => s.saved.contains(file.id)),
+    );
+    final running = download != null && !download.failed;
+    final muted = AppTypography.bodySm.copyWith(color: scheme.onSurfaceVariant);
+    final icon = Icon(
+      switch (file.kind) {
+        FileKind.photo => AppIcons.gallery,
+        FileKind.music => AppIcons.music,
+        FileKind.file => AppIcons.file,
+      },
+      color: scheme.onSurfaceVariant,
+    );
+    final preview = file.preview;
+    return Card(
+      margin: EdgeInsets.only(bottom: tokens.spaceSm),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: running ? null : onTap,
+        child: Padding(
+          padding: EdgeInsets.all(tokens.spaceSm),
+          child: Row(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(tokens.radiusMd),
+                child: ColoredBox(
+                  color: scheme.surfaceContainerHigh,
+                  child: SizedBox.square(
+                    dimension: 56,
+                    child: preview == null
+                        ? icon
+                        : Image.memory(
+                            preview,
+                            fit: BoxFit.cover,
+                            gaplessPlayback: true,
+                            excludeFromSemantics: true,
+                            errorBuilder: (context, error, stackTrace) => icon,
+                          ),
+                  ),
+                ),
+              ),
+              SizedBox(width: tokens.spaceMd),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _isolated(safeFileName(file.name, file.contentType)),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.labelLg,
+                    ),
+                    Text(
+                      [
+                        fileSizeText(l10n, file.byteSize),
+                        _isolated(file.uploadedByName ?? l10n.deletedMember),
+                        formatJalaliDay(l10n, file.createdAt.toLocal()),
+                      ].join(' • '),
+                      style: muted,
+                    ),
+                    if (download != null && !download.failed) ...[
+                      SizedBox(height: tokens.spaceXs),
+                      LinearProgressIndicator(value: download.progress),
+                    ],
+                    if (download != null && download.failed)
+                      Text(
+                        download.error == null
+                            ? l10n.filesSaveFailed
+                            : eventErrorText(l10n, download.error!),
+                        style: muted.copyWith(color: scheme.error),
+                      ),
+                    if (saved && download == null)
+                      Text(l10n.filesOnPhone, style: muted),
+                  ],
+                ),
+              ),
+              if (running)
+                IconButton(
+                  key: Key('cancel-download-${file.id}'),
+                  tooltip: l10n.cancelButton,
+                  onPressed: () =>
+                      ref.read(downloadsProvider.notifier).cancel(file.id),
+                  icon: const Icon(AppIcons.close),
+                )
+              else if (download != null)
+                TextButton(onPressed: onTap, child: Text(l10n.retryButton))
+              else
+                Icon(
+                  saved ? AppIcons.check : AppIcons.download,
+                  color: scheme.primary,
+                  semanticLabel: saved ? l10n.filesOpen : l10n.filesDownload,
+                ),
+              if (onDelete != null)
+                IconButton(
+                  key: Key('delete-${file.id}'),
+                  tooltip: l10n.filesDelete,
+                  onPressed: onDelete,
+                  icon: const Icon(AppIcons.delete),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// This event's part of the upload queue.
+class _UploadSection extends ConsumerWidget {
+  const _UploadSection({required this.eventId});
+
+  final String eventId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final tokens = Theme.of(context).extension<AppTokens>()!;
+    final items = [
+      for (final item in ref.watch(uploadQueueProvider).items)
+        if (item.eventId == eventId) item,
+    ];
+    if (items.isEmpty) return const SizedBox.shrink();
+    final muted = AppTypography.bodySm.copyWith(color: scheme.onSurfaceVariant);
+    final queue = ref.read(uploadQueueProvider.notifier);
+    return Column(
+      key: const Key('upload-queue'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(l10n.filesUploading, style: AppTypography.titleMd),
+        Text(l10n.filesUploadKeepsGoing, style: muted),
+        for (final item in items)
+          ListTile(
+            // Two files may have the same name.
+            key: Key('upload-${item.uploadId}'),
+            contentPadding: EdgeInsets.zero,
+            title: Text(
+              _isolated(item.name),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            subtitle: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  switch (item.status) {
+                    UploadStatus.queued => l10n.filesQueued,
+                    UploadStatus.preparing => l10n.filesPreparing,
+                    UploadStatus.uploading => l10n.filesSending,
+                    UploadStatus.waiting => l10n.filesWaiting,
+                    UploadStatus.failed => uploadErrorText(l10n, item.error),
+                  },
+                  style: item.status == UploadStatus.failed
+                      ? muted.copyWith(color: scheme.error)
+                      : muted,
+                ),
+                if (item.status == UploadStatus.uploading)
+                  LinearProgressIndicator(value: item.progress),
+              ],
+            ),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (item.status == UploadStatus.failed && item.path.isNotEmpty)
+                  TextButton(
+                    key: Key('retry-upload-${item.name}'),
+                    onPressed: () => queue.retry(item.uploadId),
+                    child: Text(l10n.retryButton),
+                  ),
+                IconButton(
+                  key: Key('remove-upload-${item.name}'),
+                  tooltip: l10n.filesRemoveFromQueue,
+                  onPressed: () => queue.remove(item.uploadId),
+                  icon: const Icon(AppIcons.close),
+                ),
+              ],
+            ),
+          ),
+        SizedBox(height: tokens.spaceMd),
+      ],
+    );
+  }
+}
+
+/// Why a file was not shared; null means the phone could not read it.
+String uploadErrorText(AppLocalizations l10n, ApiException? error) =>
+    switch (error?.code) {
+      null => l10n.filesReadFailed,
+      ApiErrorCode.tooLarge => l10n.errorFileTooLarge,
+      ApiErrorCode.limitReached => l10n.errorFileLimit,
+      ApiErrorCode.notEditable => l10n.filesNotEditable,
+      _ => eventErrorText(l10n, error!),
+    };
