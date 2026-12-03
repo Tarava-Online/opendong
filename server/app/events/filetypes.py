@@ -51,20 +51,23 @@ _BITRATES_MPEG1 = (32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320
 _BITRATES_MPEG2 = (8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160)
 # By the version bits: 3 is MPEG 1, 2 is MPEG 2, 0 is MPEG 2.5.
 _SAMPLE_RATES = {3: (44100, 48000, 32000), 2: (22050, 24000, 16000), 0: (11025, 12000, 8000)}
-_MAX_PADDING = 64 * 1024
+_MAX_ID3_TAGS = 4
+# Matched in place: nothing of the data is copied.
+_PADDING = re.compile(rb"\x00{0,65536}")
 
 
 def _after_id3(data: bytes) -> int:
-    """Where the audio starts, past any ID3v2 tags and the padding that follows them."""
+    """Where the audio starts, past a few ID3v2 tags and the padding that follows them."""
     pos = 0
-    while data[pos : pos + 3] == b"ID3":
+    for _ in range(_MAX_ID3_TAGS):
+        if not data.startswith(b"ID3", pos):
+            break
         header = data[pos : pos + 10]
         if len(header) < 10 or any(byte >= 0x80 for byte in header[6:10]):
             raise ValueError("bad ID3 header")
         size = header[6] << 21 | header[7] << 14 | header[8] << 7 | header[9]
         pos += 10 + size + (10 if header[5] & 0x10 else 0)  # 0x10: a footer follows
-        rest = data[pos : pos + _MAX_PADDING]
-        pos += len(rest) - len(rest.lstrip(b"\x00"))
+        pos = _PADDING.match(data, pos).end()
     return pos
 
 
