@@ -3,7 +3,8 @@
 - Status: Accepted
 - Date: 2026-12-02
 - Amended 2026-12-03 after the security review: at most 10 subscriptions per user, an enqueue
-  that does not wait for locked rows, a payload padded to 256 bytes and a bounded sender round.
+  that does not wait for locked rows, a payload padded to 256 bytes, a bounded sender round and
+  `push_gone` matching the endpoint.
 
 ## Context
 
@@ -108,7 +109,7 @@ empty setting into NULL.
 | `push_enqueue_event_finalized(event)` | the event is in the current group and the caller is an active member of it. |
 | `push_enqueue_transfer(transfer)` | the transfer is in the current group and the caller is a party to it or the custodian recorded on it. |
 | `push_claim(limit, max_idle)` | none (the sender). Takes due rows with `FOR UPDATE SKIP LOCKED`, counts the attempt, sets the next one. |
-| `push_done(id)`, `push_gone(session)` | none (the sender). |
+| `push_done(id)`, `push_gone(session, endpoint)` | none (the sender). `push_gone` deletes the subscription only if both match. |
 
 The enqueue functions take only the object's id. They derive recipients and kind from stored
 rows, and they queue **only when that row changed in the current transaction**
@@ -172,7 +173,7 @@ own transaction. A whole round is bounded to 120 seconds. Before returning rows,
 | Answer from the push server | Effect |
 | --- | --- |
 | 2xx | mark the row sent |
-| 404, 410 | delete the subscription |
+| 404, 410 | delete the subscription, only if it still has that endpoint |
 | 408, 429, 5xx, network error | try again later with growing delays, at most 5 attempts or 24 hours |
 | anything else | mark the row sent (give up) |
 

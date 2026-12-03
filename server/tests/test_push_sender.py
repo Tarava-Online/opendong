@@ -119,6 +119,22 @@ async def test_a_gone_endpoint_removes_the_subscription(
     assert await notices(db_env, world) == []
 
 
+@pytest.mark.parametrize("answer", [404, 410])
+async def test_a_new_endpoint_survives_the_answer_for_the_old_one(
+    db_env: DbEnv, world: World, server: FakePush, answer: int
+) -> None:
+    _, old = await _queued(world)
+    new = Subscriber()
+
+    async def resubscribe(_: httpx.Request) -> None:
+        await subscribe(world.bob, new)
+
+    server.before, server.answer = resubscribe, answer
+    await _sender(world).send_once()
+    assert [str(request.url) for request in server.requests] == [old.endpoint]
+    assert await subscriptions(db_env) == [(world.bob.id, new.endpoint)]
+
+
 @pytest.mark.parametrize(
     "answer",
     [

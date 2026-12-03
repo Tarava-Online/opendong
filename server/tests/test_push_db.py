@@ -374,9 +374,16 @@ async def test_the_functions_without_a_caller_check_need_no_setting(
         s=await session_of(db_env, world.bob),
     )
     session = await session_of(db_env, world.carol)
+    ((endpoint,),) = await admin_query(
+        db_env.admin_url, "SELECT endpoint FROM push_subscriptions WHERE session_id = :s", s=session
+    )
+    gone = text("SELECT push_gone(:s, :e)")
     async with app_sessionmaker() as s, s.begin():
         await s.execute(text("SELECT push_done(:i)"), {"i": first})
-        await s.execute(text("SELECT push_gone(:s)"), {"s": session})
+        await s.execute(gone, {"s": session, "e": f"{ORIGIN}/another"})
+    assert world.carol.id in {user for user, _ in await subscriptions(db_env)}
+    async with app_sessionmaker() as s, s.begin():
+        await s.execute(gone, {"s": session, "e": endpoint})
     assert world.carol.id not in {user for user, _ in await subscriptions(db_env)}
     assert await _rows(db_env) == [(first, True, 0)]
 
@@ -404,7 +411,7 @@ async def test_a_group_setting_alone_gives_no_access(
         ("push_enqueue_transfer(uuid)", True),
         ("push_claim(integer, interval)", True),
         ("push_done(uuid)", True),
-        ("push_gone(uuid)", True),
+        ("push_gone(uuid, text)", True),
         ("push_session_revoked()", False),
     ],
 )

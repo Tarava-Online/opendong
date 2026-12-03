@@ -39,7 +39,7 @@ _CLAIM = text(
     "FROM push_claim(:limit, CAST(:idle AS double precision) * interval '1 second')"
 )
 _DONE = text("SELECT push_done(:id)")
-_GONE_QUERY = text("SELECT push_gone(:id)")
+_GONE_QUERY = text("SELECT push_gone(:id, :endpoint)")
 
 
 def payload(row: Any) -> bytes:
@@ -103,9 +103,9 @@ class PushSender:
             await response.aclose()  # unread
         return response.status_code
 
-    async def _record(self, query: Any, object_id: Any) -> None:
+    async def _record(self, query: Any, object_id: Any, **params: Any) -> None:
         async with self.sm() as s, s.begin():
-            await s.execute(query, {"id": object_id})
+            await s.execute(query, {"id": object_id, **params})
 
     async def _deliver(self, row: Any) -> None:
         # Checked again: the operator may have removed the origin since the subscription.
@@ -124,7 +124,7 @@ class PushSender:
             logger.warning("push delivery failed (%s)", type(exc).__name__)
             status = None
         if status in _GONE:
-            await self._record(_GONE_QUERY, row["session_id"])
+            await self._record(_GONE_QUERY, row["session_id"], endpoint=row["endpoint"])
         elif status is None or status in _RETRY or 500 <= status < 600:
             # The claim has set the next attempt already.
             if row["attempts"] >= MAX_ATTEMPTS:

@@ -45,7 +45,7 @@ NEW_FUNCTIONS = (
     ("push_enqueue_transfer(uuid)", True),
     ("push_claim(integer, interval)", True),
     ("push_done(uuid)", True),
-    ("push_gone(uuid)", True),
+    ("push_gone(uuid, text)", True),
     ("push_session_revoked()", False),
 )
 
@@ -318,11 +318,14 @@ UPDATE public.push_outbox o
         "sql",
         "UPDATE public.push_outbox SET sent_at = now() WHERE id = p_id AND sent_at IS NULL",
     )
+    # Only while the subscription still has the endpoint that was answered as gone: the device
+    # may have sent a new one meanwhile.
     _create_function(
-        "push_gone(p_session uuid)",
+        "push_gone(p_session uuid, p_endpoint text)",
         "void",
         "sql",
-        "DELETE FROM public.push_subscriptions WHERE session_id = p_session",
+        "DELETE FROM public.push_subscriptions "
+        "WHERE session_id = p_session AND endpoint = p_endpoint",
     )
 
 

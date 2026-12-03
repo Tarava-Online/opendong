@@ -87,7 +87,8 @@ RESET_STATEMENTS = [
     "DROP FUNCTION IF EXISTS push_enqueue_transfer(uuid)",
     "DROP FUNCTION IF EXISTS push_claim(integer, interval)",
     "DROP FUNCTION IF EXISTS push_done(uuid)",
-    "DROP FUNCTION IF EXISTS push_gone(uuid)",
+    "DROP FUNCTION IF EXISTS push_gone(uuid)",  # an earlier draft of 0016
+    "DROP FUNCTION IF EXISTS push_gone(uuid, text)",
     "DROP FUNCTION IF EXISTS push_session_revoked() CASCADE",  # its trigger is on sessions
     # 0015_transfer_receipts
     "DROP TABLE IF EXISTS transfer_receipts CASCADE",
