@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -5,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import '../../api/api_error.dart';
 import '../../api/event_models.dart';
 import '../../api/group_models.dart';
+import '../../api/ledger_api.dart';
 import '../../api/ledger_models.dart';
 import '../../core/formatting.dart';
 import '../../l10n/gen/app_localizations.dart';
@@ -17,6 +20,7 @@ import '../../theme/app_typography.dart';
 import '../auth/auth_error_text.dart';
 import '../expenses/expense_format.dart';
 import '../groups/group_widgets.dart';
+import '../profile/platform_services.dart';
 import '../profile/profile_widgets.dart';
 import 'ledger_sheets.dart';
 import 'settlement_format.dart';
@@ -187,6 +191,12 @@ class BalanceCard extends ConsumerWidget {
                         : scheme.error,
                   ),
                 ),
+                SizedBox(height: tokens.spaceXs),
+                _StatementButton(
+                  label: l10n.statementDownload,
+                  fileStem: 'dongino-statement',
+                  fetch: (api, lang) => api.myStatement(group.id, lang: lang),
+                ),
                 if (mine.waitingForMe > 0) ...[
                   SizedBox(height: tokens.spaceSm),
                   Pill(
@@ -315,6 +325,19 @@ class FundCard extends ConsumerWidget {
                       style: AppTypography.labelLg,
                     ),
                   ],
+                  if (isCustodian && data.overview != null) ...[
+                    SizedBox(height: tokens.spaceSm),
+                    Text(
+                      l10n.fundDepositsTitle,
+                      style: AppTypography.labelLg,
+                    ),
+                    for (final deposit in data.overview!.deposits)
+                      Text(
+                        '${names.name(deposit.personId)}: '
+                        '${moneyText(l10n, deposit.deposit)}',
+                        style: AppTypography.bodyMd,
+                      ),
+                  ],
                   SizedBox(height: tokens.spaceSm),
                   // One row: the buttons share the width and shrink their
                   // short labels instead of wrapping to a second line.
@@ -381,6 +404,13 @@ class FundCard extends ConsumerWidget {
                         ),
                     ],
                   ),
+                  if (isCustodian)
+                    _StatementButton(
+                      label: l10n.fundStatementDownload,
+                      fileStem: 'dongino-fund-statement',
+                      fetch: (api, lang) =>
+                          api.fundStatement(group.id, lang: lang),
+                    ),
                 ],
               ),
             );
@@ -389,6 +419,62 @@ class FundCard extends ConsumerWidget {
       ),
     );
   }
+}
+
+/// Downloads a statement and hands it to the "save as" screen. The bytes stay
+/// in memory: nothing is written anywhere the user did not choose.
+class _StatementButton extends ConsumerStatefulWidget {
+  const _StatementButton({
+    required this.label,
+    required this.fileStem,
+    required this.fetch,
+  });
+
+  final String label;
+  final String fileStem;
+  final Future<Uint8List> Function(LedgerApi api, String lang) fetch;
+
+  @override
+  ConsumerState<_StatementButton> createState() => _StatementButtonState();
+}
+
+class _StatementButtonState extends ConsumerState<_StatementButton> {
+  bool _busy = false;
+
+  Future<void> _download() async {
+    if (_busy) return;
+    final l10n = AppLocalizations.of(context);
+    final api = ref.read(ledgerApiProvider);
+    final save = ref.read(saveFileProvider);
+    final now = DateTime.now();
+    String two(int n) => n.toString().padLeft(2, '0');
+    final name =
+        '${widget.fileStem}-${now.year}-${two(now.month)}-${two(now.day)}.pdf';
+    setState(() => _busy = true);
+    try {
+      final bytes = await widget.fetch(api, l10n.localeName);
+      if (!mounted) return;
+      final saved = await save(name, bytes);
+      if (saved && mounted) showMessage(context, l10n.statementSaved);
+    } on ApiException catch (e) {
+      if (mounted) showApiError(context, e);
+    } on Exception {
+      // The save screen or the chosen storage failed.
+      if (mounted) showMessage(context, l10n.statementSaveFailed);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Align(
+    alignment: AlignmentDirectional.centerStart,
+    child: TextButton.icon(
+      onPressed: _busy ? null : _download,
+      icon: const Icon(AppIcons.download),
+      label: Text(widget.label),
+    ),
+  );
 }
 
 /// A compact action of the fund card. Equal width, one line, so that up to

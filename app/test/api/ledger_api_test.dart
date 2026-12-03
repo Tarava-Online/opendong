@@ -1,3 +1,6 @@
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
 import 'package:dongino/api/api_error.dart';
 import 'package:dongino/api/event_models.dart';
 import 'package:dongino/api/ledger_api.dart';
@@ -21,7 +24,50 @@ const _g = '/v1/groups/g1';
 Matcher _apiError(ApiErrorCode code) =>
     isA<ApiException>().having((e) => e.code, 'code', code);
 
+ResponseBody _pdfBody(int status, List<int> bytes) => ResponseBody.fromBytes(
+  bytes,
+  status,
+  headers: {
+    Headers.contentTypeHeader: ['application/pdf'],
+  },
+);
+
 void main() {
+  group('statements', () {
+    final pdf = Uint8List.fromList([0x25, 0x50, 0x44, 0x46, 0x2d]);
+
+    test('myStatement asks for the language and returns the bytes', () async {
+      final (api, adapter) = _api((r) => _pdfBody(200, pdf));
+
+      final bytes = await api.myStatement('g1', lang: 'fa');
+
+      final request = adapter.requests.single;
+      expect((request.method, request.path), ('GET', '$_g/ledger/me/statement'));
+      expect(request.uri.queryParameters, {'lang': 'fa'});
+      expect(bytes, pdf);
+    });
+
+    test('fundStatement maps the error body that arrives as bytes', () async {
+      final (api, _) = _api(
+        (r) => _pdfBody(403, '{"error":"not_custodian"}'.codeUnits),
+      );
+
+      await expectLater(
+        api.fundStatement('g1', lang: 'en'),
+        throwsA(_apiError(ApiErrorCode.notCustodian)),
+      );
+    });
+
+    test('an empty answer is an error', () async {
+      final (api, _) = _api((r) => _pdfBody(200, const []));
+
+      await expectLater(
+        api.myStatement('g1', lang: 'fa'),
+        throwsA(_apiError(ApiErrorCode.unknown)),
+      );
+    });
+  });
+
   group('balance and journal', () {
     test('myBalance reads the three numbers', () async {
       final (api, adapter) = _api((r) => jsonBody(200, myBalanceJson()));
