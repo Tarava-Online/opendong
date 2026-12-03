@@ -604,6 +604,8 @@ paths:
         override it.
         Since 0.4.0 an open state in any group (ADR-0007) answers 409 `balance_not_zero` unless
         `confirm_balance` is true.
+        Since 0.6.0 (planned) the user's shared files of events are not deleted: they stay
+        available (ADR-0009). To remove them, delete them before the account.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -1656,18 +1658,23 @@ paths:
         One part `file`, at most 20 MiB (20971520 bytes). The type is decided from the content,
         never from the file name or the part's `Content-Type`. Accepted: JPEG, PNG or WebP
         (re-encoded to JPEG, longer side at most 2560 px, all metadata incl. EXIF/GPS removed);
-        MP3, M4A (audio tracks only), Ogg Vorbis or Opus; PDF, UTF-8 text, DOCX, XLSX, PPTX,
-        ZIP. Executables, APK and other application packages, documents with macros and video
-        are refused (400 `unsupported_file`); a photo that cannot be decoded or has more than
-        25 million pixels is 400 `unsupported_image`. Music and documents are stored as sent.
+        MP3, M4A (audio tracks only), Ogg Vorbis or Opus; PDF, UTF-8 text, DOCX, XLSX, PPTX.
+        Plain ZIP archives, executables, APK and other application packages, documents with
+        macros and video are refused (400 `unsupported_file`); a photo that cannot be decoded
+        or has more than 25 million pixels is 400 `unsupported_image`. Music and documents are
+        stored byte for byte, metadata included.
         The part's file name is only a label: the server cleans it and gives it the extension
         of the content; it is never a reason to refuse.
 
-        From the publication of the event on, in every later status (409 `not_editable` only for an event that was never published).
+        Only while the event is `scheduled`, `finalized` or `settled`; a draft or cancelled
+        event answers 409 `not_editable`.
         At most 500 files per event (409 `limit_reached`), 200 MiB per event
         (`event_storage_full`), 1 GiB per group (`group_storage_full`) and the server's quota,
-        5 GiB by default (`server_storage_full`), counted on stored sizes. 60 uploads per user
+        5 GiB by default (`server_storage_full`), counted on stored sizes. 200 uploads per user
         per hour. A quota already full is refused before the body is read.
+
+        One file per request. For several selected files the app sends them one after another,
+        each with its own `upload_id`: a refused file does not stop the rest, a full quota does.
 
         Retry safe: the app makes one `upload_id` per chosen file. The same uploader, event,
         `upload_id` and bytes answer 200 with the stored file, also when the event or a quota
@@ -3707,10 +3714,11 @@ components:
             - application/vnd.openxmlformats-officedocument.wordprocessingml.document
             - application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
             - application/vnd.openxmlformats-officedocument.presentationml.presentation
-            - application/zip
         byte_size: { type: integer, minimum: 1, maximum: 20971520, description: Size of the stored file. }
         uploaded_by_person_id: { type: string, format: uuid }
-        uploaded_by_display_name: { type: [string, "null"] }
+        uploaded_by_display_name:
+          type: [string, "null"]
+          description: Null for a sender who deleted the account (shown as "deleted member"; the file stays) or left the group.
         created_at: { type: string, format: date-time }
         preview:
           type: [string, "null"]
