@@ -563,7 +563,7 @@ paths:
       x-opendong-since: "0.5.0"
       security: [{ bearerAuth: [] }]
       responses:
-        "204": { description: Removed, or there was none. }
+        "204": { description: "Removed, or there was none." }
         "401": { $ref: "#/components/responses/Unauthenticated" }
   /v1/me/export:
     get:

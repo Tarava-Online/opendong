@@ -132,7 +132,8 @@ async def test_a_replay_and_a_cancel_send_nothing(db_env: DbEnv, world: World) -
     body = _body(world, "payment", "bob", "alice", 50)
     transfer = await _create(world.bob, world, body, "pending")
     await clear_outbox(db_env)
-    await _create(world.bob, world, body, "pending")
+    replay = await world.bob.post(_url(world, ""), body)
+    assert replay.status_code == 200, replay.text
     assert await notices(db_env, world) == []
     await _decide(world.bob, world, transfer, "cancel")
     assert await notices(db_env, world) == []

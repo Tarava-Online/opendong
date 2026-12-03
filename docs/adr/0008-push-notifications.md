@@ -122,7 +122,7 @@ for the rows it locked, so a concurrent unsubscribe cannot raise a foreign-key e
 waited for; a skipped subscription gets no notice. Both enqueue functions set
 `lock_timeout = '2s'` for any other lock. The insert is
 `ON CONFLICT (session_id, kind, group_id, object_id) DO UPDATE SET sent_at = NULL, attempts = 0,
-next_attempt_at = now() WHERE push_outbox.sent_at < now() - interval '10 minutes'`: a queued
+created_at = now(), next_attempt_at = now() WHERE push_outbox.sent_at < now() - interval '10 minutes'`: a queued
 notice is not queued twice, one sent less than 10 minutes ago is dropped, an older sent row is
 reused.
 
