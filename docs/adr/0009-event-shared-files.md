@@ -1,6 +1,6 @@
 # 0009. Shared files of an event
 
-- Status: Proposed (product rules approved by the owner; open questions at the end)
+- Status: Proposed (product rules approved by the owner; one open question at the end)
 - Date: 2026-12-03
 
 ## Context
@@ -27,7 +27,8 @@ per event, 1 GiB per group and 5 GiB per server.
 
 The type is decided from the content alone. The file name and the part's `Content-Type` are
 never used to decide it. Anything not in this table is refused with 400 `unsupported_file`,
-which includes every executable format (ELF, PE, Mach-O, DEX, Java class), APK and video.
+which includes every executable format (ELF, PE, Mach-O, DEX, Java class), APK, plain ZIP
+archives and video.
 
 | kind | type | recognised by | stored `content_type` | extension |
 | --- | --- | --- | --- | --- |
@@ -37,15 +38,17 @@ which includes every executable format (ELF, PE, Mach-O, DEX, Java class), APK a
 | `music` | Ogg | `OggS` pages whose streams are all Vorbis or Opus (Theora is video) | `audio/ogg` | `ogg` |
 | `file` | PDF | `%PDF-` at offset 0 | `application/pdf` | `pdf` |
 | `file` | DOCX, XLSX, PPTX | ZIP with `[Content_Types].xml` and `word/document.xml`, `xl/workbook.xml` or `ppt/presentation.xml`, and no `vbaProject.bin` (macros) | the OOXML media type | `docx`, `xlsx`, `pptx` |
-| `file` | ZIP | a ZIP local header at offset 0 (no self-extracting prefix) that is none of the above | `application/zip` | `zip` |
 | `file` | text | valid UTF-8 (a BOM is allowed) without NUL or other control characters than tab, CR and LF | `text/plain; charset=utf-8` | `txt` |
 
 - The checks run in the order of the table; text is last, because it matches the most.
-- ZIP files: only the central directory is read, **nothing is ever extracted**, and more than
-  10,000 entries is refused. A ZIP is refused when it is an application package: it has
-  `AndroidManifest.xml`, `classes*.dex` or `META-INF/MANIFEST.MF` at its root, an entry ending
-  in `.apk`, or a macro project. Other contents of an archive are not inspected (open
-  question 3).
+- **Plain ZIP archives are refused** (decided by the owner, 2026-12-03). DOCX, XLSX and PPTX are
+  ZIP containers and stay accepted when they pass the checks below; any other ZIP is
+  `unsupported_file`.
+- Office containers: the ZIP local header is at offset 0 (no self-extracting prefix), only the
+  central directory is read, **nothing is ever extracted**, and more than 10,000 entries is
+  refused. A container is also refused when it has a macro project, or is an application
+  package: `AndroidManifest.xml`, `classes*.dex` or `META-INF/MANIFEST.MF` at its root, or an
+  entry ending in `.apk`.
 - An empty file is `unsupported_file`.
 - Parsing runs off the event loop, never with an external program, and any parser error is a
   refusal, not a 500.
@@ -63,8 +66,8 @@ For each photo the server also makes a **preview**: longer side at most 32 px, b
 **at most 3072 bytes** (quality is lowered until it fits). It is stored in the database row and
 sent inline in the list, so listing needs no object request and no download.
 
-Music and documents are stored **byte for byte**. Their metadata is not removed (open
-question 2).
+Music and documents are stored **byte for byte**. Their metadata, which can hold a name or a
+location, is not removed (accepted by the owner, 2026-12-03).
 
 ### File names
 
@@ -88,7 +91,7 @@ Every object has the key `event-files/<uuid>.<extension>`, with a random UUID ma
 server and different from the file's id. Nothing a user sends is part of it. The database
 enforces:
 
-- `CHECK`: `object_key` matches `^event-files/<uuid>[.](jpg|mp3|m4a|ogg|pdf|txt|docx|xlsx|pptx|zip)$`;
+- `CHECK`: `object_key` matches `^event-files/<uuid>[.](jpg|mp3|m4a|ogg|pdf|txt|docx|xlsx|pptx)$`;
 - `CHECK`: `kind`, `content_type`, the extension of `object_key` and the extension of `name` are
   one row of the table above;
 - `UNIQUE (object_key)`.
@@ -134,17 +137,16 @@ file with a new id. This keeps the file id server-made, which immutability on th
 | action | who (must see the event, else 404) | event status |
 | --- | --- | --- |
 | list, download URL | every viewer | any |
-| upload | an active member who is in `event_attendees` of the event, else 403 `not_attendee` | any status once the event was published (`published_at` is set); else 409 `not_editable` |
+| upload | an active member who is in `event_attendees` of the event, else 403 `not_attendee` | `scheduled`, `finalized`, `settled`; else 409 `not_editable` |
 | delete | the uploader, the organizer, a group admin; else 403 `not_file_editor` | any |
 
 - Visibility is `app_can_see_event()` of ADR-0005, unchanged. The organizer or an admin who
   does not attend cannot upload; a bearer who does not attend cannot upload.
-- **Upload opens when the event is published and never closes** (decided by the owner,
-  2026-12-03): `scheduled`, `finalized`, `settled`, and `cancelled` if it had been published.
-  Members may share files long after the event. Only an event that was never published
-  (a draft, or a draft that was cancelled) takes none. List, download and delete have no
-  status rule. Files are not money records and are not part of the finalize lock or the
-  snapshot.
+- **Upload opens when the event is published and never closes, except on a cancelled event**
+  (decided by the owner, 2026-12-03): `scheduled`, `finalized` and `settled` take uploads, so
+  members may share files long after the event. A draft and a cancelled event take none.
+  Listing, downloading and deleting existing files work in every status. Files are not money
+  records and are not part of the finalize lock or the snapshot.
 - A person who leaves the group or the event keeps no access they would not otherwise have;
   their files stay with the event.
 - Order of checks on an upload: 404, 403, replay of a stored `upload_id`, 409 `not_editable`,
@@ -155,7 +157,7 @@ file with a new id. This keeps the file id server-made, which immutability on th
 
 | limit | value | error (409) |
 | --- | --- | --- |
-| files of one event | 500 (proposed, open question 3) | `limit_reached` |
+| files of one event | 500 | `limit_reached` |
 | bytes of one event | 200 MiB | `event_storage_full` |
 | bytes of all events of a group | 1 GiB | `group_storage_full` |
 | bytes of all events on the server | 5 GiB, `OPENDONG_FILES_SERVER_QUOTA_BYTES` | `server_storage_full` |
@@ -186,7 +188,7 @@ bound.
 | limit | value | answer |
 | --- | --- | --- |
 | file | 20 MiB (body: file plus 16 KiB) | 413 `too_large` |
-| uploads per user per hour, replays and refusals count | 60 | 429 `rate_limited` |
+| uploads per user per hour, replays and refusals count | 200 | 429 `rate_limited` |
 | download URLs per user per hour | 600 | 429 `rate_limited` |
 | uploads being received by one API process | 3, and 1 per user | 503 `unavailable` |
 | time to receive one body | 600 s | 503 `unavailable` |
@@ -196,6 +198,20 @@ by `read_upload` with this size limit, in memory only, after authentication and 
 above. A slot is taken before the body is read. Three slots need a few hundred MiB at the peak.
 The object store client uses a read timeout of at least 60 s for these writes (10 s today).
 Deleting is never rate limited.
+
+### Several files at once
+
+A member can select several files in one go. The API does not change: **one request uploads one
+file**. The app queues them and sends them one after another, each with its own `upload_id`,
+and shows the progress of each.
+
+- A refused file (400, 413, 409 `upload_id_conflict`) is marked as failed and the queue goes on.
+- A full quota (409 `event_storage_full`, `group_storage_full`, `server_storage_full` or
+  `limit_reached`) stops the queue.
+- 429 pauses it for `Retry-After`; a 503 or a lost answer is retried with the same
+  `upload_id`.
+
+The limit of 200 uploads per hour lets a batch of photos through.
 
 ### Listing and downloading
 
@@ -223,19 +239,19 @@ receipts. Every path goes through it:
 | --- | --- |
 | delete of a file | `event_file_remove()` deletes the row; the API then deletes the object at once, and the sweeper retries a failure |
 | delete of an event (only drafts: `eventDelete`, `events_release_left_people()`, an operator's statement) | `ON DELETE CASCADE`; the row trigger fires for cascaded rows. A draft never has files under the upload rule; the cascade covers it if that changes |
-| account deletion | **every file the account uploaded, in every group, also groups it left, is deleted** (open question 4) |
+| account deletion | **deletes no file** (below), so it queues nothing |
 | a failed or refused upload | `stored_object` queues the key |
 
 `TRUNCATE` fires no row trigger; nothing in the application truncates. Groups are never deleted
 today; a future group deletion must delete events or files row by row.
 
-**Account deletion.** A `SECURITY DEFINER` trigger on `users` (`AFTER UPDATE OF deleted_at`,
-when it becomes set) deletes the rows whose uploader is a person of that user. It needs no call
-by the service, covers every path that deletes an account, and rolls back with a refused
-deletion. It cannot race an upload: an upload holds the group row and requires an active
-member, and the account deletion locks every group of the user while leaving it. Unlike
-receipts, which are the group's money record and stay, these are the person's own photos and
-documents. Copies on other phones and in backups are not reached.
+**Account deletion.** The files the account uploaded **stay available** to everyone who may see
+their event (decided by the owner, 2026-12-03), as receipts do. The person row stays, so the
+rows keep their uploader; the sender's name is then null and the app shows a deleted member.
+Whoever wants their files gone deletes them **before** deleting the account; afterwards the
+organizer or an admin who sees the event can delete them. The **privacy notice and the threat
+model must state** that shared files, with the metadata kept in music and documents, remain
+after account deletion.
 
 The data export gains `files_uploaded`: group id, event id, file id, kind, name, size and time
 of the caller's files, without content.
@@ -267,7 +283,6 @@ AND app_can_see_event(event_id)
 | `app_event_file_usage(p_event_id)`, `STABLE` definer | count and bytes of the event, bytes of the group and the server; nothing unless `app_can_see_event(p_event_id)` | yes |
 | `event_file_add(...)` definer | the steps under "Quotas"; the uploader is `app_current_person_id()`, never a parameter; takes the server quota from the service | yes |
 | `event_file_remove(p_event_id, p_file_id)` definer | lock the group; `not_found` unless the caller sees the event and the file is of it; require uploader, organizer or admin; delete; return the key | yes |
-| `event_files_delete_of_account()` definer trigger | account deletion, above | no |
 | `event_files_queue_object()` invoker trigger | outbox | no |
 | `event_files_guard()` invoker trigger | refuses `UPDATE`, stamps `created_at` | no |
 | `my_event_file_export()`, `STABLE` definer | the caller's own files for the export | yes |
@@ -295,7 +310,8 @@ Tests of the server task, as the application role: a member of the group who may
 event (plain member and admin) gets 404 on all four routes; a member of another group gets 404
 with either group id; an empty session setting reads nothing; a direct `INSERT` or `DELETE` is
 refused; concurrent uploads at the edge of each quota never exceed it; every deletion path
-leaves the key in the outbox.
+leaves the key in the outbox; draft and cancelled events refuse an upload and still serve and
+delete their files.
 
 ### Backups
 
@@ -341,21 +357,26 @@ accept about 21 MiB:
 
 - The server now stores files it cannot sanitise. It never executes, extracts or renders them,
   and serves them only as attachments from the store's host, but a member can still share a
-  malicious document or archive with the others. Content sniffing narrows types, it is not a
-  malware scan, and a crafted file can be valid as two types.
+  malicious document with the others. Content sniffing narrows types, it is not a malware scan,
+  a crafted file can be valid as two types, and an office container can carry entries that are
+  not inspected.
 - Photos lose their metadata; music and documents keep theirs.
 - A group member learns from `group_storage_full` or `server_storage_full` that others use
   space, not who or what.
 - One member can fill an event, five events fill a group, five groups fill the server. The
   admin's only remedy for a group is deleting files in events they can see.
-- Account deletion removes shared memories from other members' view.
+- Shared files outlive their uploader's account and go on counting against the quotas. The
+  deleted person can no longer remove them.
+- At 200 uploads an hour one user can send up to about 3.9 GiB an hour; the quotas bound what is
+  kept.
 - Downloads leave the app: they stay on the phone after logout, event cancel, deletion of the
   file or loss of access.
 - A URL keeps working for up to 5 minutes after access is lost, as for receipts.
 - Previews are in the database and so in every database dump until it expires.
 - The API process holds uploads in memory; a small server serves three at a time.
 - Follow-up: server, app, backup script and restore, `deploy/README.md`, the threat model (new
-  data type; section 3.1 and 4) and the privacy notice. Not tried yet: that Garage returns the
+  data type; section 3.1 and 4) and the privacy notice, both of which must state that shared
+  files remain after account deletion. Not tried yet: that Garage returns the
   stored `Content-Disposition` on presigned downloads; verify before the server task relies
   on it.
 
@@ -371,17 +392,13 @@ accept about 21 MiB:
 - **`INSERT` and `DELETE` grants with RLS and triggers:** the quota needs sums over events the
   caller may not see, so a definer function is needed anyway; one write door is simpler to
   review.
-- **Keep files after account deletion, as receipts:** keeps galleries complete, but keeps
-  personal photos of someone who asked to be erased.
+- **Delete a person's files with their account:** erases their photos and documents, but takes
+  shared memories away from the others. The owner chose to keep them.
 - **Decide the type from the extension or the client's type:** both are chosen by the sender.
 - **Tar shared files daily with the images:** up to fourteen copies of the largest data.
 - **Thumbnails fetched as objects:** a download per row, which the owner ruled out.
 
 ## Open questions
 
-1. Music and documents keep embedded metadata (an M4A voice memo or a PDF can carry a location
-   or a name). Accept and say so in the app, or strip audio tags?
-2. A ZIP can still carry executables other than APK. Accept, refuse more entry extensions, or
-   drop ZIP?
-3. A cap of 500 files per event is added to keep lists bounded. Agreed?
-4. Account deletion deletes the person's shared files. Agreed, or keep them like receipts?
+1. Keep location metadata of shared photos? As written under "Photos", all metadata, location
+   included, is removed; this stands until the owner decides.
