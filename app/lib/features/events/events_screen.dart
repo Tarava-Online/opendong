@@ -4,10 +4,12 @@ import 'package:go_router/go_router.dart';
 
 import '../../api/event_models.dart';
 import '../../auth/auth_providers.dart';
+import '../../core/jalali_format.dart';
 import '../../events/event_logic.dart';
 import '../../events/event_providers.dart';
 import '../../groups/group_providers.dart';
 import '../../l10n/gen/app_localizations.dart';
+import '../../ledger/ledger_providers.dart';
 import '../../router/app_router.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/app_tokens.dart';
@@ -17,6 +19,7 @@ import '../auth/auth_error_text.dart';
 import '../groups/group_switcher.dart';
 import 'event_format.dart';
 import 'event_widgets.dart';
+import 'home_summary.dart';
 
 /// Room under the last card for the floating "new event" button.
 const double _fabClearance = 88;
@@ -112,6 +115,8 @@ class _EventList extends ConsumerWidget {
 
     Future<void> refresh() async {
       final groups = ref.read(groupsControllerProvider.notifier);
+      ref.invalidate(myBalanceProvider);
+      ref.invalidate(fundProvider);
       await Future.wait([groups.refresh(), controller.refresh()]);
     }
 
@@ -127,6 +132,25 @@ class _EventList extends ConsumerWidget {
     );
 
     final items = <Widget>[
+      const HomeSummary(),
+      SizedBox(height: tokens.spaceLg),
+      // Wrapped, not scrolled: large text moves a chip to the next line.
+      Wrap(
+        spacing: tokens.spaceSm,
+        children: [
+          for (final value in EventFilter.values)
+            ChoiceChip(
+              showCheckmark: false,
+              label: Text(filterLabel(l10n, value)),
+              selected: filter == value,
+              onSelected: (_) =>
+                  ref.read(eventFilterProvider.notifier).select(value),
+            ),
+        ],
+      ),
+      SizedBox(height: tokens.spaceMd),
+      Text(l10n.yourEvents, style: AppTypography.headlineMd),
+      SizedBox(height: tokens.spaceMd),
       if (error != null) ...[
         message(l10n.eventsLoadFailed, color: scheme.error),
         message(eventErrorText(l10n, error), color: scheme.error),
@@ -155,60 +179,21 @@ class _EventList extends ConsumerWidget {
           ),
     ];
 
-    return Column(
-      children: [
-        Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: tokens.pageMargin,
-            vertical: tokens.spaceSm,
-          ),
-          child: SizedBox(
-            width: double.infinity,
-            child: SegmentedButton<EventFilter>(
-              showSelectedIcon: false,
-              // Four words side by side: little padding, and a label that is
-              // still too wide (large text, narrow phone) shrinks whole.
-              style: ButtonStyle(
-                padding: WidgetStatePropertyAll(
-                  EdgeInsets.symmetric(horizontal: tokens.spaceXs),
-                ),
-              ),
-              segments: [
-                for (final value in EventFilter.values)
-                  ButtonSegment(
-                    value: value,
-                    label: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(filterLabel(l10n, value), maxLines: 1),
-                    ),
-                  ),
-              ],
-              selected: {filter},
-              onSelectionChanged: (selection) => ref
-                  .read(eventFilterProvider.notifier)
-                  .select(selection.single),
-            ),
-          ),
+    return RefreshIndicator(
+      onRefresh: refresh,
+      // Built lazily: the next page is asked for when its spinner at the end
+      // comes into reach.
+      child: ListView.builder(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: EdgeInsets.fromLTRB(
+          tokens.pageMargin,
+          tokens.spaceLg,
+          tokens.pageMargin,
+          _fabClearance,
         ),
-        Expanded(
-          child: RefreshIndicator(
-            onRefresh: refresh,
-            // Built lazily: the next page is asked for when its spinner at
-            // the end comes into reach.
-            child: ListView.builder(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: EdgeInsets.fromLTRB(
-                tokens.pageMargin,
-                tokens.spaceSm,
-                tokens.pageMargin,
-                _fabClearance,
-              ),
-              itemCount: items.length,
-              itemBuilder: (context, index) => items[index],
-            ),
-          ),
-        ),
-      ],
+        itemCount: items.length,
+        itemBuilder: (context, index) => items[index],
+      ),
     );
   }
 }
@@ -264,6 +249,7 @@ class _EventCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Expanded(
                     child: Text(event.name, style: AppTypography.titleMd),
@@ -272,13 +258,14 @@ class _EventCard extends StatelessWidget {
                   PhaseChip(phase: event.phase),
                 ],
               ),
-              SizedBox(height: tokens.spaceSm),
+              SizedBox(height: tokens.spaceXs),
               IconLine(
-                icon: AppIcons.calendar,
-                text: formatEventDates(l10n, event.startDate, event.endDate),
+                icon: location == null ? AppIcons.calendar : AppIcons.place,
+                text: [
+                  ?location,
+                  formatEventDates(l10n, event.startDate, event.endDate),
+                ].join(' • '),
               ),
-              if (location != null)
-                IconLine(icon: AppIcons.place, text: location),
               SizedBox(height: tokens.spaceMd),
               const Divider(height: 1),
               SizedBox(height: tokens.spaceMd),
@@ -287,7 +274,13 @@ class _EventCard extends StatelessWidget {
                   Expanded(
                     child: IconLine(
                       icon: AppIcons.group,
-                      text: l10n.attendeeCount(event.attendeeCount),
+                      text: [
+                        l10n.attendeeCount(event.attendeeCount),
+                        if (event.guestCount > 0)
+                          l10n.guestsPlus(
+                            localDigits(l10n, '${event.guestCount}'),
+                          ),
+                      ].join(' + '),
                     ),
                   ),
                   Icon(

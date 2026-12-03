@@ -1,6 +1,8 @@
 /// How expenses are written out.
 library;
 
+import 'package:flutter/widgets.dart';
+
 import '../../api/api_error.dart';
 import '../../api/expense_models.dart';
 import '../../core/formatting.dart';
@@ -8,6 +10,7 @@ import '../../core/jalali_format.dart';
 import '../../expenses/expense_draft.dart';
 import '../../expenses/money.dart';
 import '../../l10n/gen/app_localizations.dart';
+import '../../theme/app_icons.dart';
 import '../auth/auth_error_text.dart';
 
 /// «۱,۲۵۰,۰۰۰ تومان» / "1,250,000 toman".
@@ -28,6 +31,19 @@ String categoryLabel(AppLocalizations l10n, ExpenseCategory category) =>
       ExpenseCategory.supplies => l10n.categorySupplies,
       ExpenseCategory.other => l10n.categoryOther,
     };
+
+IconData categoryIcon(ExpenseCategory category) => switch (category) {
+  ExpenseCategory.food => AppIcons.food,
+  ExpenseCategory.drinks => AppIcons.drinks,
+  ExpenseCategory.groceries => AppIcons.groceries,
+  ExpenseCategory.transport => AppIcons.transport,
+  ExpenseCategory.fuel => AppIcons.fuel,
+  ExpenseCategory.accommodation => AppIcons.accommodation,
+  ExpenseCategory.tickets => AppIcons.tickets,
+  ExpenseCategory.entertainment => AppIcons.entertainment,
+  ExpenseCategory.supplies => AppIcons.supplies,
+  ExpenseCategory.other => AppIcons.expenses,
+};
 
 String actionLabel(AppLocalizations l10n, ExpenseAction action) =>
     switch (action) {

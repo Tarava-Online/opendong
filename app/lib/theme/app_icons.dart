@@ -107,6 +107,36 @@ abstract final class AppIcons {
   /// `receipt_long`
   static const IconData expenses = IconData(0xef6e, fontFamily: _family);
 
+  /// `restaurant`
+  static const IconData food = IconData(0xe56c, fontFamily: _family);
+
+  /// `local_cafe`
+  static const IconData drinks = IconData(0xe541, fontFamily: _family);
+
+  /// `shopping_cart`
+  static const IconData groceries = IconData(0xe8cc, fontFamily: _family);
+
+  /// `directions_car`
+  static const IconData transport = IconData(0xe531, fontFamily: _family);
+
+  /// `local_gas_station`
+  static const IconData fuel = IconData(0xe546, fontFamily: _family);
+
+  /// `hotel`
+  static const IconData accommodation = IconData(0xe53a, fontFamily: _family);
+
+  /// `confirmation_number`
+  static const IconData tickets = IconData(0xe638, fontFamily: _family);
+
+  /// `sports_esports`
+  static const IconData entertainment = IconData(0xea28, fontFamily: _family);
+
+  /// `inventory_2`
+  static const IconData supplies = IconData(0xe1a1, fontFamily: _family);
+
+  /// `savings`
+  static const IconData savings = IconData(0xe2eb, fontFamily: _family);
+
   /// `chat`
   static const IconData chat = IconData(0xe0b7, fontFamily: _family);
 
