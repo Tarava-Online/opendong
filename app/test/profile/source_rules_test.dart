@@ -37,7 +37,11 @@ void main() {
       'lib/auth/session_store.dart',
       'lib/files/saved_files.dart',
     ]);
-    expect(matching(RegExp(r'writeAs(Bytes|String)|openWrite\(')), isEmpty);
+    // file_platform.dart streams a picked file with no path into the app's
+    // temporary folder, for the upload, and discards it afterwards.
+    expect(matching(RegExp(r'writeAs(Bytes|String)|openWrite\(')), [
+      'lib/files/file_platform.dart',
+    ]);
   });
 
   test('network images are the avatar and receipts, in memory only', () {
