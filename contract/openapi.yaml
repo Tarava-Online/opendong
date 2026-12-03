@@ -1663,7 +1663,7 @@ paths:
         The part's file name is only a label: the server cleans it and gives it the extension
         of the content; it is never a reason to refuse.
 
-        Only while the event is `scheduled`, `finalized` or `settled` (409 `not_editable`).
+        From the publication of the event on, in every later status (409 `not_editable` only for an event that was never published).
         At most 500 files per event (409 `limit_reached`), 200 MiB per event
         (`event_storage_full`), 1 GiB per group (`group_storage_full`) and the server's quota,
         5 GiB by default (`server_storage_full`), counted on stored sizes. 60 uploads per user
