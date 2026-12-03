@@ -327,7 +327,7 @@ class AttendeeStrip extends ConsumerWidget {
           : PersonAvatar(person: person!),
       title: others == 0
           ? name
-          : l10n.householdPlus(name, localDigits(l10n, '$others')),
+          : l10n.householdPlus(localDigits(l10n, '$others'), name),
       subtitle: household.bearerAttends
           ? l10n.householdShares(weightText(l10n, weight))
           : l10n.paidBy(nameOf(bearerId)),

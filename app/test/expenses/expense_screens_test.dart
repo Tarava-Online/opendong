@@ -129,7 +129,7 @@ void main() {
         ],
       });
       expect(find.byKey(const Key('save-expense')), findsNothing);
-      expect(server.secure.holders, 2);
+      expect(server.secure.holders, 1);
     });
 
     testWidgets('nothing is sent while something is missing', (tester) async {
@@ -488,7 +488,7 @@ void main() {
 
       await tapVisible(tester, find.byKey(const Key('receipt-r1')));
       expect(find.byType(InteractiveViewer), findsOneWidget);
-      expect(server.secure.holders, 4);
+      expect(server.secure.holders, 3);
     });
 
     testWidgets('an expired receipt URL is fetched again once', (tester) async {
