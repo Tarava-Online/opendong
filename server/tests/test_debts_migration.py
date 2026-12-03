@@ -54,10 +54,11 @@ async def test_an_upgrade_keeps_the_fund_and_adds_debts_and_payments(
 ) -> None:
     sm = app_sessionmaker
     await set_custodian(world, "carol")
+    # Through the API, which needs the schema of the head: before the downgrade.
+    std = await standard(world)
     try:
         await _migrate(db_env, "down", BEFORE)
         # Data written by the functions of 0011, which know no payment.
-        std = await standard(world)
         await deposit(world, sm, "bob", 500)
         async with tenant(world, sm, "alice") as s:
             await finalize_standard(s, world, std)
