@@ -350,6 +350,7 @@ class SentMail:
     to: str
     subject: str
     body: str
+    html: str | None = None
 
 
 class FakeMailer:
@@ -359,10 +360,10 @@ class FakeMailer:
         self.sent: list[SentMail] = []
         self.fail = False
 
-    async def send(self, to: str, subject: str, body: str) -> None:
+    async def send(self, to: str, subject: str, body: str, html: str | None = None) -> None:
         if self.fail:
             raise OSError("smtp down")
-        self.sent.append(SentMail(to, subject, body))
+        self.sent.append(SentMail(to, subject, body, html))
 
     def to(self, address: str) -> list[SentMail]:
         return [m for m in self.sent if m.to == address]
