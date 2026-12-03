@@ -679,7 +679,7 @@ async def test_the_downgrade_is_refused_while_there_is_a_receipt(
     assert "cannot downgrade 0009_expense_receipts: expense_receipts is not empty" in message
     assert "Nothing was changed" in message
     # The head: the refusal also rolls back the downgrade of the later, empty migrations.
-    assert database[0] == [("0015_transfer_receipts",)]
+    assert database[0] == [("0016_push",)]
     assert await _database(db_env) == database
     assert await stored(db_env) == data and await queued(db_env) == []
     assert world.alice.api.store.objects == objects

@@ -78,6 +78,17 @@ async def _setup_roles(admin_url: str, owner_pw: str, app_pw: str) -> None:
 
 
 RESET_STATEMENTS = [
+    # 0016_push
+    "DROP TABLE IF EXISTS push_outbox, push_subscriptions CASCADE",
+    "DROP FUNCTION IF EXISTS push_subscribe(uuid, text, text, text)",
+    "DROP FUNCTION IF EXISTS push_unsubscribe(uuid)",
+    "DROP FUNCTION IF EXISTS push_status(uuid)",
+    "DROP FUNCTION IF EXISTS push_enqueue_event_finalized(uuid)",
+    "DROP FUNCTION IF EXISTS push_enqueue_transfer(uuid)",
+    "DROP FUNCTION IF EXISTS push_claim(integer, interval)",
+    "DROP FUNCTION IF EXISTS push_done(uuid)",
+    "DROP FUNCTION IF EXISTS push_gone(uuid)",
+    "DROP FUNCTION IF EXISTS push_session_revoked() CASCADE",  # its trigger is on sessions
     # 0015_transfer_receipts
     "DROP TABLE IF EXISTS transfer_receipts CASCADE",
     "DROP FUNCTION IF EXISTS transfer_receipts_stamp()",
@@ -482,6 +493,7 @@ async def make_api(db_env: DbEnv, jwt_pem: str):
         hasher=TEST_HASHER,
         balance_guard=None,
         clock=system_clock,
+        push_transport=None,
         **extra,
     ):
         store = MemoryObjectStore()
@@ -503,6 +515,9 @@ async def make_api(db_env: DbEnv, jwt_pem: str):
             store=store,
             balance_guard=balance_guard,
             clock=clock,
+            push_transport=push_transport,
+            # Tests run the rounds of the sender themselves.
+            push_interval=3600,
         )
         lifespan = app.router.lifespan_context(app)
         await lifespan.__aenter__()
