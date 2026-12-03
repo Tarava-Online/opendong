@@ -140,15 +140,46 @@ class _ExpenseCard extends StatelessWidget {
                 ),
               ),
               SizedBox(width: tokens.spaceSm),
-              Text(
-                moneyText(l10n, expense.amount),
-                style: AppTypography.labelLg.copyWith(
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
+              _Amount(text: moneyText(l10n, expense.amount)),
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// An amount with its unit under it, so that the title keeps its width.
+class _Amount extends StatelessWidget {
+  const _Amount({required this.text});
+
+  /// As [moneyText] writes it: the number, a space and the unit.
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final cut = text.lastIndexOf(' ');
+    return Semantics(
+      label: text,
+      excludeSemantics: true,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Text(
+            cut < 0 ? text : text.substring(0, cut),
+            style: AppTypography.labelLg.copyWith(
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+          if (cut >= 0)
+            Text(
+              text.substring(cut + 1),
+              style: AppTypography.bodySm.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+        ],
       ),
     );
   }

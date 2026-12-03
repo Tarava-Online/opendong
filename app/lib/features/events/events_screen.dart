@@ -136,11 +136,17 @@ class _EventList extends ConsumerWidget {
       SizedBox(height: tokens.spaceLg),
       // Wrapped, not scrolled: large text moves a chip to the next line.
       Wrap(
-        spacing: tokens.spaceSm,
+        spacing: tokens.spaceXs,
         children: [
           for (final value in EventFilter.values)
             ChoiceChip(
               showCheckmark: false,
+              // Four side by side on a narrow phone.
+              labelPadding: EdgeInsets.symmetric(horizontal: tokens.spaceXs),
+              padding: EdgeInsets.symmetric(horizontal: tokens.spaceXs),
+              labelStyle: AppTypography.labelSm.copyWith(
+                color: filter == value ? scheme.onPrimary : scheme.onSurface,
+              ),
               label: Text(filterLabel(l10n, value)),
               selected: filter == value,
               onSelected: (_) =>
