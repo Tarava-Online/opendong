@@ -10,6 +10,7 @@ import '../../router/app_router.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
+import '../events/event_widgets.dart';
 import 'avatar_section.dart';
 import 'notification_section.dart';
 import 'platform_services.dart';
@@ -79,24 +80,43 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               child: ListView(
                 padding: EdgeInsets.all(tokens.pageMargin),
                 children: [
-                  AvatarSection(user: user),
-                  SizedBox(height: tokens.spaceSm),
-                  Text(
-                    user.displayName,
-                    textAlign: TextAlign.center,
-                    style: AppTypography.headlineMd.copyWith(
-                      color: scheme.onSurface,
+                  Card(
+                    child: Padding(
+                      padding: EdgeInsets.all(tokens.spaceLg),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          AvatarSection(user: user),
+                          SizedBox(height: tokens.spaceSm),
+                          Text(
+                            user.displayName,
+                            textAlign: TextAlign.center,
+                            style: AppTypography.headlineMd.copyWith(
+                              color: scheme.onSurface,
+                            ),
+                          ),
+                          Text(
+                            user.phone,
+                            textAlign: TextAlign.center,
+                            textDirection: TextDirection.ltr,
+                            style: AppTypography.bodyMd.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                  Text(
-                    user.phone,
-                    textAlign: TextAlign.center,
-                    textDirection: TextDirection.ltr,
-                    style: AppTypography.bodyMd.copyWith(
-                      color: scheme.onSurfaceVariant,
+                  Padding(
+                    padding: EdgeInsets.only(
+                      top: tokens.spaceSection,
+                      bottom: tokens.spaceSm,
+                    ),
+                    child: Text(
+                      l10n.profileAccountSection,
+                      style: AppTypography.titleMd,
                     ),
                   ),
-                  SizedBox(height: tokens.spaceXl),
                   Card(
                     clipBehavior: Clip.antiAlias,
                     child: Column(
@@ -106,16 +126,19 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                           label: l10n.editProfile,
                           onTap: () => context.push(AppRoutes.profileEdit),
                         ),
+                        const Divider(height: 1),
                         _MenuTile(
                           icon: AppIcons.lock,
                           label: l10n.securityTitle,
                           onTap: () => context.push(AppRoutes.profileSecurity),
                         ),
+                        const Divider(height: 1),
                         _MenuTile(
                           icon: AppIcons.devices,
                           label: l10n.sessionsTitle,
                           onTap: () => context.push(AppRoutes.profileSessions),
                         ),
+                        const Divider(height: 1),
                         _MenuTile(
                           icon: AppIcons.download,
                           label: l10n.exportData,
@@ -162,7 +185,7 @@ class _MenuTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListTile(
-      leading: Icon(icon),
+      leading: IconBadge(icon: icon),
       title: Text(label, style: AppTypography.bodyMd),
       trailing: busy
           ? const SizedBox.square(

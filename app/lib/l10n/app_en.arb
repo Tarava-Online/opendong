@@ -240,6 +240,7 @@
   "phaseCancelled": "Cancelled",
   "phaseFinalized": "Finalized",
   "phaseSettled": "Settled",
+  "profileAccountSection": "Account",
   "homeGreeting": "Hi {name}, welcome",
   "@homeGreeting": {"placeholders": {"name": {"type": "String"}}},
   "attendeeCount": "{count} attending",
