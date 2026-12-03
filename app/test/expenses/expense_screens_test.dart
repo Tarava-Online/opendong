@@ -111,8 +111,8 @@ void main() {
       // A dependent has no account.
       expect(find.byKey(const Key('payer-p4')), findsNothing);
       expect(find.text('ذخیره هزینه'), findsOneWidget);
-      // On top of the hub's and the list's.
-      expect(server.secure.holders, 3);
+      // On top of the hub's.
+      expect(server.secure.holders, 2);
 
       await _fillLump(tester);
       expect(fieldText(tester, 'expense-amount'), '۴۰۰,۰۰۰');
@@ -484,7 +484,7 @@ void main() {
       expect(find.text('کباب'), findsOneWidget);
       expect(find.text('ثبت‌کننده: علی'), findsOneWidget);
       expect(find.text('ثبت شد • علی'), findsOneWidget);
-      expect(server.secure.holders, 3);
+      expect(server.secure.holders, 2);
 
       await tapVisible(tester, find.byKey(const Key('receipt-r1')));
       expect(find.byType(InteractiveViewer), findsOneWidget);

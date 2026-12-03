@@ -102,6 +102,9 @@ class _Server {
       ],
     );
     await tapVisible(tester, find.byKey(const Key('event-e1')));
+    // The full table opens from the bar; a draft has none.
+    final bar = find.byKey(const Key('dong-bar'));
+    if (bar.evaluate().isNotEmpty) await tapVisible(tester, bar);
   }
 }
 

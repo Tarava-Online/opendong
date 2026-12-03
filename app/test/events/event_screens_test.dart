@@ -188,6 +188,15 @@ void main() {
       expect(queries().last.queryParameters['cursor'], 'c2');
       expect(queries(), hasLength(2));
 
+      // The filters scroll with the list: back to the top.
+      await tester.scrollUntilVisible(
+        find.text('گذشته'),
+        -400,
+        scrollable: find.descendant(
+          of: find.byType(ListView),
+          matching: find.byType(Scrollable),
+        ),
+      );
       await tester.tap(find.text('گذشته'));
       await tester.pumpAndSettle();
       expect(find.text('سفر قدیمی'), findsOneWidget);
@@ -292,11 +301,15 @@ void main() {
       await server.openEvent(tester);
 
       expect(find.text('برگزارکننده: علی'), findsOneWidget);
+      expect(find.text('علی + ۲ نفر'), findsOneWidget);
+      await tapVisible(tester, find.byKey(const Key('event-household-p1')));
       expect(find.text('خانوار علی'), findsOneWidget);
       expect(find.text('ضریب ۰٫۵ • پرداخت با علی'), findsOneWidget);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
       // Chat and gallery; expenses are there.
       expect(find.text('به‌زودی'), findsNWidgets(2));
-      expect(find.text('جمع: ۰ تومان'), findsOneWidget);
+      expect(find.text('۰ تومان'), findsWidgets);
 
       await tapVisible(tester, find.byKey(const Key('open-maps')));
       expect(server.opened.single.scheme, 'geo');
@@ -309,6 +322,7 @@ void main() {
             : null,
       );
       await server.openEvent(tester);
+      await tapVisible(tester, find.byKey(const Key('event-household-p1')));
       await tapVisible(tester, find.byKey(const Key('attendee-p4')));
 
       await tapVisible(tester, find.text('ضریب ویژه این دورهمی'));
@@ -494,13 +508,13 @@ void main() {
         },
       );
       await server.openEvent(tester);
-      await _choose(tester, 'نهایی کردن');
+      await tapVisible(tester, find.byKey(const Key('finalize-event')));
       await _confirm(tester, 'نهایی کردن');
       expect(find.textContaining('هنوز شروع نشده'), findsOneWidget);
       expect(find.text('ثابت‌شده'), findsNothing);
 
       early = false;
-      await _choose(tester, 'نهایی کردن');
+      await tapVisible(tester, find.byKey(const Key('finalize-event')));
       await _confirm(tester, 'نهایی کردن');
       expect(find.text('ثابت‌شده'), findsOneWidget);
     });
@@ -522,6 +536,7 @@ void main() {
       expect(find.text('ویرایش حاضرین'), findsNothing);
       expect(find.text('افزودن مهمان'), findsNothing);
       expect(find.byTooltip('گزینه‌های مهمان مینا'), findsNothing);
+      await tapVisible(tester, find.byKey(const Key('event-household-p1')));
       await tapVisible(tester, find.byKey(const Key('attendee-p4')));
       expect(find.text('ضریب ویژه این دورهمی'), findsNothing);
     });
