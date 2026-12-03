@@ -9,6 +9,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import AfterValidator
 
+from app.events.covers import EventCoverService
 from app.events.schemas import (
     AttendeesReplaceIn,
     AttendeeUpdateIn,
@@ -25,6 +26,7 @@ from app.events.schemas import (
 )
 from app.events.service import EventService
 from app.groups.routes import Member
+from app.me.upload import UPLOAD_BODY, read_upload
 
 router = APIRouter(prefix="/v1/groups/{group_id}/events", tags=["events"])
 
@@ -34,6 +36,13 @@ def event_service(request: Request) -> EventService:
 
 
 Service = Annotated[EventService, Depends(event_service)]
+
+
+def cover_service(request: Request) -> EventCoverService:
+    return request.app.state.event_covers
+
+
+Covers = Annotated[EventCoverService, Depends(cover_service)]
 
 
 def _unique(values: list[str] | None) -> list[str] | None:
@@ -81,6 +90,23 @@ async def event_update(
 async def event_delete(event_id: uuid.UUID, svc: Service, member: Member) -> Response:
     await svc.delete_event(member, event_id)
     return Response(status_code=204)
+
+
+@router.put(
+    "/{event_id}/cover",
+    operation_id="eventCoverSet",
+    response_model=EventDetailOut,
+    openapi_extra=UPLOAD_BODY,
+)
+async def cover_set(request: Request, event_id: uuid.UUID, svc: Covers, member: Member) -> dict:
+    # Rate limit and every check of the event before any of the body is read.
+    await svc.check_upload(member, event_id)
+    return await svc.put(member, event_id, await read_upload(request))
+
+
+@router.delete("/{event_id}/cover", operation_id="eventCoverDelete", response_model=EventDetailOut)
+async def cover_delete(event_id: uuid.UUID, svc: Covers, member: Member) -> dict:
+    return await svc.remove(member, event_id)
 
 
 @router.post("/{event_id}/publish", operation_id="eventPublish", response_model=EventDetailOut)
