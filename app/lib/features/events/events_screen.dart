@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../api/event_models.dart';
+import '../../auth/auth_providers.dart';
 import '../../events/event_logic.dart';
 import '../../events/event_providers.dart';
 import '../../groups/group_providers.dart';
@@ -11,6 +12,7 @@ import '../../router/app_router.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
+import '../../theme/brand_logo.dart';
 import '../auth/auth_error_text.dart';
 import '../groups/group_switcher.dart';
 import 'event_format.dart';
@@ -31,9 +33,30 @@ class EventsScreen extends ConsumerWidget {
     final refresh = ref.read(groupsControllerProvider.notifier).refresh;
     final error = state.error;
     final hasGroup = state.current != null;
+    final userName = ref.watch(authControllerProvider).user?.displayName;
     return Scaffold(
       appBar: AppBar(
-        title: hasGroup ? const GroupSwitcher() : Text(l10n.navEvents),
+        leading: Padding(
+          padding: EdgeInsetsDirectional.only(start: tokens.pageMargin),
+          child: const Center(child: BrandLogo(size: 36)),
+        ),
+        leadingWidth: 36 + tokens.pageMargin,
+        title: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            hasGroup ? const GroupSwitcher() : Text(l10n.navEvents),
+            if (userName != null)
+              Text(
+                l10n.homeGreeting(userName),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTypography.bodySm.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+          ],
+        ),
         actions: [
           if (hasGroup)
             IconButton(
@@ -256,9 +279,23 @@ class _EventCard extends StatelessWidget {
               ),
               if (location != null)
                 IconLine(icon: AppIcons.place, text: location),
-              IconLine(
-                icon: AppIcons.group,
-                text: l10n.attendeeCount(event.attendeeCount),
+              SizedBox(height: tokens.spaceMd),
+              const Divider(height: 1),
+              SizedBox(height: tokens.spaceMd),
+              Row(
+                children: [
+                  Expanded(
+                    child: IconLine(
+                      icon: AppIcons.group,
+                      text: l10n.attendeeCount(event.attendeeCount),
+                    ),
+                  ),
+                  Icon(
+                    AppIcons.chevron,
+                    size: 18,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ],
               ),
             ],
           ),

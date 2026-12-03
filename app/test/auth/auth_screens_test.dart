@@ -623,6 +623,14 @@ void main() {
       await tester.tap(find.text('پروفایل'));
       await tester.pumpAndSettle();
       expect(find.text('Sara'), findsOneWidget);
+      // Below the fold of the test window.
+      await tester.scrollUntilVisible(
+        find.text('خروج از حساب'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(find.text('خروج از حساب'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('خروج از حساب'));
       await tester.pumpAndSettle();
 

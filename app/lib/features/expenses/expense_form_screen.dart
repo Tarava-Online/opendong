@@ -553,8 +553,12 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
       label = l10n.doneButton;
       action = () => Navigator.of(context).pop(true);
     }
-    return Padding(
+    return Container(
       padding: EdgeInsets.all(tokens.pageMargin),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerLowest,
+        border: Border(top: BorderSide(color: scheme.outlineVariant)),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -633,6 +637,7 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
     final tokens = Theme.of(context).extension<AppTokens>()!;
     return [
       SegmentedButton<ExpenseKind>(
+        showSelectedIcon: false,
         key: const Key('expense-kind'),
         segments: [
           ButtonSegment(
@@ -653,30 +658,40 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
               },
       ),
       SizedBox(height: tokens.spaceLg),
-      TextField(
-        key: const Key('expense-title'),
-        controller: _title,
-        enabled: !_busy,
-        maxLength: kMaxExpenseText,
-        decoration: InputDecoration(labelText: l10n.expenseTitleLabel),
-        onChanged: (_) => _changed(),
-      ),
-      SizedBox(height: tokens.spaceMd),
-      if (_kind == ExpenseKind.lump)
-        _amountField(
-          key: const Key('expense-amount'),
-          controller: _amount,
-          label: l10n.totalAmountLabel,
-        )
-      else
-        InputDecorator(
-          decoration: InputDecoration(labelText: l10n.computedTotalLabel),
-          child: Text(
-            moneyText(l10n, _draft.total),
-            key: const Key('computed-total'),
-            style: AppTypography.titleMd,
+      Card(
+        child: Padding(
+          padding: EdgeInsets.all(tokens.spaceLg),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+            TextField(
+              key: const Key('expense-title'),
+              controller: _title,
+              enabled: !_busy,
+              maxLength: kMaxExpenseText,
+              decoration: InputDecoration(labelText: l10n.expenseTitleLabel),
+              onChanged: (_) => _changed(),
+            ),
+            SizedBox(height: tokens.spaceMd),
+            if (_kind == ExpenseKind.lump)
+              _amountField(
+                key: const Key('expense-amount'),
+                controller: _amount,
+                label: l10n.totalAmountLabel,
+              )
+            else
+              InputDecorator(
+                decoration: InputDecoration(labelText: l10n.computedTotalLabel),
+                child: Text(
+                  moneyText(l10n, _draft.total),
+                  key: const Key('computed-total'),
+                  style: AppTypography.titleMd,
+                ),
+              ),
+            ],
           ),
         ),
+      ),
       if (_kind == ExpenseKind.itemised) ..._lineFields(context),
       _label(l10n.categoryLabel),
       Wrap(
@@ -698,7 +713,12 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
       ),
       ..._payerFields(context, eligible),
       _label(l10n.receiptsSection),
-      _receiptStrip(context, canAdd: true),
+      Card(
+        child: Padding(
+          padding: EdgeInsets.all(tokens.spaceLg),
+          child: _receiptStrip(context, canAdd: true),
+        ),
+      ),
     ];
   }
 
@@ -814,6 +834,7 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
       ),
       _label(l10n.adjustmentLabel),
       SegmentedButton<bool>(
+        showSelectedIcon: false,
         segments: [
           ButtonSegment(value: false, label: Text(l10n.adjustmentAdded)),
           ButtonSegment(value: true, label: Text(l10n.adjustmentDiscount)),

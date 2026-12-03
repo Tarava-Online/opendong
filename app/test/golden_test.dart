@@ -8,6 +8,7 @@ void main() {
 
   testWidgets('shell golden (light)', (tester) async {
     await pumpApp(tester);
+    await precacheBrandLogo(tester);
     await expectLater(
       find.byType(MaterialApp),
       matchesGoldenFile('goldens/shell_light.png'),
@@ -16,6 +17,7 @@ void main() {
 
   testWidgets('shell golden (dark)', (tester) async {
     await pumpApp(tester, brightness: Brightness.dark);
+    await precacheBrandLogo(tester);
     await expectLater(
       find.byType(MaterialApp),
       matchesGoldenFile('goldens/shell_dark.png'),

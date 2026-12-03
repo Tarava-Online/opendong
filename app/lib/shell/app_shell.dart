@@ -24,7 +24,7 @@ class AppShell extends StatelessWidget {
           Expanded(child: navigationShell),
         ],
       ),
-      floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
+      floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
       floatingActionButton: navigationShell.currentIndex == 0
           ? FloatingActionButton.extended(
               onPressed: () => context.push(AppRoutes.eventNew),
@@ -32,24 +32,30 @@ class AppShell extends StatelessWidget {
               label: Text(l10n.newEvent),
             )
           : null,
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: navigationShell.currentIndex,
-        onDestinationSelected: (index) => navigationShell.goBranch(
-          index,
-          initialLocation: index == navigationShell.currentIndex,
-        ),
-        destinations: [
-          NavigationDestination(
-            icon: const Icon(AppIcons.events),
-            label: l10n.navEvents,
-          ),
-          NavigationDestination(
-            icon: const Icon(AppIcons.settlement),
-            label: l10n.navSettlement,
-          ),
-          NavigationDestination(
-            icon: const Icon(AppIcons.profile),
-            label: l10n.navProfile,
+      bottomNavigationBar: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Divider(height: 1),
+          NavigationBar(
+            selectedIndex: navigationShell.currentIndex,
+            onDestinationSelected: (index) => navigationShell.goBranch(
+              index,
+              initialLocation: index == navigationShell.currentIndex,
+            ),
+            destinations: [
+              NavigationDestination(
+                icon: const Icon(AppIcons.events),
+                label: l10n.navEvents,
+              ),
+              NavigationDestination(
+                icon: const Icon(AppIcons.settlement),
+                label: l10n.navSettlement,
+              ),
+              NavigationDestination(
+                icon: const Icon(AppIcons.profile),
+                label: l10n.navProfile,
+              ),
+            ],
           ),
         ],
       ),

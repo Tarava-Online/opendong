@@ -565,6 +565,12 @@ void main() {
     Future<ProfileFakes> open(WidgetTester tester, FakeHandler handler) async {
       final fakes = ProfileFakes(handler);
       await openProfile(tester, fakes);
+      // Last entry of a lazily built list: scroll until it exists.
+      await tester.scrollUntilVisible(
+        find.text('حذف حساب'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
       await tapVisible(tester, find.text('حذف حساب'));
       return fakes;
     }

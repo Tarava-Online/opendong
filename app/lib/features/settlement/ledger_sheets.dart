@@ -598,6 +598,7 @@ class _DebtSheetState extends ConsumerState<DebtSheet> {
               Text(l10n.debtAdd, style: AppTypography.headlineMd),
               SizedBox(height: tokens.spaceMd),
               SegmentedButton<bool>(
+                showSelectedIcon: false,
                 segments: [
                   ButtonSegment(value: true, label: Text(l10n.debtIOwe)),
                   ButtonSegment(value: false, label: Text(l10n.debtOwedToMe)),

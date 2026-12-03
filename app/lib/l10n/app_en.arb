@@ -240,6 +240,9 @@
   "phaseCancelled": "Cancelled",
   "phaseFinalized": "Finalized",
   "phaseSettled": "Settled",
+  "profileAccountSection": "Account",
+  "homeGreeting": "Hi {name}, welcome",
+  "@homeGreeting": {"placeholders": {"name": {"type": "String"}}},
   "attendeeCount": "{count} attending",
 
   "jalaliMonth": "{month, select, m1{Farvardin} m2{Ordibehesht} m3{Khordad} m4{Tir} m5{Mordad} m6{Shahrivar} m7{Mehr} m8{Aban} m9{Azar} m10{Dey} m11{Bahman} m12{Esfand} other{?}}",

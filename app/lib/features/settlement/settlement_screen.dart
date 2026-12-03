@@ -303,7 +303,7 @@ class FundCard extends ConsumerWidget {
                   SizedBox(height: tokens.spaceXs),
                   Text(
                     l10n.fundMyDeposit(moneyText(l10n, data.myDeposit)),
-                    style: AppTypography.titleMd,
+                    style: AppTypography.headlineMd,
                   ),
                   Text(
                     hasCustodian
@@ -496,6 +496,7 @@ class _FundAction extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<AppTokens>()!;
+    final scheme = Theme.of(context).colorScheme;
     const style = ButtonStyle(
       visualDensity: VisualDensity.compact,
       minimumSize: WidgetStatePropertyAll(Size(0, 40)),
@@ -509,7 +510,15 @@ class _FundAction extends StatelessWidget {
       child: Padding(
         padding: EdgeInsetsDirectional.only(end: tokens.spaceSm),
         child: filled
-            ? FilledButton(style: style, onPressed: onPressed, child: text)
+            ? FilledButton(
+                // On the fund card the deposit button is green.
+                style: style.copyWith(
+                  backgroundColor: WidgetStatePropertyAll(scheme.secondary),
+                  foregroundColor: WidgetStatePropertyAll(scheme.onSecondary),
+                ),
+                onPressed: onPressed,
+                child: text,
+              )
             : OutlinedButton(style: style, onPressed: onPressed, child: text),
       ),
     );
@@ -693,7 +702,15 @@ class _SuggestionCard extends StatelessWidget {
               SizedBox(height: tokens.spaceSm),
               Align(
                 alignment: AlignmentDirectional.centerEnd,
-                child: FilledButton.tonal(
+                child: FilledButton(
+                  // Paying is the main action; recording what others paid
+                  // is the quieter one.
+                  style: iPay
+                      ? null
+                      : FilledButton.styleFrom(
+                          backgroundColor: scheme.surfaceContainer,
+                          foregroundColor: scheme.primary,
+                        ),
                   onPressed: () => _sheet(
                     context,
                     TransferSheet(

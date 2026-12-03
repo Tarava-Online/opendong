@@ -278,6 +278,9 @@
   "phaseCancelled": "لغوشده",
   "phaseFinalized": "نهایی‌شده",
   "phaseSettled": "تسویه‌شده",
+  "profileAccountSection": "حساب کاربری",
+  "homeGreeting": "سلام {name}، خوش آمدی",
+  "@homeGreeting": {"placeholders": {"name": {"type": "String"}}},
   "attendeeCount": "{count} حاضر",
   "@attendeeCount": {"placeholders": {"count": {"type": "int", "format": "decimalPattern"}}},
 
