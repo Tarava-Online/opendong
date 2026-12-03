@@ -31,8 +31,17 @@ void main() {
     expect(matching('package:flutter_secure_storage/'), [
       'lib/auth/session_store.dart',
     ]);
-    expect(matching(RegExp(r'_kv\.write\(')), ['lib/auth/session_store.dart']);
-    expect(matching(RegExp(r'writeAs(Bytes|String)|openWrite\(')), isEmpty);
+    // saved_files.dart keeps file ids and MediaStore URIs, nothing secret, and
+    // outlives a logout on purpose (ADR-0009: no second download).
+    expect(matching(RegExp(r'_kv\.write\(')), [
+      'lib/auth/session_store.dart',
+      'lib/files/saved_files.dart',
+    ]);
+    // file_platform.dart streams a picked file with no path into the app's
+    // temporary folder, for the upload, and discards it afterwards.
+    expect(matching(RegExp(r'writeAs(Bytes|String)|openWrite\(')), [
+      'lib/files/file_platform.dart',
+    ]);
   });
 
   test('network images are the avatar and receipts, in memory only', () {

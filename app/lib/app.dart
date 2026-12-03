@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'auth/auth_providers.dart';
 import 'expenses/receipt_services.dart';
+import 'files/downloads.dart';
+import 'files/upload_queue.dart';
 import 'l10n/gen/app_localizations.dart';
 import 'push/push_controller.dart';
 import 'push/push_opener.dart';
@@ -30,6 +32,10 @@ class DonginoApp extends ConsumerWidget {
     // handled whichever screen is open.
     ref.listen(pushControllerProvider, (_, _) {});
     ref.listen(pushOpenerProvider, (_, _) {});
+    // Uploads and downloads go on after their screen is closed, and stop when
+    // the account changes: both need a listener at all times.
+    ref.listen(uploadQueueProvider, (_, _) {});
+    ref.listen(downloadsProvider, (_, _) {});
     return MaterialApp.router(
       onGenerateTitle: (context) => AppLocalizations.of(context).appName,
       theme: AppTheme.light,

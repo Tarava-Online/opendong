@@ -5,6 +5,12 @@
     <!-- "My location" on the map picker, only while it is open. Never in the background. -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+    <!-- Shared files of events: keeps the place of capture of the photos the user picks to
+         share (Android 10+ removes it otherwise). Asked when picking; no media read access. -->
+    <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION"/>
+    <!-- Saving a downloaded file before Android 10; later versions need nothing. -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28"/>
     <!-- The app works without any of it: do not filter devices on the store. -->
     <uses-feature android:name="android.hardware.location" android:required="false"/>
     <uses-feature android:name="android.hardware.location.gps" android:required="false"/>
