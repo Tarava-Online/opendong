@@ -77,6 +77,7 @@ Every value comes from an environment variable, or from a file named by `<VARIAB
 | `OPENDONG_S3_ACCESS_KEY` | yes | access key id (`..._FILE` works) |
 | `OPENDONG_S3_SECRET_KEY` | yes | secret key; normally `OPENDONG_S3_SECRET_KEY_FILE=<path>` |
 | `OPENDONG_INVITE_CODE_KEY` | yes | secret of at least 32 bytes (`openssl rand -hex 32`) that keys the stored invite codes; normally `OPENDONG_INVITE_CODE_KEY_FILE=<path>`. Changing it voids every outstanding invite code |
+| `OPENDONG_FILES_SERVER_QUOTA_BYTES` | no | bytes of all shared files of events together (default `5368709120`, 5 GiB; `0` switches their upload off) |
 | `OPENDONG_OBJECT_SWEEP_INTERVAL_SECONDS` | no | how often queued object deletions are retried (default `300`, 1 to 86400) |
 | `OPENDONG_PUSH_ALLOWED_ORIGINS` | no | comma-separated `https` origins of the UnifiedPush servers the API may call, e.g. `https://push.example.org`; empty (default) means push is off (see Push notifications) |
 | `OPENDONG_ENV_FILE` | no | path of a dotenv file to load |
@@ -172,6 +173,17 @@ runs through `app.db.user_session`, which sets only `app.user_id`.
   shares the upload limit. It is stored as `event-covers/<random uuid>.jpg` and listed in
   `event_covers` (migration `0017_event_cover`), one per event. A database trigger queues the
   key of every deleted row, also when the row goes with its event.
+- Shared files of an event (`.../events/{event_id}/files`,
+  [ADR-0009](../docs/adr/0009-event-shared-files.md), migration `0018_event_files`): photos,
+  music and documents of at most 20 MiB, judged by content, stored as
+  `event-files/<random uuid>.<extension>` as an attachment. Photos are re-encoded to at most
+  2560 px and keep only the place and time of capture; music and documents are stored byte for
+  byte. At most 500 files and 200 MiB per event, 1 GiB per group and
+  `OPENDONG_FILES_SERVER_QUOTA_BYTES` per server; 200 uploads and 600 download URLs per user
+  per hour; three uploads at once per process. Files stay when their uploader deletes the
+  account. The proxy must allow the body size and time
+  ([deploy/README.md](../deploy/README.md#shared-files-of-events)), and the bucket listing
+  for orphans of `event-files/` compares with `event_files.object_key`.
 - Replacing or removing a photo, and deleting the account, queue the old key in
   `pending_object_deletes` in the same transaction, then delete the object right after the
   commit. Removing a receipt, or deleting its expense, does the same; there a database trigger
