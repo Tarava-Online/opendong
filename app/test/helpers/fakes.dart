@@ -8,6 +8,7 @@ import 'package:dongino/auth/auth_providers.dart';
 import 'package:dongino/auth/session_store.dart';
 import 'package:dongino/api/group_models.dart';
 import 'package:dongino/events/event_providers.dart';
+import 'package:dongino/features/events/home_summary.dart';
 import 'package:dongino/events/map_cache.dart';
 import 'package:dongino/groups/group_providers.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -177,6 +178,7 @@ List<Override> fakeBackendOverrides(
   if (!liveGroups) ...[
     groupsControllerProvider.overrideWith(groups ?? FixedGroupsController.new),
     eventListProvider.overrideWith(EmptyEventListController.new),
+    homeSummaryProvider.overrideWithValue((balance: null, fund: null)),
   ],
 ];
 

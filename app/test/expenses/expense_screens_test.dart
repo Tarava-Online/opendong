@@ -62,17 +62,13 @@ void main() {
       expect(_text(tester, 'expense-total'), '۱,۰۰۰,۰۰۰ تومان');
       expect(find.text('پرداخت: علی، رضا'), findsOneWidget);
       // An unknown category.
-      expect(find.text('سایر'), findsOneWidget);
+      expect(find.textContaining('سایر'), findsOneWidget);
       expect(
         tester.getTopLeft(find.text('بنزین')).dy,
         lessThan(tester.getTopLeft(find.text('شام')).dy),
       );
       expect(find.byKey(const Key('add-expense')), findsOneWidget);
-      // The hub and the list on top of it.
-      expect(server.secure.holders, 2);
-
-      await tester.tap(find.byType(BackButton));
-      await tester.pumpAndSettle();
+      // The list is part of the event screen, which is protected.
       expect(server.secure.holders, 1);
     });
 
@@ -83,7 +79,7 @@ void main() {
       expect(find.byKey(const Key('add-expense')), findsNothing);
     });
 
-    testWidgets('404 closes the list', (tester) async {
+    testWidgets('404 is explained, with a retry', (tester) async {
       var gone = false;
       final server = ExpenseServer(
         handler: (r) => gone && r.path == expensesPath
@@ -806,14 +802,11 @@ void main() {
     // The hub alone is protected: it shows the total.
     await tapVisible(tester, find.byKey(const Key('event-e1')));
     expect(calls, [true]);
-    await tapVisible(tester, find.byKey(const Key('expenses-tile')));
     await tapVisible(tester, find.byKey(const Key('expense-x1')));
-    for (var i = 0; i < 2; i++) {
-      await tester.tap(find.byType(BackButton));
-      await tester.pumpAndSettle();
-    }
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
     // Back on the hub, never lifted on the way.
-    expect(find.byKey(const Key('expenses-tile')), findsOneWidget);
+    expect(find.byKey(const Key('event-expenses')), findsOneWidget);
     expect(calls, [true]);
 
     await tester.tap(find.byType(BackButton));

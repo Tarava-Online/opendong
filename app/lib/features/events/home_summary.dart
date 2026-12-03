@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../api/ledger_models.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../../ledger/ledger_providers.dart';
 import '../../router/app_router.dart';
@@ -9,6 +10,15 @@ import '../../theme/app_icons.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
 import '../expenses/expense_format.dart';
+
+/// The two amounts of the home screen, null while unknown.
+final homeSummaryProvider =
+    Provider.autoDispose<({MyBalance? balance, Fund? fund})>(
+      (ref) => (
+        balance: ref.watch(myBalanceProvider).value,
+        fund: ref.watch(fundProvider).value,
+      ),
+    );
 
 /// What the caller is owed or owes, and the fund. Only the custodian is told
 /// the fund's cash (ADR-0007): everyone else sees the own deposit.
@@ -23,8 +33,7 @@ class HomeSummary extends ConsumerWidget {
     final l10n = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     final tokens = Theme.of(context).extension<AppTokens>()!;
-    final balance = ref.watch(myBalanceProvider).value;
-    final fund = ref.watch(fundProvider).value;
+    final (:balance, :fund) = ref.watch(homeSummaryProvider);
     final cash = fund?.overview?.cash;
     return IntrinsicHeight(
       child: Row(

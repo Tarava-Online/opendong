@@ -193,7 +193,6 @@ class ExpenseServer {
       ],
     );
     await tapVisible(tester, find.byKey(const Key('event-e1')));
-    await tapVisible(tester, find.byKey(const Key('expenses-tile')));
   }
 
   Future<void> openForm(WidgetTester tester) async {
