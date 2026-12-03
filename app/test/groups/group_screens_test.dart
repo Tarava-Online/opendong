@@ -359,6 +359,12 @@ void main() {
       final fakes = GroupsFakes((r) => null, groups: []);
       await openApp(tester, fakes);
       await tapVisible(tester, find.byTooltip('پروفایل'));
+      // Below the fold of the test window.
+      await tester.scrollUntilVisible(
+        find.text('خروج از حساب'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
       expect(find.text('خروج از حساب'), findsOneWidget);
       await tester.tap(find.text('دورهمی‌ها'));
       await tester.pumpAndSettle();
