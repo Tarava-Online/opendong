@@ -503,6 +503,29 @@ void main() {
     );
   });
 
+  testWidgets('the history names who paid and who received', (tester) async {
+    final server = _Server()
+      ..entries = [
+        ledgerLineJson(
+          kind: 'payment',
+          component: null,
+          event: null,
+          parties: {'from_person_id': 'p1', 'to_person_id': 'p2'},
+        ),
+        ledgerLineJson(
+          id: 'l2',
+          kind: 'debt',
+          component: null,
+          event: null,
+          parties: {'from_person_id': 'p2', 'to_person_id': 'p1'},
+        ),
+      ];
+    await _open(tester, server);
+
+    expect(find.text('علی ← رضا'), findsOneWidget);
+    expect(find.text('بدهکار: رضا · طلبکار: علی'), findsOneWidget);
+  });
+
   testWidgets('the custodian\'s payout sheet shows the member\'s account', (tester) async {
     final server = _Server()
       ..fund = fundJson(custodian: 'p1', overview: fundOverviewJson())

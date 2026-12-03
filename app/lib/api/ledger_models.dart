@@ -152,6 +152,20 @@ class LedgerEventRef {
   final String name;
 }
 
+/// `MyLedgerLine.parties`: payer and receiver; for a debt the debtor
+/// ([fromPersonId]) and the creditor. A null id is the fund.
+class LedgerParties {
+  const LedgerParties({required this.fromPersonId, required this.toPersonId});
+
+  factory LedgerParties.fromJson(Map<String, Object?> json) => LedgerParties(
+    fromPersonId: json['from_person_id'] as String?,
+    toPersonId: json['to_person_id'] as String?,
+  );
+
+  final String? fromPersonId;
+  final String? toPersonId;
+}
+
 /// `MyLedgerLine` (ledgerMyEntries).
 class MyLedgerLine {
   const MyLedgerLine({
@@ -163,6 +177,7 @@ class MyLedgerLine {
     required this.event,
     required this.transferId,
     required this.debtId,
+    required this.parties,
     required this.createdAt,
   });
 
@@ -177,6 +192,9 @@ class MyLedgerLine {
         : LedgerEventRef.fromJson(_map(json['event'])),
     transferId: json['transfer_id'] as String?,
     debtId: json['debt_id'] as String?,
+    parties: json['parties'] == null
+        ? null
+        : LedgerParties.fromJson(_map(json['parties'])),
     createdAt: _instant(json['created_at']),
   );
 
@@ -192,6 +210,9 @@ class MyLedgerLine {
   final LedgerEventRef? event;
   final String? transferId;
   final String? debtId;
+
+  /// Who paid and who received; null for a line without a counterpart.
+  final LedgerParties? parties;
   final DateTime createdAt;
 }
 

@@ -21,6 +21,7 @@ Map<String, Object?> ledgerLineJson({
   Map<String, Object?>? event = const {'id': 'e1', 'name': 'کوه'},
   String? transferId,
   String? debtId,
+  Map<String, Object?>? parties,
 }) => {
   'id': id,
   'kind': kind,
@@ -30,6 +31,7 @@ Map<String, Object?> ledgerLineJson({
   'event': event,
   'transfer_id': transferId,
   'debt_id': debtId,
+  'parties': parties,
   'created_at': '2026-11-30T09:15:00Z',
 };
 
