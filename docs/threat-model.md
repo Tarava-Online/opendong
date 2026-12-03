@@ -141,6 +141,7 @@ The endpoint URL comes from the user's phone and the server calls it. Design: AD
 | Redirect another user's pushes (E) | Notification hijack | A subscription belongs to the caller's own session and is removed when the session is revoked | Database functions and trigger (E6) | planned E6 |
 | Make the server call an internal or foreign host with a crafted endpoint (T, E) | Server-side request forgery | `https` only, exact origin allowlist set by the operator, restricted path, checked again before each send, no redirects, certificate verification | API and sender (E6) | planned E6 |
 | Flood a member with notices by repeating an action (D) | Nuisance | Identical notices are coalesced and held back for 10 minutes; subscribe and ledger actions are rate limited | Database functions, API (E6) | planned E6 |
+| Flood the shared notice queue with many devices of one user (D) | Late or lost notices for others | At most 10 subscriptions per user, the newest kept; subscribe and ledger actions are rate limited | Database functions, API (E6) | planned E6 |
 
 ### 3.8 Map services and the location permission
 

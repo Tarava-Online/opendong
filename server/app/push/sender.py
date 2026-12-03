@@ -26,6 +26,10 @@ CONCURRENCY = 5
 CONNECT_TIMEOUT_SECONDS = 5.0
 TOTAL_TIMEOUT_SECONDS = 10.0
 TTL_SECONDS = 86400
+# A whole round, so that a stuck database step cannot stall the sender without a word.
+ROUND_TIMEOUT_SECONDS = 120.0
+# Every message is this long before encryption, so its length does not show the kind.
+PAYLOAD_BYTES = 256
 MAX_ATTEMPTS = 5  # push_claim (migration 0016) has the same limit
 _GONE = frozenset({404, 410})
 _RETRY = frozenset({408, 429})
@@ -39,8 +43,8 @@ _GONE_QUERY = text("SELECT push_gone(:id)")
 
 
 def payload(row: Any) -> bytes:
-    """A kind and two ids, nothing else."""
-    return json.dumps(
+    """A kind and two ids, nothing else, padded with spaces to ``PAYLOAD_BYTES``."""
+    document = json.dumps(
         {
             "v": 1,
             "kind": row["kind"],
@@ -49,6 +53,9 @@ def payload(row: Any) -> bytes:
         },
         separators=(",", ":"),
     ).encode()
+    if len(document) >= PAYLOAD_BYTES:
+        raise ValueError("the payload does not fit")
+    return document.ljust(PAYLOAD_BYTES, b" ")
 
 
 class PushSender:
@@ -105,8 +112,9 @@ class PushSender:
         if not self.origins.allows(row["endpoint"]):
             await self._record(_DONE, row["id"])
             return
+        message = payload(row)  # outside the try: too long is a defect, not a bad key
         try:
-            body = webpush.encrypt(payload(row), row["p256dh"], row["auth"])
+            body = webpush.encrypt(message, row["p256dh"], row["auth"])
         except ValueError:  # stored keys are checked on the way in
             await self._record(_DONE, row["id"])
             return
@@ -142,12 +150,15 @@ class PushSender:
         await asyncio.gather(*(one(row) for row in rows))
         return len(rows)
 
-    async def run(self, interval: float = INTERVAL_SECONDS) -> None:
+    async def run(
+        self, interval: float = INTERVAL_SECONDS, round_timeout: float = ROUND_TIMEOUT_SECONDS
+    ) -> None:
         """Send every ``interval`` seconds until cancelled."""
         while True:
             await asyncio.sleep(interval)
             try:
-                await self.send_once()
+                async with asyncio.timeout(round_timeout):
+                    await self.send_once()
             except Exception as exc:  # noqa: BLE001 - the sender must survive any outage
                 # Class name only: the message can contain the database URL.
                 logger.warning("push round failed (%s)", type(exc).__name__)

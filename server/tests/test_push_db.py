@@ -1,13 +1,14 @@
 """The push tables and functions as the application role (migration 0016). The superuser only
 prepares data and reads."""
 
+import asyncio
 import uuid
 
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
-from app.db import tenant_session, user_session
+from app.db import make_engine, tenant_session, user_session
 from app.events.service import _FINALIZE
 from tests.conftest import DbEnv, admin_query
 from tests.events_helpers import FixedClock, World, make_world
@@ -26,7 +27,9 @@ from tests.ledger_helpers import (
 )
 from tests.push_helpers import (
     ORIGIN,
+    SUBSCRIPTION,
     FakePush,
+    Subscriber,
     notices,
     session_of,
     subscribe,
@@ -406,6 +409,9 @@ async def test_a_group_setting_alone_gives_no_access(
     ],
 )
 async def test_the_functions_of_0016(db_env: DbEnv, signature: str, app_may_run: bool) -> None:
+    config = ["search_path=pg_catalog, public, pg_temp"]
+    if signature.startswith("push_enqueue_"):
+        config.append("lock_timeout=2s")
     assert await admin_query(
         db_env.admin_url,
         "SELECT pg_get_userbyid(p.proowner), p.prosecdef, p.proconfig, "
@@ -413,12 +419,71 @@ async def test_the_functions_of_0016(db_env: DbEnv, signature: str, app_may_run:
         "EXISTS (SELECT 1 FROM aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) a "
         "WHERE a.grantee = 0) FROM pg_proc p WHERE p.oid = to_regprocedure(:s)",
         s=signature,
-    ) == [
-        (
-            "opendong_owner",
-            True,
-            ["search_path=pg_catalog, public, pg_temp"],
-            app_may_run,
-            False,
-        )
-    ]
+    ) == [("opendong_owner", True, config, app_may_run, False)]
+
+
+# ---------------------------------------------------------------- a locked subscription
+async def test_an_enqueue_skips_a_locked_subscription(db_env: DbEnv, world: World) -> None:
+    await subscribe_all(world)
+    std = await standard(world)
+    engine = make_engine(db_env.admin_url, pooled=False)
+    try:
+        async with engine.connect() as other, other.begin():
+            await other.execute(
+                text("SELECT 1 FROM push_subscriptions WHERE user_id = :u FOR UPDATE"),
+                {"u": world.bob.id},
+            )
+            # Without SKIP LOCKED the call would time out after 2 s and queue nothing at all,
+            # which the rows below show. This bound only catches a hang.
+            async with asyncio.timeout(10):
+                r = await world.alice.post(world.url(std.event, "/finalize"))
+            assert r.status_code == 200, r.text
+            assert await _names(db_env, world) == ["carol"]
+    finally:
+        await engine.dispose()
+
+
+# ---------------------------------------------------------------- the cap per user
+async def _sessions_of_bob(world: World, count: int) -> list[dict]:
+    """The headers of ``count`` live sessions: the one he has and new devices."""
+    api = world.bob.api
+    headers = [api.bearer(world.bob.tokens)]
+    for _ in range(count - 1):
+        r = await api.login(phone=world.bob.phone, device=api.device(str(uuid.uuid4())))
+        assert r.status_code == 200, r.text
+        headers.append(api.bearer(r.json()["tokens"]))
+    return headers
+
+
+async def _put(world: World, headers: dict, phone: Subscriber) -> None:
+    r = await world.bob.api.client.put(SUBSCRIPTION, json=phone.body(), headers=headers)
+    assert r.status_code == 204, r.text
+
+
+async def _endpoints_of(db_env: DbEnv, user_id: str) -> set[str]:
+    return {endpoint for user, endpoint in await subscriptions(db_env) if user == user_id}
+
+
+async def test_a_user_keeps_the_ten_newest_subscriptions(db_env: DbEnv, world: World) -> None:
+    carol = await subscribe(world.carol)
+    phones = [Subscriber() for _ in range(12)]
+    headers = await _sessions_of_bob(world, len(phones))
+    for session, phone in zip(headers, phones, strict=True):
+        await _put(world, session, phone)
+    kept = {phone.endpoint for phone in phones[2:]}
+    assert await _endpoints_of(db_env, world.bob.id) == kept
+    # The oldest of those kept subscribes again: nothing else goes.
+    await _put(world, headers[2], phones[2])
+    assert await _endpoints_of(db_env, world.bob.id) == kept
+    # A removed device comes back: now the oldest of the others goes.
+    await _put(world, headers[0], phones[0])
+    assert await _endpoints_of(db_env, world.bob.id) == (
+        kept - {phones[3].endpoint} | {phones[0].endpoint}
+    )
+    assert await _endpoints_of(db_env, world.carol.id) == {carol.endpoint}
+
+
+async def test_the_cap_holds_for_subscribes_at_once(db_env: DbEnv, world: World) -> None:
+    headers = await _sessions_of_bob(world, 12)
+    await asyncio.gather(*(_put(world, session, Subscriber()) for session in headers))
+    assert len(await _endpoints_of(db_env, world.bob.id)) == 10

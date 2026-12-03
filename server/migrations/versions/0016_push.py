@@ -12,8 +12,12 @@ Design: docs/adr/0008-push-notifications.md. Run as ``opendong_owner``.
 - A trigger on ``sessions`` removes the subscription of a revoked session.
 - The foreign keys cascade, so removing a session never fails on a subscription or a notice.
 
-``push_subscribe`` also takes a transaction advisory lock on the endpoint, so that two sessions
-that send the same endpoint at once queue up instead of failing on the unique constraint.
+``push_subscribe`` takes two transaction advisory locks, always the user first: one makes the
+cap of subscriptions per user hold under concurrent calls, the one on the endpoint makes two
+sessions that send the same endpoint queue up instead of failing on the unique constraint.
+
+An enqueue runs inside the request of a change: it skips a locked subscription and waits at most
+two seconds for any other lock.
 
 The downgrade drops the two tables: every device then has to subscribe again.
 
@@ -48,6 +52,9 @@ NEW_FUNCTIONS = (
 _DEFINER = "SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp"
 
 MAX_ATTEMPTS = 5
+MAX_PER_USER = 10
+# For the enqueue functions, which run inside the request of a change.
+_LOCK_TIMEOUT = "SET lock_timeout = '2s'"
 
 
 def _create_tables() -> None:
@@ -91,10 +98,12 @@ def _create_tables() -> None:
         )
 
 
-def _create_function(signature: str, returns: str, language: str, body: str) -> None:
+def _create_function(
+    signature: str, returns: str, language: str, body: str, settings: str = ""
+) -> None:
     op.execute(
         f"CREATE FUNCTION public.{signature} RETURNS {returns} "
-        f"LANGUAGE {language} {_DEFINER} AS $$ {body} $$"
+        f"LANGUAGE {language} {_DEFINER} {settings} AS $$ {body} $$"
     )
 
 
@@ -111,7 +120,7 @@ def _create_subscription_functions() -> None:
         "push_subscribe(p_session uuid, p_endpoint text, p_p256dh text, p_auth text)",
         "boolean",
         "plpgsql",
-        """
+        f"""
 DECLARE
   v_user uuid := public.app_current_user_id();
 BEGIN
@@ -120,6 +129,8 @@ BEGIN
   IF NOT FOUND THEN
     RETURN false;
   END IF;
+  -- One order everywhere: the user, then the endpoint. Different seeds, different keys.
+  PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(v_user::text, 1));
   PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_endpoint, 0));
   DELETE FROM public.push_subscriptions p
     WHERE p.endpoint = p_endpoint AND p.session_id <> p_session;
@@ -128,6 +139,12 @@ BEGIN
     VALUES (p_session, v_user, p_endpoint, p_p256dh, p_auth)
     ON CONFLICT (session_id) DO UPDATE SET endpoint = EXCLUDED.endpoint,
       p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth, updated_at = now();
+  -- The cap: this row and the newest of the others stay.
+  DELETE FROM public.push_subscriptions p
+    WHERE p.user_id = v_user AND p.session_id <> p_session AND p.session_id NOT IN (
+      SELECT k.session_id FROM public.push_subscriptions k
+        WHERE k.user_id = v_user AND k.session_id <> p_session
+        ORDER BY k.updated_at DESC, k.session_id LIMIT {MAX_PER_USER - 1});
   -- Queued only: a sent row still holds back an identical notice.
   DELETE FROM public.push_outbox o WHERE o.session_id = p_session AND o.sent_at IS NULL;
   RETURN true;
@@ -159,11 +176,12 @@ _RECIPIENTS = """  v_users := ARRAY(SELECT DISTINCT p.user_id FROM public.group_
 
 def _queue(kind: str, object_id: str) -> str:
     """Lock the target subscriptions, then insert for the locked rows only, so that a
-    concurrent unsubscribe cannot raise a foreign-key error. ``created_at`` restarts with a
+    concurrent unsubscribe cannot raise a foreign-key error. A row somebody else has locked
+    for removal or a new endpoint is skipped, not waited for. ``created_at`` restarts with a
     reused row: the 24 hours of the sender count from the new notice."""
     return f"""  WITH target AS (
     SELECT s.session_id FROM public.push_subscriptions s
-      WHERE s.user_id = ANY(v_users) ORDER BY s.session_id FOR KEY SHARE)
+      WHERE s.user_id = ANY(v_users) ORDER BY s.session_id FOR KEY SHARE SKIP LOCKED)
   INSERT INTO public.push_outbox AS o (session_id, kind, group_id, object_id)
     SELECT t.session_id, {kind}, v_group, {object_id} FROM target t ORDER BY t.session_id
     ON CONFLICT (session_id, kind, group_id, object_id) DO UPDATE
@@ -199,6 +217,7 @@ BEGIN
 {_RECIPIENTS}
 {_queue("'event_finalized'", "p_event")}
 END""",
+        _LOCK_TIMEOUT,
     )
     _create_function(
         "push_enqueue_transfer(p_transfer uuid)",
@@ -247,6 +266,7 @@ BEGIN
 {_RECIPIENTS}
 {_queue("v_kind", "p_transfer")}
 END""",
+        _LOCK_TIMEOUT,
     )
 
 

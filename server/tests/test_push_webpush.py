@@ -1,11 +1,15 @@
 """RFC 8291 encryption, the checks of the keys and of the endpoint (ADR-0008). No database."""
 
+import json
+import uuid
+
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 
 from app.auth.setup import StartupConfigError
 from app.push import webpush
 from app.push.endpoint import PushOrigins
+from app.push.sender import payload
 from app.push.setup import build_push_origins
 from app.settings import Settings
 from tests.push_helpers import Subscriber, b64, point, unb64
@@ -63,6 +67,29 @@ def test_one_record_only() -> None:
     assert phone.decrypt(webpush.encrypt(longest, phone.p256dh, phone.auth)) == longest
     with pytest.raises(ValueError):
         webpush.encrypt(longest + b"x", phone.p256dh, phone.auth)
+
+
+def test_every_kind_has_the_same_length() -> None:
+    phone = Subscriber()
+    kinds = ("event_finalized", "transfer_pending", "transfer_confirmed", "transfer_rejected")
+    group, object_id = uuid.uuid4(), uuid.uuid4()
+    lengths = set()
+    for kind in kinds:
+        plain = payload({"kind": kind, "group_id": group, "object_id": object_id})
+        assert len(plain) == 256
+        assert json.loads(plain) == {
+            "v": 1,
+            "kind": kind,
+            "group_id": str(group),
+            "id": str(object_id),
+        }
+        lengths.add(len(webpush.encrypt(plain, phone.p256dh, phone.auth)))
+    assert len(lengths) == 1
+
+
+def test_a_payload_that_does_not_fit_is_refused() -> None:
+    with pytest.raises(ValueError):
+        payload({"kind": "x" * 200, "group_id": uuid.uuid4(), "object_id": uuid.uuid4()})
 
 
 def _off_curve() -> str:

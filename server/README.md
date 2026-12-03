@@ -254,6 +254,7 @@ Design: [ADR-0008](../docs/adr/0008-push-notifications.md); migration `0016_push
   direct route to the listed origins.
 - Subscribing is limited to 20 per user per hour (503 if Redis is down). Endpoints and keys are
   not logged, returned or exported.
+- A user keeps at most 10 subscribed devices, the newest.
 
 ## Run
 

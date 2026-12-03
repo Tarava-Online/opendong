@@ -252,6 +252,31 @@ async def test_the_task_survives_a_failing_round_and_stops(
     assert "secret-value" not in caplog.text
 
 
+async def test_a_hanging_round_is_cut_off(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    sender = _sender(world)
+    again = asyncio.Event()
+    calls = []
+
+    async def hanging() -> int:
+        calls.append(1)
+        if len(calls) > 1:
+            again.set()
+        await asyncio.Event().wait()
+        return 0
+
+    monkeypatch.setattr(sender, "send_once", hanging)
+    caplog.set_level(logging.WARNING, logger="opendong.push")
+    task = asyncio.create_task(sender.run(0.001, round_timeout=0.01))
+    async with asyncio.timeout(5):
+        await again.wait()
+    task.cancel()
+    await asyncio.wait([task])
+    assert task.cancelled()
+    assert "push round failed (TimeoutError)" in caplog.text
+
+
 async def test_the_task_runs_with_the_app(world: World) -> None:
     task = world.alice.api.app.state.push_task
     assert task.get_name() == "push-sender" and not task.done()

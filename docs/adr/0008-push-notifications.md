@@ -2,6 +2,8 @@
 
 - Status: Accepted
 - Date: 2026-12-02
+- Amended 2026-12-03 after the security review: at most 10 subscriptions per user, an enqueue
+  that does not wait for locked rows, a payload padded to 256 bytes and a bounded sender round.
 
 ## Context
 
@@ -34,6 +36,8 @@ The server sends this JSON, encrypted with Web Push (RFC 8291, `aes128gcm`):
 
 `kind` is `event_finalized` (`id` is the event), `transfer_pending`, `transfer_confirmed` or
 `transfer_rejected` (`id` is the transfer). No name, amount, title or note is ever in a payload.
+Before encryption the JSON is padded with trailing spaces to 256 bytes, so the length of a message
+does not show its kind.
 The app shows one fixed, generic text and fetches content only after the user opens it. The code
 that receives a push in the background makes no authenticated request: a second refresh of the
 rotating refresh token could revoke the session.
@@ -98,7 +102,7 @@ empty setting into NULL.
 
 | Function | Caller check and effect |
 | --- | --- |
-| `push_subscribe(session, endpoint, p256dh, auth)` | reads the caller's own, unrevoked session `FOR SHARE` (so a revoke cannot slip past). Removes another session's row with the same endpoint, then upserts this session's row in place (`ON CONFLICT (session_id) DO UPDATE`, never delete and insert) and drops its queued notices. |
+| `push_subscribe(session, endpoint, p256dh, auth)` | reads the caller's own, unrevoked session `FOR SHARE` (so a revoke cannot slip past). Removes another session's row with the same endpoint, then upserts this session's row in place (`ON CONFLICT (session_id) DO UPDATE`, never delete and insert) and drops its queued notices. A user keeps at most 10 subscriptions: this one and the 9 newest others by `updated_at`. Concurrent calls of one user are serialized by an advisory lock on the user, taken before the one on the endpoint. |
 | `push_unsubscribe(session)` | the session is the caller's own. |
 | `push_status(session)` | the session is the caller's own; returns whether a row exists. |
 | `push_enqueue_event_finalized(event)` | the event is in the current group and the caller is an active member of it. |
@@ -112,8 +116,10 @@ rows, and they queue **only when that row changed in the current transaction**
 `decided_at = now()` for a decided one). Otherwise they do nothing, so an idempotent replay or a
 wrong call cannot notify again, pick a recipient or invent a notice.
 
-An enqueue first locks the target subscriptions with `FOR KEY SHARE` and inserts only for the
-rows it locked, so a concurrent unsubscribe cannot raise a foreign-key error. The insert is
+An enqueue first locks the target subscriptions with `FOR KEY SHARE SKIP LOCKED` and inserts only
+for the rows it locked, so a concurrent unsubscribe cannot raise a foreign-key error and is not
+waited for; a skipped subscription gets no notice. Both enqueue functions set
+`lock_timeout = '2s'` for any other lock. The insert is
 `ON CONFLICT (session_id, kind, group_id, object_id) DO UPDATE SET sent_at = NULL, attempts = 0,
 next_attempt_at = now() WHERE push_outbox.sent_at < now() - interval '10 minutes'`: a queued
 notice is not queued twice, one sent less than 10 minutes ago is dropped, an older sent row is
@@ -155,7 +161,7 @@ sent inside the request.
 
 A background task in the API process, like the object sweeper, claims due rows every few
 seconds. `push_claim` commits before any HTTP call; `push_done` and `push_gone` each run in their
-own transaction. Before returning rows, `push_claim`:
+own transaction. A whole round is bounded to 120 seconds. Before returning rows, `push_claim`:
 
 - removes subscriptions whose session is revoked, belongs to a deleted user or was not seen
   within `max_idle` (the refresh-token lifetime);
