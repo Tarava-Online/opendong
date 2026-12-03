@@ -20,7 +20,7 @@ void main() {
     });
 
     test('drops hidden, reserved and direction characters', () {
-      expect(safeFileName(' ..a‮b<c>:"|?*\u0007 .pdf. ', _pdf), 'abc.pdf');
+      expect(safeFileName(' ..a\u202eb<c>:"|?*\u0007 .pdf. ', _pdf), 'abc.pdf');
       expect(safeFileName('...', _pdf), 'file.pdf');
       expect(safeFileName('', _pdf), 'file.pdf');
     });
