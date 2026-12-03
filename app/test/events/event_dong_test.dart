@@ -103,6 +103,12 @@ class _Server {
     );
     await tapVisible(tester, find.byKey(const Key('event-e1')));
   }
+
+  /// The full table is one tap away, on the bar.
+  Future<void> openShares(WidgetTester tester) async {
+    await openEvent(tester);
+    await tapVisible(tester, find.byKey(const Key('dong-bar')));
+  }
 }
 
 void main() {
@@ -110,7 +116,7 @@ void main() {
 
   testWidgets('a finalized event shows everyone\'s share, mine highlighted',
       (tester) async {
-    await _Server().openEvent(tester);
+    await _Server().openShares(tester);
 
     expect(find.text('سهم هر نفر'), findsOneWidget);
     expect(find.text('جمع کل: ۱,۰۰۰,۰۰۰ تومان'), findsOneWidget);
@@ -133,7 +139,7 @@ void main() {
   testWidgets('a scheduled event says its numbers are a preview', (tester) async {
     final server = _Server(event: eventJson());
     server.dong = _dong(preview: true);
-    await server.openEvent(tester);
+    await server.openShares(tester);
 
     expect(find.text('پیش‌نمایش: دورهمی هنوز نهایی نشده و عددها ممکن است عوض شوند'), findsOneWidget);
   });
@@ -167,7 +173,7 @@ void main() {
         return null;
       },
     );
-    await server.openEvent(tester);
+    await server.openShares(tester);
 
     await tapVisible(tester, find.text('دریافت شد'));
 

@@ -4,9 +4,9 @@ import 'package:go_router/go_router.dart';
 
 import '../../api/api_error.dart';
 import '../../api/event_models.dart';
+import '../../api/expense_models.dart';
 import '../../api/events_api.dart';
 import '../../api/group_models.dart';
-import '../../core/jalali_format.dart';
 import '../../events/event_logic.dart';
 import '../../events/event_providers.dart';
 import '../../expenses/receipt_services.dart';
@@ -17,21 +17,22 @@ import '../../router/app_router.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
-import '../expenses/expense_format.dart';
-import '../expenses/expenses_screen.dart';
+import '../expenses/event_expenses_section.dart';
+import '../expenses/expense_detail_screen.dart';
+import '../expenses/expense_form_screen.dart';
 import '../groups/group_widgets.dart';
 import '../groups/person_sheets.dart' show showPersonSheet;
 import '../profile/platform_services.dart';
 import '../profile/profile_widgets.dart';
-import '../settlement/event_dong_section.dart';
+import '../settlement/event_dong_bar.dart';
 import 'attendee_picker_screen.dart';
 import 'event_form_screen.dart';
 import 'event_format.dart';
 import 'event_services.dart';
-import 'event_widgets.dart';
+import 'hub_widgets.dart';
 import 'participant_sheets.dart';
 
-/// One event: its facts, who comes, the guests and what may be done with it.
+/// One event: its facts, who comes, what was bought and the caller's share.
 /// Kept in memory only.
 class EventHubScreen extends ConsumerStatefulWidget {
   const EventHubScreen({required this.eventId, super.key});
@@ -52,8 +53,10 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
   /// The event turned out to be gone and the screen is closing.
   bool _left = false;
 
-  /// For the expenses entry; null until known or when it cannot be fetched.
-  int? _expenseTotal;
+  /// Null until fetched, and after a failure.
+  ExpenseList? _expenses;
+  ApiException? _expensesError;
+  int _expenseEpoch = 0;
 
   @override
   void initState() {
@@ -79,7 +82,7 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
         _people = people;
         _loadError = null;
       });
-      await _loadExpenseTotal();
+      await _loadExpenses();
     } on ApiException catch (e) {
       if (!mounted) return;
       if (e.code == ApiErrorCode.notFound) return _close(e);
@@ -87,19 +90,25 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
     }
   }
 
-  /// A failure only leaves the total out: the list screen says what is wrong.
-  Future<void> _loadExpenseTotal() async {
+  /// A failure stays in the expense section; a gone event is noticed by
+  /// [_load].
+  Future<void> _loadExpenses() async {
     if (!mounted) return;
-    int? total;
+    final epoch = ++_expenseEpoch;
+    ExpenseList? list;
+    ApiException? error;
     try {
-      final list = await ref
+      list = await ref
           .read(expensesApiProvider)
           .expenses(_groupId, widget.eventId);
-      total = list.total;
-    } on ApiException {
-      total = null;
+    } on ApiException catch (e) {
+      error = e;
     }
-    if (mounted) setState(() => _expenseTotal = total);
+    if (!mounted || epoch != _expenseEpoch) return;
+    setState(() {
+      _expenses = list;
+      _expensesError = error;
+    });
   }
 
   /// Back to the list, saying why.
@@ -124,6 +133,7 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
   Future<void> _reload() async {
     if (!mounted) return;
     final list = _list;
+    ref.invalidate(eventDongProvider(widget.eventId));
     await _load();
     if (!_left) await list.refresh();
   }
@@ -342,8 +352,102 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
     return person == null ? l10n.unknownPerson : personName(l10n, person);
   }
 
-  /// Protected like the expense screens: the expenses entry shows the event's
-  /// total.
+  Future<void> _household(
+    EventDetail event,
+    AttendeeHousehold household,
+  ) async {
+    final l10n = AppLocalizations.of(context);
+    String nameOf(String id) => _name(l10n, event, id);
+    final attendee = await showModalBottomSheet<EventAttendee>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      builder: (context) => HouseholdSheet(
+        household: household,
+        nameOf: nameOf,
+        editable: canEditParticipants(event) && !_busy,
+      ),
+    );
+    if (attendee == null || !mounted) return;
+    await _sheet(
+      AttendeeSheet(
+        groupId: _groupId,
+        eventId: event.id,
+        attendee: attendee,
+        name: nameOf(attendee.personId),
+        bearerName: nameOf(attendee.bearerPersonId),
+        people: _people,
+      ),
+    );
+  }
+
+  Future<void> _guestSheet(EventDetail event, EventGuest? guest) => _sheet(
+    GuestSheet(
+      groupId: _groupId,
+      eventId: event.id,
+      sponsors: eligibleSponsors(_people, event),
+      guest: guest,
+    ),
+  );
+
+  Future<void> _addExpense(EventDetail event) => _push(
+    ExpenseFormScreen(
+      groupId: _groupId,
+      eventId: event.id,
+      eventName: event.name,
+    ),
+  );
+
+  Future<void> _openExpense(EventDetail event, ExpenseSummary expense) => _push(
+    ExpenseDetailScreen(
+      groupId: _groupId,
+      eventId: event.id,
+      eventName: event.name,
+      expenseId: expense.id,
+    ),
+  );
+
+  Future<void> _openDong(EventDetail event, String myPersonId) => _push(
+    EventDongScreen(
+      event: event,
+      groupId: _groupId,
+      myPersonId: myPersonId,
+      people: _people,
+    ),
+  );
+
+  /// Shares exist for a live event (as a preview) and for a finalized one.
+  bool _showsDong(EventDetail event) =>
+      event.attendees.isNotEmpty &&
+      (event.status == EventStatus.scheduled ||
+          event.status == EventStatus.finalized ||
+          event.status == EventStatus.settled);
+
+  /// Name of the event over its dates and place.
+  Widget _title(AppLocalizations l10n, EventDetail? event) {
+    if (event == null) return Text(l10n.eventTitle);
+    final subtitle = [
+      formatEventDates(l10n, event.startDate, event.endDate),
+      ?event.locationLabel,
+    ].join(' • ');
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(event.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+        Text(
+          subtitle,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: AppTypography.bodySm.copyWith(
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Protected like the expense screens: it shows amounts.
   @override
   Widget build(BuildContext context) => SecureScreen(child: _screen(context));
 
@@ -353,15 +457,22 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
     final tokens = Theme.of(context).extension<AppTokens>()!;
     final event = _event;
     final error = _loadError;
-    // Publishing has its own button in the header card.
+    // No group while signing out.
+    final myPersonId = ref.watch(currentGroupProvider)?.myPersonId;
+    final canFinalize =
+        event != null &&
+        eventActions(event.capabilities).contains(EventAction.finalize);
+    // Publishing has its own button in the body, finalizing in the bar.
     final actions = [
       if (event != null)
         for (final action in eventActions(event.capabilities))
-          if (action != EventAction.publish) action,
+          if (action != EventAction.publish && action != EventAction.finalize)
+            action,
     ];
+    final showShare = event != null && _showsDong(event);
     return Scaffold(
       appBar: AppBar(
-        title: Text(l10n.eventTitle),
+        title: _title(l10n, event),
         actions: [
           if (event != null && actions.isNotEmpty)
             PopupMenuButton<EventAction>(
@@ -377,8 +488,8 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
                       EventAction.edit => l10n.editEvent,
                       // Filtered out above.
                       EventAction.publish => l10n.publishEvent,
-                      EventAction.cancel => l10n.cancelEvent,
                       EventAction.finalize => l10n.finalizeEvent,
+                      EventAction.cancel => l10n.cancelEvent,
                       EventAction.reopen => l10n.reopenEvent,
                       EventAction.transfer => l10n.transferOrganizer,
                       EventAction.delete => l10n.deleteDraft,
@@ -388,9 +499,23 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
             ),
         ],
       ),
+      bottomNavigationBar:
+          event != null && myPersonId != null && (showShare || canFinalize)
+          ? EventDongBar(
+              event: event,
+              myPersonId: myPersonId,
+              showShare: showShare,
+              onDetails: () => _openDong(event, myPersonId),
+              onFinalize: canFinalize
+                  ? () {
+                      if (!_busy) _onAction(EventAction.finalize, event);
+                    }
+                  : null,
+            )
+          : null,
       body: SafeArea(
         child: RefreshIndicator(
-          onRefresh: _load,
+          onRefresh: _reload,
           child: SingleChildScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
             padding: EdgeInsets.all(tokens.pageMargin),
@@ -407,50 +532,7 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
                 ],
                 if (event == null && error == null)
                   const Center(child: CircularProgressIndicator()),
-                if (event != null) ...[
-                  _header(context, event),
-                  ..._attendees(context, event),
-                  ..._guests(context, event),
-                  SizedBox(height: tokens.spaceSection),
-                  ..._dongSection(event),
-                  Card(
-                    margin: EdgeInsets.only(bottom: tokens.spaceSm),
-                    clipBehavior: Clip.antiAlias,
-                    child: ListTile(
-                      key: const Key('expenses-tile'),
-                      leading: const IconBadge(icon: AppIcons.expenses),
-                      title: Text(l10n.expensesTile),
-                      subtitle: switch (_expenseTotal) {
-                        final total? => Text(
-                          l10n.expensesTileTotal(moneyText(l10n, total)),
-                        ),
-                        null => null,
-                      },
-                      trailing: const Icon(AppIcons.chevron),
-                      onTap: () => _push(
-                        ExpensesScreen(
-                          groupId: _groupId,
-                          eventId: event.id,
-                          eventName: event.name,
-                        ),
-                      ),
-                    ),
-                  ),
-                  for (final (icon, label) in [
-                    (AppIcons.chat, l10n.chatTile),
-                    (AppIcons.gallery, l10n.galleryTile),
-                  ])
-                    Card(
-                      margin: EdgeInsets.only(bottom: tokens.spaceSm),
-                      clipBehavior: Clip.antiAlias,
-                      child: ListTile(
-                        enabled: false,
-                        leading: IconBadge(icon: icon),
-                        title: Text(label),
-                        subtitle: Text(l10n.comingSoon),
-                      ),
-                    ),
-                ],
+                if (event != null) ..._content(context, event),
               ],
             ),
           ),
@@ -459,138 +541,58 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
     );
   }
 
-  List<Widget> _dongSection(EventDetail event) {
-    // No group while signing out: nothing to show.
-    final group = ref.watch(currentGroupProvider);
-    if (group == null || !_showsDong(event)) return const [];
-    return [
-      EventDongSection(
-        event: event,
-        groupId: _groupId,
-        myPersonId: group.myPersonId,
-        people: _people,
-      ),
-    ];
-  }
-
-  /// Shares exist for a live event (as a preview) and for a finalized one.
-  bool _showsDong(EventDetail event) =>
-      event.attendees.isNotEmpty &&
-      (event.status == EventStatus.scheduled ||
-          event.status == EventStatus.finalized ||
-          event.status == EventStatus.settled);
-
-  Widget _header(BuildContext context, EventDetail event) {
+  List<Widget> _content(BuildContext context, EventDetail event) {
     final l10n = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     final tokens = Theme.of(context).extension<AppTokens>()!;
-    final location = event.locationLabel;
     final uri = mapsUri(
-      label: location,
+      label: event.locationLabel,
       point: MapPoint.of(event.latitude, event.longitude),
     );
-    final time = event.startTime;
-    return Card(
-      child: Padding(
-        padding: EdgeInsets.all(tokens.spaceLg),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(event.name, style: AppTypography.headlineMd),
-                ),
-                SizedBox(width: tokens.spaceSm),
-                PhaseChip(phase: event.phase),
-              ],
-            ),
-            SizedBox(height: tokens.spaceMd),
-            IconLine(
-              icon: AppIcons.calendar,
-              text: formatEventDates(l10n, event.startDate, event.endDate),
-            ),
-            if (time != null)
-              IconLine(
-                icon: AppIcons.time,
-                text: l10n.startsAt(localDigits(l10n, time)),
-              ),
-            IconLine(
-              icon: AppIcons.profile,
-              text: l10n.organizerIs(
-                _name(l10n, event, event.organizerPersonId),
-              ),
-            ),
-            if (uri != null)
-              TextButton.icon(
-                key: const Key('open-maps'),
-                style: TextButton.styleFrom(
-                  alignment: AlignmentDirectional.centerStart,
-                  padding: EdgeInsets.zero,
-                ),
-                onPressed: () => _openMaps(uri),
-                icon: const Icon(AppIcons.place),
-                label: Text(location ?? l10n.openInMaps),
-              ),
-            if (event.status == EventStatus.draft) ...[
-              SizedBox(height: tokens.spaceSm),
-              Text(
-                l10n.draftNote,
-                style: AppTypography.bodySm.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-            if (eventActions(
-              event.capabilities,
-            ).contains(EventAction.publish)) ...[
-              SizedBox(height: tokens.spaceMd),
-              FilledButton(
-                key: const Key('publish-event'),
-                onPressed: _busy
-                    ? null
-                    : () => _onAction(EventAction.publish, event),
-                child: Text(l10n.publishEvent),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _sectionTitle(BuildContext context, String title, Widget? action) {
-    final tokens = Theme.of(context).extension<AppTokens>()!;
-    return Padding(
-      padding: EdgeInsets.only(
-        top: tokens.spaceSection,
-        bottom: tokens.spaceSm,
-      ),
-      child: Row(
-        children: [
-          Expanded(child: Text(title, style: AppTypography.titleMd)),
-          ?action,
-        ],
-      ),
-    );
-  }
-
-  List<Widget> _attendees(BuildContext context, EventDetail event) {
-    final l10n = AppLocalizations.of(context);
-    final scheme = Theme.of(context).colorScheme;
-    final tokens = Theme.of(context).extension<AppTokens>()!;
-    final editable = canEditParticipants(event) && !_busy;
+    final openMaps = uri == null ? null : () => _openMaps(uri);
+    final editable = canEditParticipants(event);
     final frozen = event.isFrozen || event.attendees.any((a) => a.frozen);
+    final weight =
+        event.attendees.fold<int>(0, (sum, a) => sum + a.weightPermille) +
+        event.guests.fold<int>(0, (sum, g) => sum + g.weightPermille);
+    final note = AppTypography.bodySm.copyWith(color: scheme.onSurfaceVariant);
     return [
-      _sectionTitle(
-        context,
-        '${l10n.attendeesSection} '
-        '(${localDigits(l10n, '${event.attendees.length}')})',
-        frozen
+      PrivacyStrip(
+        attendeeCount: event.attendees.length,
+        location: event.locationLabel,
+        onOpenMaps: openMaps,
+      ),
+      SizedBox(height: tokens.spaceMd),
+      HubTabs(onMap: openMaps),
+      SizedBox(height: tokens.spaceMd),
+      EventFacts(
+        event: event,
+        organizerName: _name(l10n, event, event.organizerPersonId),
+      ),
+      if (event.status == EventStatus.draft) ...[
+        SizedBox(height: tokens.spaceSm),
+        Text(l10n.draftNote, style: note),
+      ],
+      if (eventActions(event.capabilities).contains(EventAction.publish)) ...[
+        SizedBox(height: tokens.spaceMd),
+        FilledButton(
+          key: const Key('publish-event'),
+          onPressed: _busy
+              ? null
+              : () => _onAction(EventAction.publish, event),
+          child: Text(l10n.publishEvent),
+        ),
+      ],
+      HubSectionTitle(
+        title: Text(
+          l10n.attendeesWeights(weightText(l10n, weight)),
+          style: AppTypography.titleMd,
+        ),
+        action: frozen
             ? Pill(label: l10n.frozenBadge)
-            : canEditParticipants(event)
+            : editable
             ? TextButton.icon(
-                onPressed: editable ? () => _editAttendees(event) : null,
+                onPressed: _busy ? null : () => _editAttendees(event),
                 icon: const Icon(AppIcons.edit),
                 label: Text(l10n.editAttendees),
               )
@@ -599,154 +601,28 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
       if (frozen)
         Padding(
           padding: EdgeInsets.only(bottom: tokens.spaceSm),
-          child: Text(l10n.frozenNote, style: AppTypography.bodySm),
+          child: Text(l10n.frozenNote, style: note),
         ),
       if (event.attendees.isEmpty) Text(l10n.noAttendees),
-      for (final household in groupAttendees(event.attendees))
-        Card(
-          key: Key('event-household-${household.bearerPersonId}'),
-          margin: EdgeInsets.only(bottom: tokens.spaceMd),
-          clipBehavior: Clip.antiAlias,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              ColoredBox(
-                color: scheme.surfaceContainerLow,
-                child: Padding(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: tokens.spaceLg,
-                    vertical: tokens.spaceSm,
-                  ),
-                  child: Text(
-                    [
-                      l10n.householdOf(
-                        _name(l10n, event, household.bearerPersonId),
-                      ),
-                      if (!household.bearerAttends) l10n.bearerAbsent,
-                    ].join(' • '),
-                    style: AppTypography.labelLg,
-                  ),
-                ),
-              ),
-              for (final attendee in household.attendees)
-                _attendeeRow(context, event, attendee, editable),
-            ],
-          ),
-        ),
-    ];
-  }
-
-  Widget _attendeeRow(
-    BuildContext context,
-    EventDetail event,
-    EventAttendee attendee,
-    bool editable,
-  ) {
-    final l10n = AppLocalizations.of(context);
-    final tokens = Theme.of(context).extension<AppTokens>()!;
-    final name = _name(l10n, event, attendee.personId);
-    final bearer = _name(l10n, event, attendee.bearerPersonId);
-    final overridden =
-        attendee.weightOverridePermille != null ||
-        attendee.bearerOverridePersonId != null;
-    final weight = l10n.weightSummary(
-      weightText(l10n, attendee.weightPermille),
-    );
-    final pays = attendee.bearerPersonId == attendee.personId
-        ? l10n.selfPays
-        : l10n.paidBy(bearer);
-    return ListTile(
-      key: Key('attendee-${attendee.personId}'),
-      title: Text(name),
-      subtitle: Wrap(
-        spacing: tokens.spaceSm,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          Text('$weight • $pays', style: AppTypography.bodySm),
-          if (overridden) Pill(label: l10n.overrideBadge),
-          if (attendee.kind == PersonKind.dependent)
-            Pill(label: l10n.dependentBadge),
-        ],
-      ),
-      trailing: editable ? const Icon(AppIcons.edit) : null,
-      onTap: editable
-          ? () => _sheet(
-              AttendeeSheet(
-                groupId: _groupId,
-                eventId: event.id,
-                attendee: attendee,
-                name: name,
-                bearerName: bearer,
-                people: _people,
-              ),
-            )
-          : null,
-    );
-  }
-
-  List<Widget> _guests(BuildContext context, EventDetail event) {
-    final l10n = AppLocalizations.of(context);
-    final tokens = Theme.of(context).extension<AppTokens>()!;
-    final editable = canEditParticipants(event);
-    Widget sheet(EventGuest? guest) => GuestSheet(
-      groupId: _groupId,
-      eventId: event.id,
-      sponsors: eligibleSponsors(_people, event),
-      guest: guest,
-    );
-    return [
-      _sectionTitle(
-        context,
-        '${l10n.guestsSection} '
-        '(${localDigits(l10n, '${event.guests.length}')})',
-        editable
-            ? TextButton.icon(
-                onPressed: _busy ? null : () => _sheet(sheet(null)),
-                icon: const Icon(AppIcons.personAdd),
-                label: Text(l10n.addGuest),
-              )
+      AttendeeStrip(
+        event: event,
+        people: _people,
+        nameOf: (id) => _name(l10n, event, id),
+        onHousehold: (household) => _household(event, household),
+        onAddGuest: editable ? () => _guestSheet(event, null) : null,
+        onEditGuest: editable ? (guest) => _guestSheet(event, guest) : null,
+        onRemoveGuest: editable
+            ? (guest) => _removeGuest(event, guest)
             : null,
+        busy: _busy,
       ),
-      if (event.guests.isEmpty) Text(l10n.noGuests),
-      for (final guest in event.guests)
-        Card(
-          margin: EdgeInsets.only(bottom: tokens.spaceSm),
-          clipBehavior: Clip.antiAlias,
-          child: ListTile(
-            key: Key('guest-${guest.id}'),
-            title: Text(guest.displayName),
-            subtitle: Wrap(
-              spacing: tokens.spaceSm,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Text(
-                  l10n.weightSummary(weightText(l10n, guest.weightPermille)),
-                  style: AppTypography.bodySm,
-                ),
-                Pill(label: guestModeLabel(l10n, guest.mode)),
-                if (guest.sponsorPersonId case final sponsor?)
-                  Text(
-                    l10n.paidBy(_name(l10n, event, sponsor)),
-                    style: AppTypography.bodySm,
-                  ),
-              ],
-            ),
-            trailing: editable
-                ? PopupMenuButton<bool>(
-                    tooltip: l10n.guestMenu(guest.displayName),
-                    icon: const Icon(AppIcons.more),
-                    enabled: !_busy,
-                    onSelected: (remove) => remove
-                        ? _removeGuest(event, guest)
-                        : _sheet(sheet(guest)),
-                    itemBuilder: (context) => [
-                      PopupMenuItem(value: false, child: Text(l10n.editPerson)),
-                      PopupMenuItem(value: true, child: Text(l10n.removeGuest)),
-                    ],
-                  )
-                : null,
-          ),
-        ),
+      EventExpensesSection(
+        list: _expenses,
+        error: _expensesError,
+        onRetry: _loadExpenses,
+        onAdd: () => _addExpense(event),
+        onOpen: (expense) => _openExpense(event, expense),
+      ),
     ];
   }
 }
