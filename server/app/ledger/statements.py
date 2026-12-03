@@ -267,6 +267,7 @@ class StatementService:
             Column(t["status"], 1.0),
             Column(t["note"], 1.8),
         ]
+
         def entry_parties(row: dict[str, Any]) -> list[str]:
             parties = row["parties"]
             if parties is None:
