@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'app.dart';
 import 'push/push_background.dart';
 import 'push/push_platform.dart';
+import 'push/spike_job.dart';
 
 void main(List<String> args) {
   WidgetsFlutterBinding.ensureInitialized();
@@ -20,4 +21,6 @@ void main(List<String> args) {
       child: const DonginoApp(),
     ),
   );
+  // Spike only (DONG-84 T0).
+  unawaited(startSpikeJob().catchError((Object _) {}));
 }

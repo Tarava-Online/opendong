@@ -30,6 +30,8 @@ dependencies:
   unifiedpush: ^6.2.1
   # 23.x needs compileSdk 37.
   flutter_local_notifications: ^22.3.1
+  workmanager: ^0.10.0
+  webpush_encryption: ^1.0.1
 
 dev_dependencies:
   flutter_test:
