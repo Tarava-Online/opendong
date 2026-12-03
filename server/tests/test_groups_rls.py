@@ -15,11 +15,15 @@ Sm = async_sessionmaker[AsyncSession]
 TABLES = ("groups", "group_people", "group_invites")
 FUNCTIONS = [
     "app_event_cards",  # 0017_event_cover
+    "app_event_file_usage",  # 0018_event_files
     "app_is_group_member",
+    "event_file_add",  # 0018_event_files
+    "event_file_remove",  # 0018_event_files
     "group_create",
     "group_member_profiles",
     "invite_code_lookup",
     "invite_code_redeem",
+    "my_event_file_export",  # 0018_event_files
     "my_group_export",
     "my_group_memberships",
     "my_phone_invites",
@@ -326,6 +330,6 @@ async def test_security_definer_functions(db_env: DbEnv) -> None:
         "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
         "WHERE n.nspname = 'public' AND p.prosecdef",
     )
-    # 0002, 0003, 0005, 0007, 0008, 0010, 0011, 0012, 0013, 0015 and 0016; that of 0017 is
-    # in FUNCTIONS.
+    # 0002, 0003, 0005, 0007, 0008, 0010, 0011, 0012, 0013, 0015 and 0016; those of 0017 and
+    # 0018 are in FUNCTIONS.
     assert total == len(FUNCTIONS) + 4 + 3 + 2 + 3 + 8 + 6 + 12 + 4 + 7 + 2 + 9

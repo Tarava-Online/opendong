@@ -4,6 +4,7 @@ Status: Draft v1 (2026-11-24), owner epic E0. Derived from `docs/epic-plan.md` s
 Updated 2026-11-27 for expenses and receipts (E4, ADR-0006), 2026-11-28 for payers as editors,
 for invite codes kept on the creating phone (ADR-0004), and for the map picker's place search
 and location permission (ADR-0005, section 3.8).
+Updated 2026-12-03 for the shared files of events (ADR-0009).
 All mitigations are `planned` until the named epic ships; the status column is updated then.
 
 Method: assets and trust boundaries first, then one STRIDE-style table per actor
@@ -19,6 +20,7 @@ E elevation of privilege).
 | Expenses, line items and their history | Postgres | Integrity: they become the ledger; reveals who spent what, where |
 | Phone numbers | Postgres, phone cache | Identifier and PII; used for login (not verified, ADR-0002) |
 | Event media (receipts, photos, video, music) | S3-compatible object store | Private photos; receipts show spending |
+| Shared files of an event (photos with place and time of capture, music, documents) | Object store; metadata and a tiny preview in Postgres; one mirror in the backups; copies on phones that saved them | Private content. Music and documents keep all their metadata, which can hold a name or a location. They stay after their uploader deletes the account |
 | Chat | Postgres | Private conversation |
 | Live location | Redis (last point, TTL) | Physical safety |
 | Bank SMS | On the phone only, never sent | Contains account data |
@@ -62,6 +64,9 @@ change the ledger, or act as someone else.
 | Guess object keys or reuse presigned URLs (I) | Media leak | Random UUID keys, URLs of 5 minutes or less, access check before signing; receipt keys constrained to their own prefix in the database | API, object store (E4, E9, E13) | planned E4, E9, E13 |
 | Keep reading an event after being removed (I, E) | Continued disclosure | Membership checked per request and on WebSocket subscribe; revoked on removal | API, RLS (E2, E8) | planned E2, E8 |
 | Upload hostile files or oversized media (T, D) | Server abuse, malware spread | MIME sniffing, size and pixel limits, re-encoding, EXIF/GPS stripping; 5 receipts per expense, upload and expense rate limits | API (E4, E9) | planned E4, E9 |
+| Share a malicious or disguised file with the others (T, E) | Malware on a member's phone | Type from content only, from a short list; executables, application packages, plain ZIP, macro projects and video refused; photos re-encoded; every download an attachment with a safe type from the store's host; names rewritten; nothing is executed, extracted or rendered on the server. Not a malware scan: a crafted file can be valid as two types, and office containers carry entries nobody inspects | API, database constraints, object metadata (E9) | server shipped with `0018` |
+| Read, delete or add files of an event one may not see, or skip the quotas, below the service (I, T, D) | Disclosure, loss, full disks | RLS read only; writes only through definer functions that check visibility, attendance, status, role and the quotas under locks; keys of their own form | Postgres (E9, `0018`) | shipped with `0018` |
+| Fill the storage of an event, group or server, or hold the API's memory with slow uploads (D) | No more uploads for others | 20 MiB per file, 500 files and 200 MiB per event, 1 GiB per group, a server quota; 200 uploads and 600 download URLs per user per hour; three uploads per process, one per user and two per client address, 600 s per body, given up after 30 s without a byte or under 16 KiB/s after 60 s | API, Postgres (E9) | server shipped with `0018` |
 | Spam invites or API calls (D) | Availability | Per-user and per-IP rate limits in Redis | API (E1, E13) | planned E1 |
 
 ### 3.2 Stolen or unlocked phone
@@ -175,6 +180,10 @@ app asks for the coarse and fine location permission for the map picker only.
 | A removing admin who cannot see an event learns from `member_is_payer` that the member paid something in an open event | Accepted; no event, amount or name is revealed. |
 | Receipt images, titles and line names stay after their author deletes the account; a receipt can show personal data | Accepted: they are the group's record. Editors can remove a receipt while the event is scheduled; disclose in the privacy policy (E13). |
 | A receipt URL keeps working for up to 5 minutes after access is lost | Accepted; short lifetime. |
+| Shared files stay available after their uploader deletes the account, with the metadata kept in music and documents, and keep counting against the quotas; the deleted person can no longer remove them (ADR-0009) | Accepted (owner decision 2026-12-03). Delete them before the account; afterwards the organizer or an admin who sees the event can. The privacy notice must say so. |
+| Shared photos keep the place and time they were taken, also on phones that save them and wherever they are forwarded; music and documents keep all their metadata | Accepted (owner decision 2026-12-03). The privacy notice must say so. |
+| Files saved on a phone stay after logout, deletion of the file or loss of access; a download URL works for up to 5 minutes | Accepted. |
+| One member can fill an event, five events a group, five groups the server; `group_storage_full` and `server_storage_full` tell that others use space, not who | Accepted. |
 | Group-wide netting: a member may be told to pay someone they shared no event with, and the changing plan reveals something about others' balances (ADR-0007) | Accepted (owner decision 2026-11-28); a member sees only their own transfers. |
 | The settlement plan is computed in the service from all balances, so the per-caller filter of transfers rests on the service, not on row-level security | Accepted; one function, dedicated tests. |
 | The database does not recompute the weighted split: a compromised service could misdistribute an event's total. It is not limited to the people who attended: the application role can write bearer overrides, so it can also charge an eligible member who did not attend | Payers and the total are enforced in the database, and only a bearer or a sponsor of the event can be charged; who may become a bearer is not. Database enforcement of that is open (DONG-67). |

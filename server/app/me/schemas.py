@@ -140,6 +140,16 @@ class ExportDebtOut(BaseModel):
     decided_at: datetime | None
 
 
+class ExportFileOut(BaseModel):
+    group_id: uuid.UUID
+    event_id: uuid.UUID
+    file_id: uuid.UUID
+    kind: Literal["photo", "music", "file"]
+    name: str
+    byte_size: int
+    created_at: datetime
+
+
 class ExportOut(BaseModel):
     format_version: Literal[1] = 1
     exported_at: datetime
@@ -151,3 +161,4 @@ class ExportOut(BaseModel):
     ledger_lines: list[ExportLedgerLineOut]
     transfers: list[ExportTransferOut]
     debts: list[ExportDebtOut]
+    files_uploaded: list[ExportFileOut]

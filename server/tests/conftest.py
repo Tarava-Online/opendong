@@ -78,6 +78,15 @@ async def _setup_roles(admin_url: str, owner_pw: str, app_pw: str) -> None:
 
 
 RESET_STATEMENTS = [
+    # 0018_event_files
+    "DROP TABLE IF EXISTS event_files CASCADE",
+    "DROP FUNCTION IF EXISTS event_files_guard()",
+    "DROP FUNCTION IF EXISTS event_files_queue_object()",
+    "DROP FUNCTION IF EXISTS app_event_file_usage(uuid)",
+    "DROP FUNCTION IF EXISTS event_file_add(uuid, uuid, uuid, bytea, text, text, text, integer, "
+    "text, bytea, bigint)",
+    "DROP FUNCTION IF EXISTS event_file_remove(uuid, uuid)",
+    "DROP FUNCTION IF EXISTS my_event_file_export()",
     # 0017_event_cover
     "DROP TABLE IF EXISTS event_covers CASCADE",
     "DROP FUNCTION IF EXISTS event_covers_queue_object()",
@@ -282,13 +291,14 @@ async def wipe(admin_url: str, statement: str) -> None:
 def no_receipts(db_env: DbEnv) -> None:
     """For tests that downgrade: 0009 refuses while a receipt exists, 0010 while the ledger
     has a row, 0011 while the fund has one, 0012 while there is a debt and 0015 while a
-    transfer has a receipt, 0017 while an event has a cover, and earlier tests leave some."""
+    transfer has a receipt, 0017 while an event has a cover, 0018 while one has a shared file,
+    and earlier tests leave some."""
     asyncio.run(
         wipe(
             db_env.admin_url,
             "TRUNCATE expense_receipts, event_guest_dues, ledger_lines, ledger_entries, "
             "ledger_transfers, fund_custodian_offers, ledger_debts, transfer_receipts, "
-            "event_covers",
+            "event_covers, event_files",
         )
     )
 

@@ -19,6 +19,8 @@ for _name in ("boto3", "botocore", "s3transfer", "urllib3"):
 
 CONNECT_TIMEOUT_SECONDS = 3
 READ_TIMEOUT_SECONDS = 10
+# For the writes of shared files, up to 20 MiB (ADR-0009).
+UPLOAD_READ_TIMEOUT_SECONDS = 60
 
 
 class S3ObjectStore:
@@ -26,23 +28,30 @@ class S3ObjectStore:
         self, *, endpoint_url: str, bucket: str, region: str, access_key: str, secret_key: str
     ) -> None:
         self.bucket = bucket
-        self.client = boto3.session.Session().client(
-            "s3",
-            endpoint_url=endpoint_url,
-            region_name=region,
-            aws_access_key_id=access_key,
-            aws_secret_access_key=secret_key,
-            config=Config(
-                signature_version="s3v4",
-                s3={"addressing_style": "path"},  # self-hosted stores have no per-bucket DNS
-                connect_timeout=CONNECT_TIMEOUT_SECONDS,
-                read_timeout=READ_TIMEOUT_SECONDS,
-                retries={"total_max_attempts": 2, "mode": "standard"},
-                # The newer default checksums are not understood by every compatible store.
-                request_checksum_calculation="when_required",
-                response_checksum_validation="when_required",
-            ),
+        config = Config(
+            signature_version="s3v4",
+            s3={"addressing_style": "path"},  # self-hosted stores have no per-bucket DNS
+            connect_timeout=CONNECT_TIMEOUT_SECONDS,
+            read_timeout=READ_TIMEOUT_SECONDS,
+            retries={"total_max_attempts": 2, "mode": "standard"},
+            # The newer default checksums are not understood by every compatible store.
+            request_checksum_calculation="when_required",
+            response_checksum_validation="when_required",
         )
+        session = boto3.session.Session()
+
+        def client(settings: Config) -> Any:
+            return session.client(
+                "s3",
+                endpoint_url=endpoint_url,
+                region_name=region,
+                aws_access_key_id=access_key,
+                aws_secret_access_key=secret_key,
+                config=settings,
+            )
+
+        self.client = client(config)
+        self.upload_client = client(config.merge(Config(read_timeout=UPLOAD_READ_TIMEOUT_SECONDS)))
 
     async def _call(self, operation: Callable[..., Any], **params: Any) -> None:
         try:
@@ -52,13 +61,19 @@ class S3ObjectStore:
             logger.warning("object store request failed (%s)", type(exc).__name__)
             raise ObjectStoreError("object store request failed") from None
 
-    async def put(self, key: str, data: bytes, content_type: str) -> None:
+    async def put(
+        self, key: str, data: bytes, content_type: str, content_disposition: str | None = None
+    ) -> None:
+        client, extra = self.client, {}
+        if content_disposition is not None:
+            client, extra = self.upload_client, {"ContentDisposition": content_disposition}
         await self._call(
-            self.client.put_object,
+            client.put_object,
             Bucket=self.bucket,
             Key=key,
             Body=data,
             ContentType=content_type,
+            **extra,
         )
 
     async def delete(self, key: str) -> None:

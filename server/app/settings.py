@@ -75,6 +75,8 @@ class Settings(BaseSettings):
     # Push notifications (ADR-0008): comma-separated https origins of UnifiedPush servers.
     # Empty means push is off. Validated in app.push.setup so errors never echo values.
     push_allowed_origins: str | None = None
+    # Bytes of all shared files of the server (ADR-0009); 0 switches their upload off.
+    files_server_quota_bytes: int = Field(default=5 * 1024**3, ge=0, le=2**62)
     # How often the background sweeper retries queued object deletions.
     object_sweep_interval_seconds: int = Field(default=300, ge=1, le=86400)
 

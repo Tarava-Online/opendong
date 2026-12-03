@@ -1,4 +1,7 @@
-"""Write every object of the bucket to standard output as one uncompressed tar stream.
+"""Write the images of the bucket to standard output as one uncompressed tar stream.
+
+The shared files of events (``event-files/``) are left out: ``app.storage.mirror`` keeps one
+copy of each of them instead of one per day (ADR-0009).
 
 ``python -m app.storage.backup``, run by ``deploy/backup-objects.sh`` with the settings and
 secret files of the API. It only lists and reads. Standard output carries the tar and nothing
@@ -20,6 +23,9 @@ from botocore.exceptions import ClientError
 from app.settings import Settings
 from app.storage.s3 import S3ObjectStore
 from app.storage.setup import build_store
+
+# The prefix of app.events.files, which this module must not import.
+MIRRORED_PREFIX = "event-files/"
 
 
 @dataclass
@@ -58,6 +64,8 @@ def write_backup(client: Any, bucket: str, out: BinaryIO) -> Counts:
     with tarfile.open(fileobj=out, mode="w|") as archive:
         for listed in _listing(client, bucket):
             key = listed["Key"]
+            if key.startswith(MIRRORED_PREFIX):
+                continue
             if key.startswith("/") or ".." in key:
                 counts.unsafe += 1
                 continue
