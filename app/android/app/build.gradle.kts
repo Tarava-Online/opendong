@@ -6,6 +6,18 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// The UnifiedPush connector depends on `tink` and flutter_secure_storage on `tink-android`.
+// Both hold the same classes, so only the Android artifact is kept, at the newer version.
+configurations.all {
+    val tink = "com.google.crypto.tink:tink-android:1.24.0"
+    resolutionStrategy {
+        force(tink)
+        dependencySubstitution {
+            substitute(module("com.google.crypto.tink:tink")).using(module(tink))
+        }
+    }
+}
+
 // Release signing is read from android/key.properties (git-ignored). See
 // key.properties.example. Without it the release build falls back to the debug key.
 val keyPropertiesFile = rootProject.file("key.properties")
