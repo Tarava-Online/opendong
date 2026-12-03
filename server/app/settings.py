@@ -72,6 +72,9 @@ class Settings(BaseSettings):
     # HMAC key of the stored invite codes (ADR-0004), at least 32 bytes. Required at startup;
     # validated in app.groups.codes so errors never echo it.
     invite_code_key: SecretStr | None = None
+    # Push notifications (ADR-0008): comma-separated https origins of UnifiedPush servers.
+    # Empty means push is off. Validated in app.push.setup so errors never echo values.
+    push_allowed_origins: str | None = None
     # How often the background sweeper retries queued object deletions.
     object_sweep_interval_seconds: int = Field(default=300, ge=1, le=86400)
 

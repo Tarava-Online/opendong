@@ -25,6 +25,7 @@ from app.groups.membership import not_found, read_roster
 from app.groups.service import Membership
 from app.ledger.schemas import TransferCreateIn
 from app.ledger.service import CALLER_CONFIRMS, decode_cursor, encode_cursor
+from app.push.notices import PushNotices
 
 # (limit, window in seconds). One counter for transfers and debts.
 LEDGER_CREATE_PER_USER = (100, 3600)
@@ -110,8 +111,9 @@ def transfer_hash(body: TransferCreateIn, note: str | None) -> bytes:
 
 
 class FundService:
-    def __init__(self, auth: AuthService) -> None:
+    def __init__(self, auth: AuthService, notices: PushNotices | None = None) -> None:
         self.auth = auth
+        self.notices = notices or PushNotices()
 
     @asynccontextmanager
     async def _me(self, member: Membership) -> AsyncIterator[tuple[AsyncSession, Keys]]:
@@ -203,6 +205,8 @@ class FundService:
         }
         async with self._me(member) as (s, keys):
             created = (await s.execute(_CREATE, params)).scalar_one()
+            if created:
+                await self.notices.transfer(s, body.id)
             return await self.read_transfer(s, keys, body.id), created
 
     async def decide(
@@ -211,4 +215,6 @@ class FundService:
         """``action``: confirm, reject or cancel."""
         async with self._me(member) as (s, keys):
             await s.execute(_DECIDE[action], {"id": transfer_id})
+            if action != "cancel":  # a repeated decision queues nothing: the database says
+                await self.notices.transfer(s, transfer_id)
             return await self.read_transfer(s, keys, transfer_id)

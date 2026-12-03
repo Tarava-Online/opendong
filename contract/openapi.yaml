@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Open Dong API
-  version: 0.4.0
+  version: 0.5.0
   license:
     name: GNU Affero General Public License v3.0 or later
     identifier: AGPL-3.0-or-later
@@ -511,6 +511,59 @@ paths:
       security: [{ bearerAuth: [] }]
       responses:
         "204": { description: Every session except the current one is revoked. }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+  /v1/me/push:
+    get:
+      operationId: mePushGet
+      tags: [me]
+      summary: Push availability and whether this session is subscribed (ADR-0008)
+      x-opendong-since: "0.5.0"
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: State of push for this session. The endpoint and keys are never returned.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PushStatus" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+  /v1/me/push/subscription:
+    put:
+      operationId: mePushSubscribe
+      tags: [me]
+      summary: Subscribe this session over UnifiedPush, replacing its subscription
+      description: |
+        The endpoint is accepted only when the whole string, at most 512 ASCII characters, is
+        `<allowed origin>/<1 to 128 of A-Z a-z 0-9 _ ->`, optionally followed by `?up=1`
+        (422 `invalid_push_endpoint`). Another session that has the same endpoint loses it.
+        Revoking the session removes the subscription. Limited to 20 per user per hour. Payloads
+        are `{"v": 1, "kind", "group_id", "id"}`, encrypted per RFC 8291 (`aes128gcm`).
+      x-opendong-since: "0.5.0"
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PushSubscriptionInput" }
+      responses:
+        "204": { description: Stored. Queued notices of the earlier subscription are dropped. }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "409":
+          description: "`push_disabled`: the operator allows no push server."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: "`invalid_push_endpoint`, or the standard `detail` list for a body that breaks the schema or has bad keys."
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      operationId: mePushUnsubscribe
+      tags: [me]
+      summary: Remove the subscription of this session
+      x-opendong-since: "0.5.0"
+      security: [{ bearerAuth: [] }]
+      responses:
+        "204": { description: Removed, or there was none. }
         "401": { $ref: "#/components/responses/Unauthenticated" }
   /v1/me/export:
     get:
@@ -2616,8 +2669,40 @@ components:
             stale_version, attendee_is_payer, member_is_payer, event_has_expenses (plus
             not_editable, limit_reached, not_found, unsupported_image, too_large,
             invalid_cursor).
+            Push codes (since 0.5.0): push_disabled, invalid_push_endpoint (plus rate_limited).
             Clients treat a code they do not know as a general failure.
           examples: [invalid_credentials]
+    PushStatus:
+      type: object
+      required: [enabled, subscribed, servers]
+      properties:
+        enabled: { type: boolean, description: The operator configured push. }
+        subscribed: { type: boolean, description: This session has a subscription. }
+        servers:
+          type: array
+          items: { type: string }
+          description: The allowed push server origins.
+    PushSubscriptionInput:
+      type: object
+      additionalProperties: false
+      required: [endpoint, keys]
+      properties:
+        endpoint: { type: string, minLength: 1, maxLength: 2048 }
+        keys:
+          type: object
+          additionalProperties: false
+          required: [p256dh, auth]
+          properties:
+            p256dh:
+              type: string
+              minLength: 1
+              maxLength: 128
+              description: A 65-byte uncompressed P-256 point, base64url without padding.
+            auth:
+              type: string
+              minLength: 1
+              maxLength: 64
+              description: 16 bytes, base64url without padding.
     PhoneInput:
       description: |
         Any valid phone or mobile number. Local Iranian forms ("0912…", "912…") and Persian
