@@ -59,6 +59,11 @@ Map<String, Object?> eventSummaryJson({
   String organizer = 'p1',
   int attendees = 3,
   int guests = 0,
+  String? cover,
+  int expenseTotal = 0,
+  int weightTotal = 0,
+  List<Map<String, Object?>> preview = const [],
+  int? myNet,
 }) => {
   'id': id,
   'name': name,
@@ -72,7 +77,18 @@ Map<String, Object?> eventSummaryJson({
   'attendee_count': attendees,
   'guest_count': guests,
   'i_am_attending': true,
+  'cover_url': cover,
+  'expense_total': expenseTotal,
+  'weight_total_permille': weightTotal,
+  'attendee_preview': preview,
+  'my_net': myNet,
 };
+
+Map<String, Object?> previewJson(
+  String personId, {
+  String? name = 'کسی',
+  String? avatar,
+}) => {'person_id': personId, 'display_name': name, 'avatar_url': avatar};
 
 /// What an organizer may do in [status] (`started`: finalize is offered).
 Map<String, Object?> capabilitiesJson(
@@ -89,6 +105,7 @@ Map<String, Object?> capabilitiesJson(
     'can_finalize': manage && status == 'scheduled' && started,
     'can_delete': manage && status == 'draft',
     'can_reopen': manage && status == 'finalized',
+    'can_edit_cover': manage && status != 'cancelled',
   };
 }
 
@@ -106,6 +123,7 @@ Map<String, Object?> eventJson({
   List<Map<String, Object?>>? attendees,
   List<Map<String, Object?>> guests = const [],
   bool manage = true,
+  String? cover,
 }) {
   final going =
       attendees ?? threeAttendees(frozen: status == 'finalized');
@@ -121,6 +139,7 @@ Map<String, Object?> eventJson({
       organizer: organizer,
       attendees: going.length,
       guests: guests.length,
+      cover: cover,
     ),
     'latitude': latitude,
     'longitude': longitude,

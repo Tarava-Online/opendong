@@ -173,7 +173,7 @@ void main() {
       ]);
       expect(find.byKey(const Key('event-n0')), findsOneWidget);
       expect(find.text('۱۰ آذر ۱۴۰۵'), findsWidgets);
-      expect(find.text('۳ حاضر'), findsWidgets);
+      expect(find.text('۳ نفر'), findsWidgets);
 
       await tester.scrollUntilVisible(
         find.byKey(const Key('event-last')),

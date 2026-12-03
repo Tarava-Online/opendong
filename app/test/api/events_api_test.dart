@@ -1,3 +1,6 @@
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
 import 'package:dongino/api/api_error.dart';
 import 'package:dongino/api/event_models.dart';
 import 'package:dongino/api/events_api.dart';
@@ -217,10 +220,76 @@ void main() {
     ),
     'update guest': (a) => a.updateGuest('g1', 'e1', 'x1', {}),
     'delete guest': (a) => a.deleteGuest('g1', 'e1', 'x1'),
+    'set cover': (a) => a.setCover('g1', 'e1', Uint8List.fromList([1])),
+    'delete cover': (a) => a.deleteCover('g1', 'e1'),
   };
 
-  test('all fourteen operations are covered', () {
-    expect(operations, hasLength(14));
+  test('all sixteen operations are covered', () {
+    expect(operations, hasLength(16));
+  });
+
+  test('the cover is sent as one file and removed with DELETE', () async {
+    final (api, adapter) = _api(
+      (r) => jsonBody(
+        200,
+        eventJson(cover: r.method == 'PUT' ? 'https://s.example.org/c' : null),
+      ),
+    );
+
+    final set = await api.setCover('g1', 'e1', Uint8List.fromList([1, 2]));
+    final removed = await api.deleteCover('g1', 'e1');
+
+    expect(set.coverUrl, 'https://s.example.org/c');
+    expect(removed.coverUrl, isNull);
+    expect([for (final r in adapter.requests) '${r.method} ${r.path}'], [
+      'PUT $_base/e1/cover',
+      'DELETE $_base/e1/cover',
+    ]);
+    final form = adapter.requests.first.body! as FormData;
+    expect(form.files.single.key, 'file');
+    expect(form.files.single.value.filename, 'cover');
+    expect(form.files.single.value.length, 2);
+  });
+
+  test('reads the card fields, and does without them', () async {
+    final full = eventJson()
+      ..addAll({
+        'cover_url': 'https://s.example.org/c',
+        'expense_total': 900000,
+        'weight_total_permille': 2500,
+        'attendee_preview': [previewJson('p1', name: null)],
+        'my_net': -150000,
+      });
+    final old = eventJson()
+      ..removeWhere(
+        (key, _) => const {
+          'cover_url',
+          'expense_total',
+          'weight_total_permille',
+          'attendee_preview',
+          'my_net',
+        }.contains(key),
+      );
+    (old['capabilities']! as Map).remove('can_edit_cover');
+
+    final (newApi, _) = _api((r) => jsonBody(200, full));
+    final event = await newApi.event('g1', 'e1');
+    expect(event.coverUrl, 'https://s.example.org/c');
+    expect(event.expenseTotal, 900000);
+    expect(event.weightTotalPermille, 2500);
+    expect(event.attendeePreview.single.personId, 'p1');
+    expect(event.attendeePreview.single.displayName, isNull);
+    expect(event.myNet, -150000);
+    expect(event.capabilities.canEditCover, isTrue);
+
+    final (oldApi, _) = _api((r) => jsonBody(200, old));
+    final plain = await oldApi.event('g1', 'e1');
+    expect(plain.coverUrl, isNull);
+    expect(plain.expenseTotal, 0);
+    expect(plain.weightTotalPermille, 0);
+    expect(plain.attendeePreview, isEmpty);
+    expect(plain.myNet, isNull);
+    expect(plain.capabilities.canEditCover, isFalse);
   });
 
   for (final MapEntry(:key, :value) in operations.entries) {
