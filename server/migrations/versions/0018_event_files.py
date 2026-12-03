@@ -124,8 +124,7 @@ def _create_table() -> None:
     )
     op.execute("CREATE INDEX event_files_group ON event_files (group_id)")
     op.execute(
-        "CREATE INDEX event_files_uploader_index ON event_files "
-        "(group_id, uploaded_by_person_id)"
+        "CREATE INDEX event_files_uploader_index ON event_files (group_id, uploaded_by_person_id)"
     )
 
 

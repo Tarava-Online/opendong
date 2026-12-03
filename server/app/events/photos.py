@@ -96,7 +96,7 @@ def _fields(values: dict[int, Any], tags: dict[int, tuple[int, int]]) -> list[Fi
             continue
         try:
             field = _field(tag, kind, count, values[tag])
-        except Exception:  # noqa: BLE001 - whatever a hostile value raises
+        except Exception:  # noqa: BLE001, S112 - whatever a hostile value raises; never logged
             continue
         if field is not None:
             fields.append(field)
