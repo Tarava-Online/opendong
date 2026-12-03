@@ -96,7 +96,7 @@ def _fields(values: dict[int, Any], tags: dict[int, tuple[int, int]]) -> list[Fi
             continue
         try:
             field = _field(tag, kind, count, values[tag])
-        except Exception:  # noqa: BLE001, S112 - whatever a hostile value raises; never logged
+        except Exception:  # noqa: BLE001, S112  # nosec B112 - a hostile value is dropped
             continue
         if field is not None:
             fields.append(field)
@@ -188,7 +188,7 @@ def _process(data: bytes) -> Photo:
             exif = image.getexif()
             method = _TRANSPOSE.get(exif.get(_ORIENTATION))
             block = _capture_exif(exif)
-        except Exception:  # noqa: BLE001, S110 - unreadable metadata is dropped
+        except Exception:  # noqa: BLE001, S110  # nosec B110 - unreadable metadata is dropped
             pass
         # Not ImageOps.exif_transpose: it rewrites the old EXIF block, which can fail.
         upright = image if method is None else image.transpose(method)
