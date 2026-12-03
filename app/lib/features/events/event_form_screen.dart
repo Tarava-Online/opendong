@@ -10,7 +10,6 @@ import '../../config/app_config.dart';
 import '../../core/jalali_format.dart';
 import '../../events/event_logic.dart';
 import '../../events/event_providers.dart';
-import '../../expenses/receipt_services.dart';
 import '../../groups/group_providers.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../../router/app_router.dart';
@@ -20,7 +19,6 @@ import '../../theme/app_typography.dart';
 import '../auth/auth_error_text.dart';
 import '../auth/auth_widgets.dart';
 import '../expenses/receipt_widgets.dart';
-import '../profile/platform_services.dart';
 import '../profile/profile_widgets.dart';
 import 'attendee_picker_screen.dart';
 import 'cover_widgets.dart';
@@ -146,35 +144,18 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen>
   }
 
   Future<void> _pickCover() async {
-    final l10n = AppLocalizations.of(context);
     final source = await choosePhotoSource(context);
     if (source == null || !mounted || _picking || busy) return;
-    final pick = ref.read(pickPhotoProvider);
-    final prepare = ref.read(prepareReceiptProvider);
-    final discard = ref.read(discardReceiptFilesProvider);
     setState(() => _picking = true);
-    try {
-      final photo = await pick(source);
-      if (photo == null) return;
-      try {
-        // Downscaled like a receipt; from here on it is in memory only.
-        final bytes = await prepare(photo);
-        if (!mounted) return;
-        setState(() {
-          _newCover = bytes;
-          _removeCover = false;
-        });
-      } finally {
-        await discard(photo);
+    final bytes = await pickCoverBytes(context, ref, source);
+    if (!mounted) return;
+    setState(() {
+      _picking = false;
+      if (bytes != null) {
+        _newCover = bytes;
+        _removeCover = false;
       }
-    } on ApiException catch (e) {
-      if (mounted) showMessage(context, authErrorText(l10n, e));
-    } on Exception {
-      // No camera app, or the photo could not be read.
-      if (mounted) showMessage(context, l10n.photoPickFailed);
-    } finally {
-      if (mounted) setState(() => _picking = false);
-    }
+    });
   }
 
   void _clearCover() => setState(() {

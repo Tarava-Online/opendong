@@ -18,6 +18,7 @@ import '../helpers/test_app.dart';
 const _base = '/v1/groups/g1/events';
 const _fund = '/v1/groups/g1/fund';
 const _coverUrl = 'https://store.example.org/cover-1';
+const _menu = 'گزینه‌های دورهمی';
 
 class _Server {
   _Server({required this.event, this.handler, this.custodian});
@@ -76,11 +77,19 @@ class _Server {
     ],
   );
 
-  Future<void> openEdit(WidgetTester tester) async {
+  Future<void> openEvent(WidgetTester tester) async {
     await open(tester);
     await tapVisible(tester, find.byKey(const Key('event-e1')));
-    await tester.tap(find.byTooltip('گزینه‌های دورهمی'));
+  }
+
+  Future<void> openMenu(WidgetTester tester) async {
+    await openEvent(tester);
+    await tester.tap(find.byTooltip(_menu));
     await tester.pumpAndSettle();
+  }
+
+  Future<void> openEdit(WidgetTester tester) async {
+    await openMenu(tester);
     await tester.tap(find.text('ویرایش مشخصات'));
     await tester.pumpAndSettle();
   }
@@ -186,7 +195,111 @@ void main() {
     });
   });
 
+  group('event menu', () {
+    Future<void> chooseCover(WidgetTester tester) async {
+      await tester.tap(find.text('تصویر کاور'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('sets a cover on a finalized event', (tester) async {
+      late final _Server server;
+      server = _Server(
+        event: eventJson(status: 'finalized'),
+        handler: (r) {
+          if (r.method != 'PUT') return null;
+          server.event = eventJson(status: 'finalized', cover: _coverUrl);
+          return jsonBody(200, server.event);
+        },
+      );
+      await server.openMenu(tester);
+      await chooseCover(tester);
+      expect(find.text('حذف تصویر'), findsNothing);
+      await tester.tap(find.text('انتخاب از گالری'));
+      await tester.pumpAndSettle();
+
+      expect(server.writes.single.method, 'PUT');
+      expect(server.writes.single.path, '$_base/e1/cover');
+      expect(server.discarded, hasLength(1));
+      // The event was fetched again.
+      expect(find.byType(CoverImage), findsOneWidget);
+    });
+
+    testWidgets('removes a cover after a confirmation', (tester) async {
+      late final _Server server;
+      server = _Server(
+        event: eventJson(status: 'finalized', cover: _coverUrl),
+        handler: (r) {
+          if (r.method != 'DELETE') return null;
+          server.event = eventJson(status: 'finalized');
+          return jsonBody(200, server.event);
+        },
+      );
+      await server.openMenu(tester);
+      await chooseCover(tester);
+      await tester.tap(find.text('حذف تصویر'));
+      await tester.pumpAndSettle();
+      expect(server.writes, isEmpty);
+      await tester.tap(find.widgetWithText(FilledButton, 'حذف تصویر'));
+      await tester.pumpAndSettle();
+
+      expect(server.writes.single.method, 'DELETE');
+      expect(server.writes.single.path, '$_base/e1/cover');
+      expect(find.byType(CoverImage), findsNothing);
+    });
+
+    testWidgets('says why an upload failed', (tester) async {
+      final server = _Server(
+        event: eventJson(status: 'finalized'),
+        handler: (r) =>
+            r.method == 'PUT' ? errorBody(415, 'unsupported_image') : null,
+      );
+      await server.openMenu(tester);
+      await chooseCover(tester);
+      await tester.tap(find.text('انتخاب از گالری'));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('این فایل پذیرفته نیست'), findsOneWidget);
+    });
+
+    testWidgets('has no cover entry while the event can be edited', (
+      tester,
+    ) async {
+      await _Server(event: eventJson()).openMenu(tester);
+
+      expect(find.text('ویرایش مشخصات'), findsOneWidget);
+      expect(find.text('تصویر کاور'), findsNothing);
+    });
+
+    testWidgets('has no cover entry on a cancelled event', (tester) async {
+      final event = eventJson(status: 'cancelled');
+      (event['capabilities']! as Map)['can_edit_cover'] = true;
+      await _Server(event: event).openEvent(tester);
+
+      expect(find.byTooltip(_menu), findsNothing);
+    });
+
+    testWidgets('is shown to someone who may only change the cover', (
+      tester,
+    ) async {
+      final event = eventJson(status: 'finalized', manage: false);
+      (event['capabilities']! as Map)['can_edit_cover'] = true;
+      await _Server(event: event).openMenu(tester);
+
+      expect(find.text('تصویر کاور'), findsOneWidget);
+    });
+  });
+
   group('card', () {
+    testWidgets('says nothing about money once settled', (tester) async {
+      final server = _Server(
+        event: eventSummaryJson(status: 'settled', myNet: -150000),
+      );
+      await server.open(tester);
+
+      expect(find.byKey(const Key('event-e1')), findsOneWidget);
+      expect(find.textContaining('دونگ شما'), findsNothing);
+    });
+
     testWidgets('shows the cover, faces, weight and amounts', (tester) async {
       final server = _Server(
         custodian: 'p1',

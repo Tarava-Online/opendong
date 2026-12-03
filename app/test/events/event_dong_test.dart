@@ -263,7 +263,7 @@ void main() {
       eventActions(
         EventCapabilities.fromJson(capabilitiesJson('finalized')),
       ),
-      [EventAction.reopen],
+      [EventAction.reopen, EventAction.cover],
     );
     expect(
       eventActions(
@@ -271,8 +271,10 @@ void main() {
       ),
       isEmpty,
     );
-    // An older server does not send the field: no reopen.
-    final old = {...capabilitiesJson('finalized')}..remove('can_reopen');
+    // An older server does not send the fields: no reopen, no cover.
+    final old = {...capabilitiesJson('finalized')}
+      ..remove('can_reopen')
+      ..remove('can_edit_cover');
     expect(eventActions(EventCapabilities.fromJson(old)), isEmpty);
   });
 }

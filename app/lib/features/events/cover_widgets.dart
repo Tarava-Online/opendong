@@ -6,15 +6,85 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../api/api_error.dart';
 import '../../api/event_models.dart';
+import '../../expenses/receipt_services.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
+import '../auth/auth_error_text.dart';
 import '../profile/platform_services.dart';
+import '../profile/profile_widgets.dart';
 
 /// Height of a cover, on a card, on the event screen and in the form.
 const double kCoverHeight = 128;
+
+/// A new cover from [source], downscaled like a receipt and held in memory
+/// only; the picker's files are deleted. Null when the user backed out, or
+/// when it failed, which is said here.
+Future<Uint8List?> pickCoverBytes(
+  BuildContext context,
+  WidgetRef ref,
+  PhotoSource source,
+) async {
+  final l10n = AppLocalizations.of(context);
+  final pick = ref.read(pickPhotoProvider);
+  final prepare = ref.read(prepareReceiptProvider);
+  final discard = ref.read(discardReceiptFilesProvider);
+  try {
+    final photo = await pick(source);
+    if (photo == null) return null;
+    try {
+      return await prepare(photo);
+    } finally {
+      await discard(photo);
+    }
+  } on ApiException catch (e) {
+    if (context.mounted) showMessage(context, authErrorText(l10n, e));
+  } on Exception {
+    // No camera app, or the photo could not be read.
+    if (context.mounted) showMessage(context, l10n.photoPickFailed);
+  }
+  return null;
+}
+
+/// What the event menu's cover entry can do.
+enum CoverChange { gallery, camera, remove }
+
+Future<CoverChange?> chooseCoverChange(
+  BuildContext context, {
+  required bool canRemove,
+}) {
+  final l10n = AppLocalizations.of(context);
+  return showModalBottomSheet<CoverChange>(
+    context: context,
+    useRootNavigator: true,
+    builder: (context) => SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ListTile(
+            leading: const Icon(AppIcons.gallery),
+            title: Text(l10n.chooseFromGallery),
+            onTap: () => Navigator.of(context).pop(CoverChange.gallery),
+          ),
+          ListTile(
+            leading: const Icon(AppIcons.camera),
+            title: Text(l10n.takePhoto),
+            onTap: () => Navigator.of(context).pop(CoverChange.camera),
+          ),
+          if (canRemove)
+            ListTile(
+              leading: const Icon(AppIcons.close),
+              title: Text(l10n.removeCover),
+              onTap: () => Navigator.of(context).pop(CoverChange.remove),
+            ),
+        ],
+      ),
+    ),
+  );
+}
 
 Widget _coverPlaceholder(BuildContext context) {
   final scheme = Theme.of(context).colorScheme;

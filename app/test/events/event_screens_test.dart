@@ -526,10 +526,11 @@ void main() {
       await server.openEvent(tester);
 
       expect(find.text('ثابت‌شده'), findsOneWidget);
-      // The only thing left to do with it is to reopen it.
+      // All that is left is to reopen it or to change its cover.
       await tester.tap(find.byTooltip(_menu));
       await tester.pumpAndSettle();
-      expect(find.byType(PopupMenuItem<EventAction>), findsOneWidget);
+      expect(find.byType(PopupMenuItem<EventAction>), findsNWidgets(2));
+      expect(find.text('تصویر کاور'), findsOneWidget);
       expect(find.text('بازگشایی دورهمی'), findsOneWidget);
       await tester.tapAt(Offset.zero);
       await tester.pumpAndSettle();

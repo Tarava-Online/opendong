@@ -742,6 +742,8 @@
   "addCover": "افزودن تصویر کاور",
   "changeCover": "تغییر تصویر",
   "removeCover": "حذف تصویر",
+  "coverAction": "تصویر کاور",
+  "removeCoverQuestion": "تصویر کاور حذف شود؟",
   "coverUploadFailed": "دورهمی ذخیره شد، ولی تصویر کاور بارگذاری نشد",
   "coverRemoveFailed": "دورهمی ذخیره شد، ولی تصویر کاور حذف نشد"
 }

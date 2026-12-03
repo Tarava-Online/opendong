@@ -218,7 +218,7 @@ void main() {
         EventAction.transfer,
         EventAction.cancel,
       ]);
-      expect(actions('finalized'), [EventAction.reopen]);
+      expect(actions('finalized'), [EventAction.reopen, EventAction.cover]);
       expect(actions('cancelled'), isEmpty);
       expect(actions('scheduled', manage: false), isEmpty);
     });

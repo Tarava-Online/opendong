@@ -666,6 +666,8 @@
   "addCover": "Add cover image",
   "changeCover": "Change image",
   "removeCover": "Remove image",
+  "coverAction": "Cover image",
+  "removeCoverQuestion": "Remove the cover image?",
   "coverUploadFailed": "The event is saved, but the cover image was not uploaded",
   "coverRemoveFailed": "The event is saved, but the cover image was not removed"
 }

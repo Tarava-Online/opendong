@@ -182,6 +182,8 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
         );
       case EventAction.reopen:
         await _reopen(event);
+      case EventAction.cover:
+        await _cover(event);
       case EventAction.transfer:
         await _transfer(event);
       case EventAction.delete:
@@ -229,6 +231,41 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
         await _list.refresh();
       }
     });
+  }
+
+  /// Changes or removes the cover of an event whose edit form is closed.
+  Future<void> _cover(EventDetail event) async {
+    if (_busy) return;
+    final l10n = AppLocalizations.of(context);
+    final api = ref.read(eventsApiProvider);
+    final change = await chooseCoverChange(
+      context,
+      canRemove: event.coverUrl != null,
+    );
+    if (change == null || !mounted || _busy) return;
+    if (change == CoverChange.remove) {
+      final confirmed = await confirmDialog(
+        context,
+        title: l10n.removeCoverQuestion,
+        confirmLabel: l10n.removeCover,
+      );
+      if (confirmed && mounted) {
+        await _change(() => api.deleteCover(_groupId, event.id));
+      }
+      return;
+    }
+    // Busy while picking too: no second picker, no other change.
+    setState(() => _busy = true);
+    final bytes = await pickCoverBytes(
+      context,
+      ref,
+      change == CoverChange.camera ? PhotoSource.camera : PhotoSource.gallery,
+    );
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (bytes != null) {
+      await _change(() => api.setCover(_groupId, event.id, bytes));
+    }
   }
 
   Future<void> _transfer(EventDetail event) async {
@@ -467,7 +504,10 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
     final actions = [
       if (event != null)
         for (final action in eventActions(event.capabilities))
-          if (action != EventAction.publish && action != EventAction.finalize)
+          if (action != EventAction.publish &&
+              action != EventAction.finalize &&
+              (action != EventAction.cover ||
+                  event.status != EventStatus.cancelled))
             action,
     ];
     final showShare = event != null && _showsDong(event);
@@ -492,6 +532,7 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
                       EventAction.finalize => l10n.finalizeEvent,
                       EventAction.cancel => l10n.cancelEvent,
                       EventAction.reopen => l10n.reopenEvent,
+                      EventAction.cover => l10n.coverAction,
                       EventAction.transfer => l10n.transferOrganizer,
                       EventAction.delete => l10n.deleteDraft,
                     }),
