@@ -161,6 +161,22 @@ String authErrorText(AppLocalizations l10n, ApiException e) {
       return l10n.billingErrorOtherAccount;
     case ApiErrorCode.billingUnavailable:
       return l10n.errorUnavailable;
+    case ApiErrorCode.unsupportedFile:
+      return l10n.errorUnsupportedFile;
+    case ApiErrorCode.notAttendee:
+      return l10n.errorNotAttendee;
+    case ApiErrorCode.notFileEditor:
+      return l10n.errorNotFileEditor;
+    case ApiErrorCode.eventStorageFull:
+      return l10n.errorEventStorageFull;
+    case ApiErrorCode.groupStorageFull:
+      return l10n.errorGroupStorageFull;
+    case ApiErrorCode.serverStorageFull:
+      return l10n.errorServerStorageFull;
+    case ApiErrorCode.uploadIdConflict:
+      return l10n.errorUploadIdConflict;
+    case ApiErrorCode.mediaNotPaid:
+      return l10n.filesUploadNeedsSubscription;
     case ApiErrorCode.validation:
       return l10n.errorValidation;
     case ApiErrorCode.unknown:

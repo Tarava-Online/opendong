@@ -80,6 +80,14 @@ enum ApiErrorCode {
   purchaseNotFound('purchase_not_found'),
   purchaseBoundToAnotherAccount('purchase_bound_to_another_account'),
   billingUnavailable('billing_unavailable'),
+  unsupportedFile('unsupported_file'),
+  notAttendee('not_attendee'),
+  notFileEditor('not_file_editor'),
+  eventStorageFull('event_storage_full'),
+  groupStorageFull('group_storage_full'),
+  serverStorageFull('server_storage_full'),
+  uploadIdConflict('upload_id_conflict'),
+  mediaNotPaid('media_not_paid'),
 
   /// 422: the body did not match the schema (FastAPI `detail` list).
   validation('validation'),

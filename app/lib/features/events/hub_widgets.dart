@@ -77,9 +77,18 @@ class PrivacyStrip extends StatelessWidget {
 }
 
 /// The four parts of an event. Expenses are on this screen, chat opens its own
-/// screen, the map opens the phone's map app; the gallery does not exist yet.
+/// screen, the gallery opens the shared files, the map opens the phone's map
+/// app.
 class HubTabs extends StatelessWidget {
-  const HubTabs({required this.onMap, this.onChat, super.key});
+  const HubTabs({
+    required this.onMap,
+    this.onChat,
+    this.onGallery,
+    super.key,
+  });
+
+  /// Null keeps the gallery tab disabled ("coming soon").
+  final VoidCallback? onGallery;
 
   /// Null without a place to open.
   final VoidCallback? onMap;
@@ -108,7 +117,13 @@ class HubTabs extends StatelessWidget {
             note: onChat == null ? l10n.comingSoon : null,
             onTap: onChat,
           ),
-          _tab(context, 'gallery', l10n.galleryTile, note: l10n.comingSoon),
+          _tab(
+            context,
+            'gallery',
+            l10n.galleryTile,
+            note: onGallery == null ? l10n.comingSoon : null,
+            onTap: onGallery,
+          ),
           _tab(context, 'map', l10n.tabMap, onTap: onMap),
         ],
       ),
