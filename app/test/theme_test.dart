@@ -69,6 +69,34 @@ void main() {
     });
   }
 
+  test('text and background pairs have a contrast of at least 4.5', () {
+    double contrast(Color a, Color b) {
+      final x = a.computeLuminance() + 0.05;
+      final y = b.computeLuminance() + 0.05;
+      return x > y ? x / y : y / x;
+    }
+
+    for (final s in [AppTheme.light.colorScheme, AppTheme.dark.colorScheme]) {
+      final pairs = <String, (Color, Color)>{
+        'primary': (s.onPrimary, s.primary),
+        'secondary': (s.onSecondary, s.secondary),
+        'secondary container': (s.onSecondaryContainer, s.secondaryContainer),
+        'secondary text on surface': (s.secondary, s.surface),
+        'secondary text on card': (s.secondary, s.surfaceContainerLowest),
+        'error text on surface': (s.error, s.surface),
+        'surface': (s.onSurface, s.surface),
+        'muted text on surface': (s.onSurfaceVariant, s.surfaceContainer),
+      };
+      for (final MapEntry(:key, :value) in pairs.entries) {
+        expect(
+          contrast(value.$1, value.$2),
+          greaterThanOrEqualTo(4.5),
+          reason: '$key (${s.brightness.name})',
+        );
+      }
+    }
+  });
+
   test('theme is Material 3 with design-token components', () {
     final t = AppTheme.light;
     expect(t.useMaterial3, isTrue);

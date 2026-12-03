@@ -140,14 +140,6 @@ class AuthTextField extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final tokens = Theme.of(context).extension<AppTokens>()!;
-    final radius = BorderRadius.circular(tokens.radiusMd);
-    OutlineInputBorder border(Color color, [double width = 1]) =>
-        OutlineInputBorder(
-          borderRadius: radius,
-          borderSide: color == Colors.transparent
-              ? BorderSide.none
-              : BorderSide(color: color, width: width),
-        );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -176,18 +168,11 @@ class AuthTextField extends StatelessWidget {
             fontFamily: monospace ? 'monospace' : null,
           ),
           decoration: InputDecoration(
-            filled: true,
-            fillColor: scheme.surfaceContainerLow,
             suffixIcon: suffixIcon,
             contentPadding: EdgeInsets.symmetric(
               horizontal: tokens.spaceLg,
               vertical: tokens.spaceMd,
             ),
-            border: border(Colors.transparent),
-            enabledBorder: border(Colors.transparent),
-            focusedBorder: border(scheme.primary, 2),
-            errorBorder: border(scheme.error),
-            focusedErrorBorder: border(scheme.error, 2),
           ),
         ),
       ],

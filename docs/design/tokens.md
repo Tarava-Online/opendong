@@ -15,10 +15,10 @@ Source of truth for the app theme in E0.5. Mockup numbers/formulas are illustrat
 | on-primary | #FFFFFF | #432A1F |
 | primary-container | #5C4033 | #5C4033 |
 | on-primary-container | #FFFFFF | #FFEDE6 |
-| secondary | #176B4B | #88D6AF |
+| secondary | #0F5238 | #88D6AF |
 | on-secondary | #FFFFFF | #003824 |
-| secondary-container | #A1F0C7 | #005F3F |
-| on-secondary-container | #003824 | #BEFFDB |
+| secondary-container | #A9D3BC | #005F3F |
+| on-secondary-container | #002A1A | #BEFFDB |
 | tertiary | #1B3434 | #B0CCCB |
 | on-tertiary | #FFFFFF | #1B3435 |
 | tertiary-container | #324B4B | #324B4B |
