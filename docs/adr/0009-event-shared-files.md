@@ -134,16 +134,17 @@ file with a new id. This keeps the file id server-made, which immutability on th
 | action | who (must see the event, else 404) | event status |
 | --- | --- | --- |
 | list, download URL | every viewer | any |
-| upload | an active member who is in `event_attendees` of the event, else 403 `not_attendee` | `scheduled`, `finalized`, `settled`; else 409 `not_editable` |
+| upload | an active member who is in `event_attendees` of the event, else 403 `not_attendee` | any status once the event was published (`published_at` is set); else 409 `not_editable` |
 | delete | the uploader, the organizer, a group admin; else 403 `not_file_editor` | any |
 
 - Visibility is `app_can_see_event()` of ADR-0005, unchanged. The organizer or an admin who
   does not attend cannot upload; a bearer who does not attend cannot upload.
-- Uploading stays open after finalize and settle: photos arrive after the event. Files are not
-  money records and are not part of the finalize lock or the snapshot.
-- **Draft and cancelled (proposed, open question 1):** no upload. A draft is a plan nobody else
-  sees; a cancelled event did not happen. Files uploaded while an event was scheduled stay
-  listed, downloadable and deletable after a cancel.
+- **Upload opens when the event is published and never closes** (decided by the owner,
+  2026-12-03): `scheduled`, `finalized`, `settled`, and `cancelled` if it had been published.
+  Members may share files long after the event. Only an event that was never published
+  (a draft, or a draft that was cancelled) takes none. List, download and delete have no
+  status rule. Files are not money records and are not part of the finalize lock or the
+  snapshot.
 - A person who leaves the group or the event keeps no access they would not otherwise have;
   their files stay with the event.
 - Order of checks on an upload: 404, 403, replay of a stored `upload_id`, 409 `not_editable`,
@@ -154,7 +155,7 @@ file with a new id. This keeps the file id server-made, which immutability on th
 
 | limit | value | error (409) |
 | --- | --- | --- |
-| files of one event | 500 (proposed, open question 4) | `limit_reached` |
+| files of one event | 500 (proposed, open question 3) | `limit_reached` |
 | bytes of one event | 200 MiB | `event_storage_full` |
 | bytes of all events of a group | 1 GiB | `group_storage_full` |
 | bytes of all events on the server | 5 GiB, `OPENDONG_FILES_SERVER_QUOTA_BYTES` | `server_storage_full` |
@@ -221,8 +222,8 @@ receipts. Every path goes through it:
 | path | how |
 | --- | --- |
 | delete of a file | `event_file_remove()` deletes the row; the API then deletes the object at once, and the sweeper retries a failure |
-| delete of an event (only drafts: `eventDelete`, `events_release_left_people()`, an operator's statement) | `ON DELETE CASCADE`; the row trigger fires for cascaded rows. Drafts have no files under the proposal above; the cascade keeps this true if that changes |
-| account deletion | **every file the account uploaded, in every group, also groups it left, is deleted** (open question 5) |
+| delete of an event (only drafts: `eventDelete`, `events_release_left_people()`, an operator's statement) | `ON DELETE CASCADE`; the row trigger fires for cascaded rows. A draft never has files under the upload rule; the cascade covers it if that changes |
+| account deletion | **every file the account uploaded, in every group, also groups it left, is deleted** (open question 4) |
 | a failed or refused upload | `stored_object` queues the key |
 
 `TRUNCATE` fires no row trigger; nothing in the application truncates. Groups are never deleted
@@ -378,10 +379,9 @@ accept about 21 MiB:
 
 ## Open questions
 
-1. Draft and cancelled events: is "no upload, the rest stays" right?
-2. Music and documents keep embedded metadata (an M4A voice memo or a PDF can carry a location
+1. Music and documents keep embedded metadata (an M4A voice memo or a PDF can carry a location
    or a name). Accept and say so in the app, or strip audio tags?
-3. A ZIP can still carry executables other than APK. Accept, refuse more entry extensions, or
+2. A ZIP can still carry executables other than APK. Accept, refuse more entry extensions, or
    drop ZIP?
-4. A cap of 500 files per event is added to keep lists bounded. Agreed?
-5. Account deletion deletes the person's shared files. Agreed, or keep them like receipts?
+3. A cap of 500 files per event is added to keep lists bounded. Agreed?
+4. Account deletion deletes the person's shared files. Agreed, or keep them like receipts?
