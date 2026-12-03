@@ -31,7 +31,12 @@ void main() {
     expect(matching('package:flutter_secure_storage/'), [
       'lib/auth/session_store.dart',
     ]);
-    expect(matching(RegExp(r'_kv\.write\(')), ['lib/auth/session_store.dart']);
+    // saved_files.dart keeps file ids and MediaStore URIs, nothing secret, and
+    // outlives a logout on purpose (ADR-0009: no second download).
+    expect(matching(RegExp(r'_kv\.write\(')), [
+      'lib/auth/session_store.dart',
+      'lib/files/saved_files.dart',
+    ]);
     expect(matching(RegExp(r'writeAs(Bytes|String)|openWrite\(')), isEmpty);
   });
 
