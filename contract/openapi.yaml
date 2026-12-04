@@ -39,7 +39,7 @@ tags:
   - name: ledger
     description: Dong shares, balances, fund, payments, personal debts and settlement (ADR-0007). Since 0.4.0.
   - name: chat
-    description: Conversations per event, messages and realtime ticket (ADR-0010, contract/chat-ws.md). The HTTP operations are served; the realtime ticket (`chatWsTicket`) is planned.
+    description: Conversations per event, messages and realtime ticket (ADR-0010, contract/chat-ws.md). All operations are served; the WebSocket itself is described in contract/chat-ws.md.
 paths:
   /healthz:
     get:
@@ -2651,7 +2651,7 @@ paths:
         "409": { $ref: "#/components/responses/LedgerConflict" }
 
   # ---------------------------------------------------------------- chat (bearer token)
-  # Design: docs/adr/0010-chat-module.md. WebSocket: contract/chat-ws.md. All operations here are served except `chatWsTicket`.
+  # Design: docs/adr/0010-chat-module.md. WebSocket: contract/chat-ws.md. All operations here are served.
   # A caller who cannot read a conversation gets 404 `not_found` on every route, exactly like an
   # unknown group, kind, subject or message. 403 and 409 are answered only to readers.
   /v1/groups/{group_id}/chats:
@@ -3057,7 +3057,6 @@ paths:
   /v1/chat/ws-ticket:
     post:
       operationId: chatWsTicket
-      x-opendong-status: planned
       tags: [chat]
       summary: One-time ticket to authenticate the chat WebSocket
       description: |

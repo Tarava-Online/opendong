@@ -267,16 +267,26 @@ Design: [ADR-0008](../docs/adr/0008-push-notifications.md); migration `0016_push
 ## Chat
 
 Design: [ADR-0010](../docs/adr/0010-chat-module.md); migration `0018_chat`. Phase 1 serves the
-HTTP API of the `chat` tag of the contract (every operation except `chatWsTicket`); the realtime
-gateway comes with its own task.
+HTTP API of the `chat` tag of the contract and the realtime gateway of
+[`contract/chat-ws.md`](../contract/chat-ws.md): `POST /v1/chat/ws-ticket` and the WebSocket
+`/v1/chat/ws`.
 
-- It needs **no new setting**. Rate limits use the Redis of the API and fail closed (503).
+- It needs **no new setting**. Rate limits, tickets, typing marks, the socket registry and the
+  pub/sub of the gateway use the Redis of the API (reachable by the API only, with
+  authentication: the channels carry message text). Tickets and typing keys expire in 30 s and
+  5 s.
+- The image starts uvicorn with `--ws-max-size 4096`, the client frame limit of the contract
+  (uvicorn's default is 16 MiB). Keep that option if you change the command, and put a proxy
+  idle timeout of at least 60 s in front of the WebSocket (the server pings every 25 s).
 - The module is `app/chat` (imports nothing else from `app`, SQL in `app/chat/sql`, which the
   migration loads and the image contains). The `event` adapter is `app/events/chat_access.py`,
   the identity and limiter adapters are `app/chat_host.py`.
 - The tables have no policy and no grant for the application role. It reaches chat only through
   the `SECURITY DEFINER` functions `chat_*`; `chat_access` is the one host function it may call.
-- The service calls a `ChatPublisher` after each commit. The shipped one publishes nothing.
+- The service calls a `ChatPublisher` after each commit; `RedisChatPublisher` builds each change
+  with `chat_publish_view` and publishes it, and the gateway makes one frame per recipient (it
+  never forwards the envelope). Session revocations (logout, revoke, replaced login, refresh
+  reuse, password change, recovery, account deletion) are published too and close the sockets.
 - Deleting an account keeps its messages with the name it had (a trigger on `users`). The
   data export has `chat_messages`.
 - The downgrade of `0018_chat` refuses while a message exists.

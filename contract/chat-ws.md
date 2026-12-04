@@ -2,7 +2,7 @@
 
 Companion of `openapi.yaml` (tag `chat`), which cannot describe WebSockets. Rules and data shapes
 (`Message`, change items) are in [ADR-0010](../docs/adr/0010-chat-module.md) and the
-`openapi.yaml` schemas `ChatMessage` and `ChatChange`. Planned, not yet served.
+`openapi.yaml` schemas `ChatMessage` and `ChatChange`. Served since E8-3.
 
 ## 1. Connecting
 
