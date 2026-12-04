@@ -140,6 +140,7 @@ class ChatGateway:
         self._has_channels = asyncio.Event()
         self._reconnected = False
         self._armed = False
+        self._probe: Any = None
         self._pump_task: asyncio.Task[None] | None = None
 
     # ------------------------------------------------------------------ lifecycle
@@ -555,14 +556,20 @@ class ChatGateway:
         if original is None:
             return
 
-        async def on_connect(connection: Any) -> Any:
-            # Armed once the first subscribe has returned: whatever connects after that is a
-            # reconnect, whether or not redis-py ran the callback for the first connection.
-            if self._armed:
-                self._reconnected = True
-            return await original(connection)
+        gateway = self
 
-        pubsub.on_connect = on_connect
+        class _Probe:
+            # redis-py keeps connect callbacks as weak *bound methods*, so this must be a method of
+            # an object that stays alive as long as the pubsub (kept on the gateway below).
+            async def on_connect(self, connection: Any) -> Any:
+                # Armed once the first subscribe has returned: whatever connects after that is a
+                # reconnect, whether or not redis-py ran the callback for the first connection.
+                if gateway._armed:
+                    gateway._reconnected = True
+                return await original(connection)
+
+        self._probe = _Probe()
+        pubsub.on_connect = self._probe.on_connect
 
     async def _pump(self) -> None:
         while True:
