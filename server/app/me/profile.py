@@ -200,7 +200,7 @@ class ProfileService:
                 ),
                 {"id": ctx.user_id},
             )
-            await self.auth._revoke_others(s, ctx.user_id, None, "account_deleted")
+            revoked = await self.auth._revoke_others(s, ctx.user_id, None, "account_deleted")
             # A device name can hold a person's name. All sessions, also those revoked
             # earlier; the column is NOT NULL, so the tombstone value is empty.
             await s.execute(
@@ -211,6 +211,8 @@ class ProfileService:
             if photo is not None:
                 await enqueue(s, photo)  # in the outbox when this commits
         # Committed. What follows is cleanup and must not turn the deletion into an error.
+        # The chat gateway closes the sockets of the account's sessions; it sends no frame.
+        await self.auth.announce_revoked(ctx.user_id, revoked)
         try:
             for purpose in (PURPOSE_VERIFY_EMAIL, PURPOSE_RESET_PASSWORD):
                 await self.auth.codes.revoke(purpose, ctx.user_id)

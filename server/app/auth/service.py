@@ -8,8 +8,9 @@ a session with no ``app.user_id``. Everything after runs in ``user_session(user_
 import logging
 import unicodedata
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
 from email_validator import EmailNotValidError, validate_email
 from fastapi import BackgroundTasks
@@ -77,6 +78,15 @@ Sm = async_sessionmaker[AsyncSession]
 class AuthContext:
     user_id: uuid.UUID
     session_id: uuid.UUID
+
+
+class SessionRevocations(Protocol):
+    """Told, after the commit, which sessions of a user were just revoked (the chat gateway
+    closes their sockets)."""
+
+    async def sessions_revoked(
+        self, user_id: uuid.UUID, session_ids: Sequence[uuid.UUID]
+    ) -> None: ...
 
 
 def invalid_credentials() -> ApiError:
@@ -162,8 +172,19 @@ class AuthService:
         self.trusted_proxy_hops = trusted_proxy_hops
         self.client_ip_header = client_ip_header
         self.store = store
+        self.revocations: SessionRevocations | None = None  # set by the host
 
     # ------------------------------------------------------------------ helpers
+    async def announce_revoked(self, user_id: uuid.UUID, session_ids: Sequence[uuid.UUID]) -> None:
+        """After the commit of whatever revoked these sessions. A failure never fails the
+        request: the gateway's own access check closes the sockets within 30 seconds."""
+        if self.revocations is None or not session_ids:
+            return
+        try:
+            await self.revocations.sessions_revoked(user_id, session_ids)
+        except Exception as exc:
+            logger.warning("session revocation not published (%s)", type(exc).__name__)
+
     def _me_payload(self, row: Any) -> dict[str, Any]:
         key = row["avatar_key"]
         url = self.store.presigned_get_url(key, AVATAR_URL_TTL_SECONDS) if key else None
@@ -198,13 +219,19 @@ class AuthService:
         return token, token_id
 
     async def _open_session(
-        self, s: AsyncSession, user_id: uuid.UUID, device: DeviceIn
+        self,
+        s: AsyncSession,
+        user_id: uuid.UUID,
+        device: DeviceIn,
+        revoked: list[uuid.UUID] | None = None,
     ) -> dict[str, Any]:
         """Replace the device's session, create a new one and its first refresh token.
 
         The user row is locked first, so concurrent logins of one user queue up instead of
         racing on the unique index ``sessions_active_device``. A deletion that committed after
         the caller checked the credentials is seen here, and the transaction rolls back.
+        The ids of the replaced sessions are appended to ``revoked``, for the caller to announce
+        after the commit.
         """
         live = await s.execute(
             # NO KEY UPDATE: a concurrent refresh holds its session lock and needs KEY SHARE
@@ -214,13 +241,15 @@ class AuthService:
         )
         if live.first() is None:
             raise invalid_credentials()
-        await s.execute(
+        replaced = await s.execute(
             text(
                 "UPDATE sessions SET revoked_at = now(), revoke_reason = 'replaced' "
-                "WHERE user_id = :uid AND device_id = :did AND revoked_at IS NULL"
+                "WHERE user_id = :uid AND device_id = :did AND revoked_at IS NULL RETURNING id"
             ),
             {"uid": user_id, "did": device.device_id},
         )
+        if revoked is not None:
+            revoked.extend(replaced.scalars().all())
         session_id = (
             await s.execute(
                 text(
@@ -238,26 +267,30 @@ class AuthService:
         refresh, _ = await self._new_refresh(s, user_id, session_id)
         return _pair(self.keys.issue(user_id, session_id), refresh)
 
-    async def _revoke(self, s: AsyncSession, session_id: uuid.UUID, reason: str) -> None:
-        await s.execute(
+    async def _revoke(self, s: AsyncSession, session_id: uuid.UUID, reason: str) -> list[uuid.UUID]:
+        """Returns the ids it revoked, for the caller to announce after the commit."""
+        done = await s.execute(
             text(
                 "UPDATE sessions SET revoked_at = now(), revoke_reason = :r "
-                "WHERE id = :sid AND revoked_at IS NULL"
+                "WHERE id = :sid AND revoked_at IS NULL RETURNING id"
             ),
             {"sid": session_id, "r": reason},
         )
+        return list(done.scalars().all())
 
     async def _revoke_others(
         self, s: AsyncSession, user_id: uuid.UUID, keep: uuid.UUID | None, reason: str
-    ) -> None:
-        await s.execute(
+    ) -> list[uuid.UUID]:
+        """Returns the ids it revoked, for the caller to announce after the commit."""
+        done = await s.execute(
             text(
                 "UPDATE sessions SET revoked_at = now(), revoke_reason = :r "
                 "WHERE user_id = :uid AND revoked_at IS NULL "
-                "AND (CAST(:keep AS uuid) IS NULL OR id <> CAST(:keep AS uuid))"
+                "AND (CAST(:keep AS uuid) IS NULL OR id <> CAST(:keep AS uuid)) RETURNING id"
             ),
             {"uid": user_id, "keep": keep, "r": reason},
         )
+        return list(done.scalars().all())
 
     # ------------------------------------------------------------------ sign-up
     async def signup(self, ip: str, body: SignupIn) -> dict[str, Any]:
@@ -304,14 +337,16 @@ class AuthService:
             if self.passwords.needs_rehash(stored)
             else None
         )
+        replaced: list[uuid.UUID] = []
         async with self._user(user_id) as s:
             if new_hash:
                 await s.execute(
                     text("UPDATE users SET password_hash = :h, updated_at = now() WHERE id = :id"),
                     {"h": new_hash, "id": user_id},
                 )
-            pair = await self._open_session(s, user_id, body.device)
+            pair = await self._open_session(s, user_id, body.device, replaced)
             me = (await s.execute(_SELECT_ME, {"id": user_id})).mappings().one()
+        await self.announce_revoked(user_id, replaced)
         return {"tokens": pair, "user": self._me_payload(me)}
 
     # ------------------------------------------------------------------ refresh
@@ -334,6 +369,7 @@ class AuthService:
         if revoked:
             # Committed above; answered below so the revocation is not rolled back.
             logger.warning("refresh reuse or device mismatch: session %s revoked", revoked)
+            await self.announce_revoked(row["user_id"], [revoked])
         if pair is None:
             raise invalid_token()
         return {"tokens": pair}
@@ -465,6 +501,7 @@ class AuthService:
             raise invalid_credentials()
         await self.limiter.reset("num", ident)
         password_hash = await self.passwords.hash(body.new_password)
+        revoked: list[uuid.UUID] = []
         async with self._user(user_id) as s:
             await s.execute(
                 text(
@@ -475,9 +512,10 @@ class AuthService:
             )
             # Under the user row lock: a Redis failure rolls the change back.
             await self.codes.revoke(PURPOSE_RESET_PASSWORD, user_id)
-            await self._revoke_others(s, user_id, None, "recovered")
-            pair = await self._open_session(s, user_id, body.device)
+            revoked += await self._revoke_others(s, user_id, None, "recovered")
+            pair = await self._open_session(s, user_id, body.device, revoked)
             me = (await s.execute(_SELECT_ME, {"id": user_id})).mappings().one()
+        await self.announce_revoked(user_id, revoked)
         background.add_task(
             send_quietly, self.mailer, row["email"], *templates.password_reset_notice()
         )
@@ -509,7 +547,8 @@ class AuthService:
 
     async def logout(self, ctx: AuthContext) -> None:
         async with self._user(ctx.user_id) as s:
-            await self._revoke(s, ctx.session_id, "logout")
+            revoked = await self._revoke(s, ctx.session_id, "logout")
+        await self.announce_revoked(ctx.user_id, revoked)
 
     async def me(self, ctx: AuthContext) -> dict[str, Any]:
         async with self._user(ctx.user_id) as s:
@@ -561,7 +600,8 @@ class AuthService:
             if changed.first() is None:
                 raise unauthenticated()
             await self.codes.revoke(PURPOSE_RESET_PASSWORD, ctx.user_id)
-            await self._revoke_others(s, ctx.user_id, ctx.session_id, "password_changed")
+            revoked = await self._revoke_others(s, ctx.user_id, ctx.session_id, "password_changed")
+        await self.announce_revoked(ctx.user_id, revoked)
 
     async def set_email(
         self, ctx: AuthContext, body: EmailSetIn, background: BackgroundTasks
@@ -673,7 +713,9 @@ class AuthService:
             ).first()
         if done is None:
             raise ApiError(404, "not_found")
+        await self.announce_revoked(ctx.user_id, [done[0]])
 
     async def revoke_other_sessions(self, ctx: AuthContext) -> None:
         async with self._user(ctx.user_id) as s:
-            await self._revoke_others(s, ctx.user_id, ctx.session_id, "revoked")
+            revoked = await self._revoke_others(s, ctx.user_id, ctx.session_id, "revoked")
+        await self.announce_revoked(ctx.user_id, revoked)
