@@ -21,7 +21,8 @@ info:
     docs/adr/0003-email-recovery.md. Groups: docs/adr/0004-groups-households-invites.md.
     Events, attendance and lifecycle: docs/adr/0005-events-attendance-lifecycle.md.
     Expenses and receipts: docs/adr/0006-expenses-receipts.md. Ledger, fund and settlement:
-    docs/adr/0007-ledger-fund-settlement.md.
+    docs/adr/0007-ledger-fund-settlement.md. Shared files of an event:
+    docs/adr/0009-event-shared-files.md.
 servers:
   - url: https://api.example.org
 tags:
@@ -34,6 +35,8 @@ tags:
     description: Groups, members, dependents, households (bearers), weights and invites (ADR-0004).
   - name: events
     description: Events, attendees, guests and the lifecycle draft, scheduled, finalized, cancelled (ADR-0005).
+  - name: files
+    description: Shared files of an event, photos, music and documents (ADR-0009). Planned for 0.6.0.
   - name: expenses
     description: Expenses of an event, their payers, line items, receipts and history (ADR-0006). Since 0.3.0.
   - name: ledger
@@ -601,6 +604,8 @@ paths:
         override it.
         Since 0.4.0 an open state in any group (ADR-0007) answers 409 `balance_not_zero` unless
         `confirm_balance` is true.
+        Since 0.6.0 (planned) the user's shared files of events are not deleted: they stay
+        available (ADR-0009). To remove them, delete them before the account.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -1598,6 +1603,196 @@ paths:
         "403": { $ref: "#/components/responses/NotAdmin" }
         "404": { $ref: "#/components/responses/EventNotFound" }
         "409": { $ref: "#/components/responses/NotEditable" }
+
+  # ---------------------------------------------------------------- shared files (bearer token)
+  # Design: docs/adr/0009-event-shared-files.md.
+  # Visibility is that of the event (ADR-0005): a caller who may not see the event gets 404
+  # `not_found` on every route. Every viewer lists and downloads; an attending member with an
+  # account uploads; the uploader, the organizer or an admin who can see the event deletes.
+  # Nothing is downloaded automatically: the list carries metadata and no URL.
+  /v1/groups/{group_id}/events/{event_id}/files:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/EventId"
+    get:
+      operationId: eventFilesList
+      tags: [files]
+      x-opendong-status: planned
+      x-opendong-since: "0.6.0"
+      summary: Metadata of the event's shared files, newest first
+      description: |
+        Any status. At most `limit` files; when more exist the `Next-Cursor` header holds an
+        opaque value to pass as `cursor`. An unusable cursor answers 400 `invalid_cursor`.
+        Photos carry a tiny blurred preview inline. No URL: ask one per file on tap.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - name: cursor
+          in: query
+          required: false
+          schema: { type: string, minLength: 1, maxLength: 256 }
+      responses:
+        "200":
+          description: One page of files.
+          headers:
+            Next-Cursor:
+              description: Present only when older files follow.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EventFileList" }
+        "400": { $ref: "#/components/responses/BadInput" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/EventFileNotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    post:
+      operationId: eventFileCreate
+      tags: [files]
+      x-opendong-status: planned
+      x-opendong-since: "0.6.0"
+      summary: Upload a shared file (attending member with an account)
+      description: |
+        One part `file`, at most 20 MiB (20971520 bytes). The type is decided from the content,
+        never from the file name or the part's `Content-Type`. Accepted: JPEG, PNG or WebP
+        (re-encoded to JPEG, longer side at most 2560 px; of the metadata only the place (GPS) and time of capture are kept);
+        MP3, M4A (audio tracks only), Ogg Vorbis or Opus; PDF, UTF-8 text, DOCX, XLSX, PPTX.
+        Plain ZIP archives, executables, APK and other application packages, documents with
+        macros and video are refused (400 `unsupported_file`); a photo that cannot be decoded
+        or has more than 25 million pixels is 400 `unsupported_image`. Music and documents are
+        stored byte for byte, metadata included.
+        The part's file name is only a label: the server cleans it and gives it the extension
+        of the content; it is never a reason to refuse.
+
+        Only while the event is `scheduled`, `finalized` or `settled`; a draft or cancelled
+        event answers 409 `not_editable`.
+        At most 500 files per event (409 `limit_reached`), 200 MiB per event
+        (`event_storage_full`), 1 GiB per group (`group_storage_full`) and the server's quota,
+        5 GiB by default (`server_storage_full`), counted on stored sizes. 200 uploads per user
+        per hour. A quota already full is refused before the body is read.
+
+        One file per request. For several selected files the app sends them one after another,
+        each with its own `upload_id`: a refused file does not stop the rest, a full quota does.
+
+        Retry safe: the app makes one `upload_id` per chosen file. The same uploader, event,
+        `upload_id` and bytes answer 200 with the stored file, also when the event or a quota
+        would refuse a new one; other bytes answer 409 `upload_id_conflict`.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: upload_id
+          in: query
+          required: true
+          description: Chosen by the app, the same on every retry. It is not the file's id.
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        "200":
+          description: This upload was stored before; nothing was written.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EventFile" }
+        "201":
+          description: Stored.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EventFile" }
+        "400":
+          description: "`unsupported_file` or `unsupported_image`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403":
+          description: "`not_attendee`: the caller sees the event but does not attend it."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404": { $ref: "#/components/responses/EventFileNotFound" }
+        "409":
+          description: |
+            `not_editable`, `limit_reached`, `event_storage_full`, `group_storage_full`,
+            `server_storage_full` or `upload_id_conflict`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "413":
+          description: "`too_large`: more than 20 MiB."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503":
+          description: |
+            `unavailable`: a dependency is down, the server is receiving too many uploads (3 at
+            once, 1 per user) or the body took more than 600 s. Retry with the same `upload_id`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/groups/{group_id}/events/{event_id}/files/{file_id}:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/EventId"
+      - $ref: "#/components/parameters/FileId"
+    delete:
+      operationId: eventFileDelete
+      tags: [files]
+      x-opendong-status: planned
+      x-opendong-since: "0.6.0"
+      summary: Delete a shared file (uploader, organizer or admin who can see the event)
+      description: |
+        Any status. The stored object is deleted; copies already saved on phones stay. A file
+        that is not (or no longer) on this event answers 404 `not_found`, so a client treats
+        404 on a retry as done.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "204": { description: Deleted. }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403":
+          description: "`not_file_editor`: the caller sees the event but is not the uploader, the organizer or an admin."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404": { $ref: "#/components/responses/EventFileNotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /v1/groups/{group_id}/events/{event_id}/files/{file_id}/download:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/EventId"
+      - $ref: "#/components/parameters/FileId"
+    get:
+      operationId: eventFileDownload
+      tags: [files]
+      x-opendong-status: planned
+      x-opendong-since: "0.6.0"
+      summary: A short-lived download URL for one file
+      description: |
+        Ask when the user taps the file, and only if the phone does not have it: id and content
+        never change. The URL is valid for 5 minutes (checked when a request starts; ask again
+        to resume) and answers with `Content-Disposition: attachment` and the file's content
+        type. Never stored by the app. 600 per user per hour.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: The URL.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EventFileDownload" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/EventFileNotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
 
   # ---------------------------------------------------------------- expenses (bearer token)
   # Served since 0.3.0 (E4). Design: docs/adr/0006-expenses-receipts.md.
@@ -2631,6 +2826,11 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    FileId:
+      name: file_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     ReceiptId:
       name: receipt_id
       in: path
@@ -2670,6 +2870,10 @@ components:
             not_editable, limit_reached, not_found, unsupported_image, too_large,
             invalid_cursor).
             Push codes (since 0.5.0): push_disabled, invalid_push_endpoint (plus rate_limited).
+            Shared file codes (since 0.6.0): unsupported_file, not_attendee, not_file_editor,
+            event_storage_full, group_storage_full, server_storage_full, upload_id_conflict
+            (plus unsupported_image, too_large, not_editable, limit_reached, not_found,
+            invalid_cursor, rate_limited, unavailable).
             Clients treat a code they do not know as a general failure.
           examples: [invalid_credentials]
     PushStatus:
@@ -3467,6 +3671,81 @@ components:
           description: Since 0.4.0. Personal debts of the user, without the other person.
           type: array
           items: { $ref: "#/components/schemas/ExportDebt" }
+        files_uploaded:
+          description: Since 0.6.0 (planned). The user's own shared files, without their content.
+          type: array
+          items: { $ref: "#/components/schemas/ExportEventFile" }
+    ExportEventFile:
+      type: object
+      required: [group_id, event_id, file_id, kind, name, byte_size, created_at]
+      properties:
+        group_id: { type: string, format: uuid }
+        event_id: { type: string, format: uuid }
+        file_id: { type: string, format: uuid }
+        kind: { $ref: "#/components/schemas/EventFileKind" }
+        name: { type: string }
+        byte_size: { type: integer }
+        created_at: { type: string, format: date-time }
+
+    # ---- shared files (ADR-0009).
+    EventFileKind:
+      type: string
+      enum: [photo, music, file]
+    EventFile:
+      type: object
+      description: One shared file. `id` and the content never change.
+      required: [id, kind, name, content_type, byte_size, uploaded_by_person_id, uploaded_by_display_name, created_at, preview, can_delete]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { $ref: "#/components/schemas/EventFileKind" }
+        name:
+          type: string
+          maxLength: 120
+          description: Cleaned by the server, with the extension of the content. Not unique. The app cleans it again before using it as a file name.
+        content_type:
+          type: string
+          enum:
+            - image/jpeg
+            - audio/mpeg
+            - audio/mp4
+            - audio/ogg
+            - application/pdf
+            - text/plain; charset=utf-8
+            - application/vnd.openxmlformats-officedocument.wordprocessingml.document
+            - application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+            - application/vnd.openxmlformats-officedocument.presentationml.presentation
+        byte_size: { type: integer, minimum: 1, maximum: 20971520, description: Size of the stored file. }
+        uploaded_by_person_id: { type: string, format: uuid }
+        uploaded_by_display_name:
+          type: [string, "null"]
+          description: Null for a sender who deleted the account (shown as "deleted member"; the file stays) or left the group.
+        created_at: { type: string, format: date-time }
+        preview:
+          type: [string, "null"]
+          contentEncoding: base64
+          contentMediaType: image/jpeg
+          maxLength: 4096
+          description: Photos only, else null. A blurred JPEG, longer side at most 32 px, at most 3072 bytes before base64.
+        can_delete: { type: boolean, description: The caller may delete this file. Never a security check. }
+    EventFileList:
+      type: object
+      required: [can_upload, used_bytes, quota_bytes, files]
+      properties:
+        can_upload: { type: boolean, description: "The caller attends and the status allows uploads. A quota can still refuse." }
+        used_bytes: { type: integer, format: int64, description: Stored bytes of all files of this event. }
+        quota_bytes: { type: integer, format: int64, description: The event quota (209715200). }
+        files:
+          type: array
+          items: { $ref: "#/components/schemas/EventFile" }
+    EventFileDownload:
+      type: object
+      required: [url, expires_in, name, content_type, byte_size]
+      properties:
+        url: { type: string, format: uri, description: Presigned URL. }
+        expires_in: { type: integer, maximum: 300, description: Seconds. }
+        name: { type: string }
+        content_type: { type: string }
+        byte_size: { type: integer }
 
     # ---- ledger (ADR-0007). Balance: positive = the group owes this person. ----
     SignedToman:
@@ -3787,6 +4066,13 @@ components:
       description: |
         `not_found`: no such group or event, the caller is not an active member, or the caller
         may not see the event (ADR-0005). All of these answer identically; never 403.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    EventFileNotFound:
+      description: |
+        `not_found`: no such group, event or file, the caller is not an active member, or the
+        caller may not see the event (ADR-0009). All of these answer identically; never 403.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
