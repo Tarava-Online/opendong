@@ -1,12 +1,13 @@
 """Chat endpoints (ADR-0010). Every route authenticates first (401); the service answers the 404
-of visibility, the 429 and the input rules in that order. ``ws-ticket`` and the WebSocket belong
-to the realtime task and are not served here."""
+of visibility, the 429 and the input rules in that order. ``ws_router`` holds the ticket of the
+realtime gateway and the WebSocket itself (contract/chat-ws.md)."""
 
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path, Query, Request, Response
+from fastapi import APIRouter, Depends, Path, Query, Request, Response, WebSocket
 
+from app.chat import wire
 from app.chat.schemas import (
     ChatChangePageOut,
     ChatEditIn,
@@ -19,11 +20,13 @@ from app.chat.schemas import (
     ChatSendIn,
     ChatStateOut,
     ChatSummaryOut,
+    ChatWsTicketOut,
 )
 from app.chat.seams import ChatCaller
 from app.chat.service import ChatService
 
 router = APIRouter(prefix="/v1/groups/{group_id}/chats", tags=["chat"])
+ws_router = APIRouter(prefix="/v1/chat", tags=["chat"])
 
 
 def chat_service(request: Request) -> ChatService:
@@ -229,3 +232,18 @@ async def chat_members_list(
     group_id: uuid.UUID, kind: Kind, subject_id: uuid.UUID, svc: Service, caller: Caller
 ) -> list[dict]:
     return await svc.list_members(caller, group_id, kind, subject_id)
+
+
+@ws_router.post(
+    "/ws-ticket", operation_id="chatWsTicket", response_model=ChatWsTicketOut, status_code=201
+)
+async def chat_ws_ticket(request: Request, svc: Service, caller: Caller) -> dict:
+    bucket, limit, window = wire.TICKET_LIMIT
+    await svc.limits.hit(bucket, str(caller.user_id), limit, window)
+    ticket = await request.app.state.chat_gateway.issue_ticket(caller)
+    return {"ticket": ticket, "expires_in": wire.TICKET_TTL_SECONDS}
+
+
+@ws_router.websocket("/ws")
+async def chat_ws(websocket: WebSocket) -> None:
+    await websocket.app.state.chat_gateway.serve(websocket)

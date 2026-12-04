@@ -109,14 +109,21 @@ class ChatService:
             yield s
 
     async def _publish(
-        self, group_id: uuid.UUID, kind: str, subject_id: uuid.UUID, changes: list[Change]
+        self,
+        caller: ChatCaller,
+        group_id: uuid.UUID,
+        kind: str,
+        subject_id: uuid.UUID,
+        changes: list[Change],
     ) -> None:
         """After the commit. A failed publish never fails the request; clients find the change
         through a later rev or the next ping."""
         if not changes:
             return
         try:
-            await self.publisher.publish(ConversationRef(group_id, kind, subject_id), changes)
+            await self.publisher.publish(
+                ConversationRef(group_id, kind, subject_id), changes, caller.user_id
+            )
         except Exception as exc:
             logger.warning("chat publish failed (%s)", type(exc).__name__)
 
@@ -235,7 +242,7 @@ class ChatService:
             message = await self._message(s, kind, subject_id, row.message_id)
         if row.created:
             await self._publish(
-                group_id, kind, subject_id, [Change(row.rev, "message", row.message_id)]
+                caller, group_id, kind, subject_id, [Change(row.rev, "message", row.message_id)]
             )
         return message, bool(row.created)
 
@@ -264,7 +271,7 @@ class ChatService:
                 )
             ).all()
             message = await self._message(s, kind, subject_id, message_id)
-        await self._publish(group_id, kind, subject_id, _changes(rows))
+        await self._publish(caller, group_id, kind, subject_id, _changes(rows))
         return message
 
     async def delete(
@@ -278,7 +285,7 @@ class ChatService:
         async with self._open(caller, group_id, kind, subject_id, WRITE_LIMIT) as s:
             rows = (await s.execute(_DELETE, {"k": kind, "s": subject_id, "m": message_id})).all()
             message = await self._message(s, kind, subject_id, message_id)
-        await self._publish(group_id, kind, subject_id, _changes(rows))
+        await self._publish(caller, group_id, kind, subject_id, _changes(rows))
         return message
 
     async def hide(
@@ -291,7 +298,7 @@ class ChatService:
     ) -> None:
         async with self._open(caller, group_id, kind, subject_id, WRITE_LIMIT) as s:
             rows = (await s.execute(_HIDE, {"k": kind, "s": subject_id, "m": message_id})).all()
-        await self._publish(group_id, kind, subject_id, _changes(rows))
+        await self._publish(caller, group_id, kind, subject_id, _changes(rows))
 
     async def react(
         self,
@@ -313,7 +320,7 @@ class ChatService:
                 )
             ).all()
             message = await self._message(s, kind, subject_id, message_id)
-        await self._publish(group_id, kind, subject_id, _changes(rows))
+        await self._publish(caller, group_id, kind, subject_id, _changes(rows))
         return message
 
     async def pin(
@@ -328,7 +335,7 @@ class ChatService:
         async with self._open(caller, group_id, kind, subject_id, WRITE_LIMIT) as s:
             rows = (await s.execute(_PIN, {"k": kind, "s": subject_id, "m": message_id})).all()
             state = await self._state(s, kind, subject_id)
-        await self._publish(group_id, kind, subject_id, _changes(rows))
+        await self._publish(caller, group_id, kind, subject_id, _changes(rows))
         return state
 
     async def mark_read(
@@ -345,7 +352,7 @@ class ChatService:
             ).scalar_one()
             state = await self._state(s, kind, subject_id)
         if grew:
-            await self._publish(group_id, kind, subject_id, [Change(None, "read", None)])
+            await self._publish(caller, group_id, kind, subject_id, [Change(None, "read", None)])
         return {
             "my_read_seq": state["my_read_seq"],
             "others_read_seq": state["others_read_seq"],
