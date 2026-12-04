@@ -334,6 +334,8 @@ class ChatGateway:
     async def _beat(self, sock: Sock) -> None:
         with contextlib.suppress(*_REDIS_ERRORS):
             await self.redis.set(_beat_key(sock.socket_id), "1", ex=self._beat_ttl())
+            # A socket that stays open for longer than the registry TTL must keep counting.
+            await self.redis.expire(_registry_key(sock.user), 24 * 3600)
 
     # ------------------------------------------------------------------ reading frames
     def _within_rate(self, sock: Sock, now: float) -> bool:
@@ -395,6 +397,7 @@ class ChatGateway:
             self._error(sock, frame_id, "not_found")
             return
         group, subject = uuid.UUID(key[0]), uuid.UUID(key[2])
+        fresh = key not in sock.subs
         try:
             # The module's own access function, on every subscribe.
             async with self.identity.tenant_session(sock.user_id, group) as s:
@@ -409,6 +412,10 @@ class ChatGateway:
             head = None
         except Exception as exc:
             logger.warning("chat subscribe failed (%s)", type(exc).__name__)
+            if (
+                fresh
+            ):  # joined before the head read: do not stay on a channel without a subscription
+                await self._leave(sock, wire.conv_channel(key))
             self._error(sock, frame_id, "unavailable")
             return
         if head is None:
