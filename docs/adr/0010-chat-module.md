@@ -45,16 +45,18 @@ One conversation per event. The `event` adapter:
 | Right | Rule |
 | --- | --- |
 | `can_read` | the visibility of ADR-0005, as `app_can_see_event(event)` answers it; the rules do not change |
-| `can_post` | `can_read`, the event is `scheduled`, `finalized` or `settled`, and the caller's own person is in `event_attendees` of it |
+| `can_post` | `can_read` and the event is `scheduled`, `finalized` or `settled`. Attending is not needed (owner decision 2026-12-04) |
 | `can_moderate` | `can_read`, and the caller is the organizer or a group admin |
 
-`read_only_reason` is `null` when `can_post`, else the first of `draft`, `cancelled`,
-`not_attending` that applies.
+`read_only_reason` is `null` when `can_post`, else `draft` or `cancelled`.
 
-- An effective bearer who does not attend, and an organizer or admin who does not attend, read
-  only: a write answers 403 `chat_read_only`.
+- **Everyone who can read can also write.** That includes an effective bearer who pays for an
+  attending person but does not attend (full access, owner decision 2026-12-04), an organizer or
+  admin who does not attend, and whoever else `app_can_see_event()` lets in. A bearer who does not
+  attend is still not counted in the dong share; that is ledger behaviour and the chat does not
+  change it.
 - A cancelled event is read-only. A finalized event stays writable. A draft is read-only
-  (see Open questions).
+  (see Open questions). Only these two states answer 403 `chat_read_only`.
 
 What each action needs, on top of `can_read`:
 
@@ -805,7 +807,7 @@ outside the database, so the backup alone cannot say what to delete again.
 
 ### Tests the server task must include
 
-As the application role: a second user of the group who cannot see the event (member and admin)
+As the application role: an effective bearer who does not attend can send, edit, react, receive frames and appears in `chat_audience` with `can_post` true, while a cancelled or draft event refuses a write with 403 `chat_read_only`; a second user of the group who cannot see the event (member and admin)
 gets 404 on every chat route and on subscribe; a user of another group gets 404 with either group
 id; a message id of another conversation is 404 on every message route; an empty session setting
 reads nothing; direct `SELECT`, `INSERT`, `UPDATE` and `DELETE` on every chat table are refused;
@@ -874,6 +876,7 @@ Each is decided in this record as recommended, and the owner may overturn it.
 | 9 | Apache-2.0 for the two module directories? | Owner's decision; see Reuse and licence |
 | 10 | Is the operator's backup retention still 14 days everywhere the privacy text is shown? | The text states the retention of the deployment; change it if the deployment keeps backups longer |
 | 11 | **Needs the owner's approval with this record:** may the existing security function `app_can_see_event()` become a wrapper around a new `event_visible_to()`? | Yes: one predicate instead of three copies, behaviour preserving, proven by the existing suites and a comparison test. It changes what row level security of events, expenses and the ledger calls, and adds one function call to it |
+| 13 | May a bearer who does not attend read and write? | Decided by the owner 2026-12-04: yes, full access; only a draft or cancelled event is read-only |
 | 12 | May a deleted account's reaction, mention or pin leave a `chat_former_senders` row? | Yes, without a name: it is needed to make clients drop the cached id, and the row holds only ids that the database already has, no name |
 
 ## Examples

@@ -161,14 +161,14 @@ app asks for the coarse and fine location permission for the map picker only.
 
 ### 3.9 Chat
 
-One conversation per event, readable by whoever sees the event, writable by attending members.
+One conversation per event, readable by whoever sees the event, writable by the same people while the event is open (an effective bearer who does not attend included).
 Design: ADR-0010 and `contract/chat-ws.md`.
 
 | Threat | Impact | Mitigation | Enforced in | Status |
 | --- | --- | --- | --- | --- |
 | IDOR across conversations, groups or by message id: read, edit, delete, react, pin or reply to a message of a conversation one cannot see (I, T) | Disclosure or change of private messages | No grant or policy for the application role; every module function checks access to the named conversation first and looks the message up inside it (the export filters on the caller as sender, the summaries check per row); host functions that take another user are not executable by the application role; every hidden thing answers the same 404; IDOR tests with a second user and group | Postgres, API (E8) | planned E8 |
 | The visibility of an event drifts between events, expenses, the ledger and chat, or the redefinition of `app_can_see_event()` widens it (I, E) | Disclosure of hidden events and their chat | One predicate `event_visible_to()`, not executable by the application role, with `app_can_see_event()` as a wrapper; the change is behaviour preserving, covered by the existing suites and a comparison test; needs the owner's approval | Postgres (E8) | planned E8 |
-| Write without attending, or into a draft or cancelled event (T, E) | Unwanted messages | Posting right checked by the database function under the conversation lock | Postgres, API (E8) | planned E8 |
+| Write into a draft or cancelled event, or without being able to see the event (T, E) | Unwanted messages | Posting right checked by the database function under the conversation lock | Postgres, API (E8) | planned E8 |
 | A write or mention that waits behind an account deletion commits after it (T, I) | Data of a deleted account comes back, or its id stays visible | Every write locks the caller's user row (and newly mentioned ones) before the conversation and checks access again under the lock; the release runs as a trigger inside the deletion | Postgres (E8) | planned E8 |
 | Read a deleted or edited-away body anywhere: table, revision, response, frame, export, reply, log, phone cache (I) | Content thought gone is disclosed | Body set to NULL, mentions and reactions deleted, no revision table, no content hash; exports and errors carry no old text; clients purge on the tombstone. Residual: database files until vacuum, write-ahead logs and backups keep it, backups for their retention period of 14 days; a restore brings it back; a phone that stays offline keeps its copy; anyone may have copied or screenshotted it | Postgres, app (E8) | planned E8 |
 | A reply preview keeps the quoted text after deletion (I) | Deleted content survives | Previews are joined at read time and never stored; clients refresh cached previews on every change, purge on a tombstone and remember its id | Postgres, app (E8) | planned E8 |

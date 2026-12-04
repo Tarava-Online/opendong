@@ -4172,7 +4172,7 @@ components:
         can_moderate: { type: boolean }
         read_only_reason:
           oneOf:
-            - { type: string, enum: [draft, cancelled, not_attending] }
+            - { type: string, enum: [draft, cancelled] }
             - { type: "null" }
         pin:
           description: Null when nothing is pinned or the caller hid the pinned message.
