@@ -16,8 +16,9 @@ Companion of `openapi.yaml` (tag `chat`), which cannot describe WebSockets. Rule
 
 The ticket is 32 random bytes. The server stores only its SHA-256 as a Redis key, with the user id
 and session id as value, for 30 seconds, and consumes it atomically (`GETDEL`), so it works once.
-At `auth` the server also checks that the session is not revoked and the user not deleted. The
-socket stays bound to that user and session; it outlives the access token, not the session.
+At `auth` the server first subscribes the user's channel (section 7) and then checks that the
+session is not revoked and the user not deleted, so a revocation cannot fall between. The socket
+stays bound to that user and session; it outlives the access token, not the session.
 
 ## 2. Framing
 
@@ -90,7 +91,8 @@ One per `rev` of a subscribed conversation.
 ```
 
 - `change` is a change item of ADR-0010 (`message`, `hidden`, `pin`, `sender_deleted`) with the
-  **full current state**. `message.rev` can be higher than the frame's `rev` if the message
+  **full current state**. `sender_deleted.name` is `null` for an account that sent nothing in this
+  conversation (it only reacted, was mentioned or set the pin). `message.rev` can be higher than the frame's `rev` if the message
   changed again before the frame was built.
 - `change` is `null` when the rev belongs to a change private to another user (their delete for
   me). It only advances the counter.
@@ -141,10 +143,13 @@ dropped silently; else it sets the key and publishes. Typing is never stored els
 
 ## 6. Access while connected
 
-- Every 25 seconds (never more than 30) the server checks that the session is not revoked, the
-  user is not deleted and every subscription is still readable. A revoked session closes with
-  4401; a lost conversation closes with 4403. On reconnect the client subscribes again and gets
-  `not_found` for the lost one, and wipes it.
+- A revoked session or deleted user is published on the user's channel (section 7), and the
+  gateway **closes the sockets of that session at once** with 4401, sending nothing more on them.
+- As the backstop, every 25 seconds (never more than 30) the server checks that the session is not
+  revoked, the user is not deleted and every subscription is still readable. A revoked session
+  closes with 4401; a lost conversation closes with 4403. On reconnect the client subscribes again
+  and gets `not_found` for the lost one, and wipes it. If a revocation was not published (Redis
+  failure), the session can receive messages until this check, at most 30 s.
 - Besides that, each published change carries its audience, computed after the commit, and is
   delivered only to sockets of users in it. Typing and read frames are delivered only while the
   last access check of that subscription succeeded.
@@ -153,32 +158,49 @@ dropped silently; else it sets the key and publishes. Typing is never stored els
 
 - After the transaction commits, and never before, the request builds each change with
   `chat_publish_view` (the current state, sent under the `rev` the write took) and publishes it. No
-  batching or delay. A grown read position is published the same way and becomes `read` frames.
+  batching or delay. A grown read position is published the same way and becomes `read` frames:
+  the envelope carries `reads`, the position of every audience member, and the two highest
+  positions with their users, from which the gateway computes `my_read_seq` and
+  `others_read_seq` for each recipient.
 - Redis channel per conversation: `od:chat:conv:<group_id>:<kind>:<subject_id>`; per user:
-  `od:chat:user:<user_id>` (closing replaced sockets). The envelope holds the item, `audience`,
-  `hidden_for`, `private_to`. It contains message text: Redis must be reachable by the API only,
-  with authentication, and the channels are never logged.
+  `od:chat:user:<user_id>` (closing replaced sockets and revoked sessions). A revocation message
+  is `{"revoked_session_ids": ["<uuid>", ...]}`, published after the commit of whatever revoked
+  them: logout, revoking one or all other sessions, a replaced login, refresh reuse or device
+  mismatch, password change, recovery and account deletion.
+- The envelope of a change holds the item, `audience`, `hidden_for`, `private_to`. It contains
+  message text: Redis must be reachable by the API only, with authentication, and the channels
+  are never logged.
 - Each API process holds one `redis.asyncio` PubSub, subscribes a channel with its first local
   subscriber and unsubscribes after the last. If that connection is lost, the process closes its
   sockets with 1012 so that clients catch up.
 - A failed publish does not fail the request; it is logged without ids or content. Clients find
   it through a later `rev` or the next `ping`.
-- Account deletion publishes nothing.
+- Account deletion publishes the revocation of the account's sessions and no `change` frame.
 
 ## 8. Client: ordering, gaps, reconnect
 
-Per conversation the client keeps `synced_rev`: every rev up to it is accounted for.
+Per conversation the client keeps `synced_rev`: every rev up to it is accounted for. The rules
+for HTTP responses (first load, late pages) are in ADR-0010, "Sync rules for clients".
 
 - Frame with `rev == synced_rev + 1`: apply, set `synced_rev = rev`, then apply buffered frames
   that now follow.
-- `rev <= synced_rev`: apply only if the item is newer than what is cached (usually ignore).
+- Frame with `rev <= synced_rev`: for a cached message apply only if the item is newer than what
+  is cached; for a message that is not cached, ignore it.
 - `rev > synced_rev + 1`: frames can arrive out of order. Buffer it; if the gap is not filled
   within 1 second, call `GET changes?after=<synced_rev>` until `has_more` is false, set
   `synced_rev = next_rev`, then drop buffered frames up to it and apply the rest.
+- Skipping an item means skipping the insertion of an uncached message only. Every `message` item
+  that is applied or caught up also updates cached reply previews and the pin.
 - `ack` or `ping` with `rev > synced_rev` and no frames pending: catch up the same way (after the
-  1 second wait). `rev < synced_rev`: drop the conversation cache and load it again.
+  1 second wait).
+- A lower `rev` (frame, `ack` or `ping`) is normal traffic, since frames may arrive before the
+  `ack`. Call `GET changes?after=<synced_rev>`. **Reload only if that response's `rev` is below
+  `after`** (the server was restored from a backup).
 - The client may instead drop its cache and load the newest page when it is more than 1000 revs
   behind.
+- A reload or a dropped cache **never drops the outbox**.
+- Only `not_found` on `sub` (or a 404 on a conversation `GET`) wipes the conversation with its
+  outbox. An `error` on `typing` does not.
 
 Reconnect: new ticket every time. Delays 1, 2, 4, 8, 16, then 30 seconds, each multiplied by a
 random factor between 0.5 and 1.0; reset after a connection lasted 60 seconds. After `ready`,
@@ -209,7 +231,7 @@ Close reasons carry no ids or text from users.
 | open sockets per user, across all API processes | 5; a sixth closes the oldest with 4409 |
 | time to `auth` | 5 s |
 | unauthenticated sockets per API process | 100, further ones are closed with 1013 |
-| client frame size | 4096 bytes; the server must refuse larger ones while receiving |
+| client frame size | 4096 bytes; the server must refuse larger ones while receiving (section 11) |
 | client frames | 40 in any 10 s, else 4429 (a reconnect sends `auth` and up to 20 `sub`) |
 | subscriptions per socket | 20 |
 | ticket requests | 10 per minute per user |
@@ -218,8 +240,18 @@ Close reasons carry no ids or text from users.
 ## 11. Load balancer and CDN
 
 - Allow HTTP/1.1 upgrade to WebSocket on `/v1/chat/ws`, over TLS.
-- Idle timeout at least 60 s (the server pings every 25 s); no maximum duration shorter than
-  needed is required, since clients reconnect.
+- **The server's ping interval must stay below the idle timeout of every proxy in front** (reverse
+  proxy, load balancer, CDN). The `ping` frame is sent every 25 s, so each of them needs an idle
+  timeout of at least 60 s. If one cannot be raised, lower `ping_seconds` below it with a margin.
+  No maximum connection duration is required, since clients reconnect.
+- **The ASGI server sets an explicit maximum incoming message size**, here uvicorn with
+  `--ws-max-size 4096` (its default is 16777216 bytes). uvicorn's own protocol pings
+  (`--ws-ping-interval`, `--ws-ping-timeout`, both 20 s by default) stay on. With the locked
+  versions, `--ws auto` selects the `websockets-sansio` implementation; the server task must prove
+  with a test against the real server that a larger message closes the socket with 1009.
+- Before release, verify the WebSocket upgrade and the idle behaviour **through the CDN on the API
+  host** (task E8-3): connect, stay without application traffic other than pings for longer than
+  every configured idle timeout, and receive a change afterwards.
 - No caching and no buffering. No sticky sessions needed (Redis fans out).
 - Do not log frame contents. The URL holds nothing secret.
 - A CDN must pass WebSocket through; if it cannot, the API host bypasses it for this path.

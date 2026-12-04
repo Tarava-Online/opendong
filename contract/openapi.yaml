@@ -3020,8 +3020,9 @@ paths:
       summary: Catch-up, the current state of everything changed after a `rev`
       description: |
         Items with `rev` greater than `after`, ascending by `rev`. `next_rev` is the last item's
-        `rev` when `has_more`, else the head. A head lower than `after` means the server was
-        restored: drop the cache.
+        `rev` when `has_more`, else the head. A response whose `rev` is lower than the `after`
+        that was sent means the server was restored from a backup: reload the conversation,
+        keeping the outbox (ADR-0010, "Sync rules for clients").
       security: [{ bearerAuth: [] }]
       parameters:
         - name: after
@@ -4244,13 +4245,17 @@ components:
             - { type: "null" }
     ChatSenderDeletedChange:
       type: object
-      description: An account that sent messages here was deleted.
+      description: |
+        An account that sent, reacted, was mentioned or set the pin here was deleted. The only
+        place where the id of a deleted account is sent.
       required: [type, rev, user_id, name]
       properties:
         type: { type: string, const: sender_deleted }
         rev: { type: integer, format: int64, minimum: 1 }
-        user_id: { type: string, format: uuid, description: To match cached messages. }
-        name: { type: string }
+        user_id: { type: string, format: uuid, description: To match and drop cached values. }
+        name:
+          type: [string, "null"]
+          description: The name at deletion; null when the account sent nothing in this conversation.
     ChatChangePage:
       type: object
       required: [changes, rev, next_rev, has_more, my_read_seq, others_read_seq]
@@ -4617,7 +4622,9 @@ components:
     ChatNotFound:
       description: |
         `not_found`: no such group, kind, subject or message, the caller is not an active member,
-        or may not read the conversation (ADR-0010). All answer identically; never 403.
+        or may not read the conversation (ADR-0010). All answer identically; never 403. On a
+        write it can also mean only that the named message is gone for the caller: clients decide
+        with `chatGet` before they wipe anything.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }

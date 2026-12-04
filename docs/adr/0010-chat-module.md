@@ -44,7 +44,7 @@ One conversation per event. The `event` adapter:
 
 | Right | Rule |
 | --- | --- |
-| `can_read` | `app_can_see_event(event)` of ADR-0005, unchanged |
+| `can_read` | the visibility of ADR-0005, as `app_can_see_event(event)` answers it; the rules do not change |
 | `can_post` | `can_read`, the event is `scheduled`, `finalized` or `settled`, and the caller's own person is in `event_attendees` of it |
 | `can_moderate` | `can_read`, and the caller is the organizer or a group admin |
 
@@ -92,6 +92,12 @@ edit, a user already mentioned by the stored message may stay even if they lost 
 a deleted account that has sent a message in this conversation is 409 `sender_deleted`; any other
 deleted account is `invalid_mention`.
 
+A client converts between its own string indexes and code points at the boundary. Dart `String`
+indexes and `length` count UTF-16 code units, so `chat_kit` converts through `runes` in both
+directions (building a request, and drawing stored mentions) and never passes a `String` index as
+an `offset`. Its tests must use Persian text with ZWNJ (U+200C), combining marks and emoji outside
+the Basic Multilingual Plane (surrogate pairs); see the worked example under Examples.
+
 **Reply.** `reply_to_id` names a message of the same conversation (else 404 `not_found`; a
 message the caller has hidden also gives 404). A deleted target is 409 `message_deleted`; a target
 whose sender deleted their account is 409 `sender_deleted`. The reply target cannot be changed
@@ -122,7 +128,8 @@ character; the app maps keys to characters.
 
 One reaction per user, message and key; at most 3 keys per user and message (409
 `limit_reached`). An unknown key is 400 `invalid_reaction`. Adding a present reaction or removing
-an absent one answers 200 and changes nothing. A message has at most these entries, in the order
+an absent one answers 200 and changes nothing, except on a tombstone, which answers 409
+`message_deleted`. A message has at most these entries, in the order
 of the table, keys without a reaction left out: `{reaction, count, user_ids}`. `count` includes
 deleted accounts, `user_ids` does not. A client ignores a key it does not know. Reacting to a
 deleted message is 409 `message_deleted`, to a message of a deleted account 409 `sender_deleted`
@@ -155,8 +162,12 @@ pinned one is 409 `already_pinned` (a client treats it as success). Pinning a to
 
 **Deleted accounts.** Messages stay. They show the name the user had at deletion:
 `sender: {"user_id": null, "name": "...", "deleted": true}`, drawn with the name struck through.
-Nobody can reply to or react to such a message, or mention that account (above). In `mentions` and
-in `members` a deleted account has no `user_id`. Moderators can still delete or pin its messages.
+Nobody can reply to or react to such a message, or mention that account (above). In `sender`,
+`mentions`, `reactions[].user_ids`, `pin.pinned_by_user_id` and `members` a deleted account has no
+`user_id`. The id is sent only in the `sender_deleted` change item, which tells clients which
+cached values to drop; that item also exists for a conversation where the account only reacted,
+was mentioned or set the pin, and then carries no name. Moderators can still delete or pin its
+messages.
 
 ### Ordering and sync
 
@@ -171,7 +182,7 @@ transaction takes none, so the counter has no gaps. One value belongs to exactly
 | delete for everyone | one `message` item; if it was pinned, also one `pin` item |
 | pin, replace, unpin | one `pin` item |
 | delete for me | one `hidden` item, private to that user |
-| account deletion | one `sender_deleted` item in each conversation the account sent in |
+| account deletion | one `sender_deleted` item in each conversation where the account sent, reacted, was mentioned or set the pin |
 | a request that changes nothing | none |
 
 A message has an immutable `seq` (position, 1, 2, 3 per conversation, without gaps) and a `rev`
@@ -182,7 +193,7 @@ A message has an immutable `seq` (position, 1, 2, 3 per conversation, without ga
 | `message` | `message` (full current state) | insert or replace |
 | `hidden` | `message_id`, `seq` | remove from cache, remember the id |
 | `pin` | `pin` (`null`, or `{message, pinned_at, pinned_by_user_id}`) | set the pin |
-| `sender_deleted` | `user_id`, `name` | rewrite cached messages and reply previews of `user_id` to the deleted sender form; drop that id from mentions and reactions |
+| `sender_deleted` | `user_id`, `name` (`null` if the account sent nothing here) | with a `name`, rewrite cached messages and reply previews of `user_id` to the deleted sender form; always drop that id from mentions, reactions, the pin and cached members |
 
 `GET .../changes?after=<rev>&limit=` returns the items with `rev` greater than `after`, ascending
 by `rev`, at most `limit` (1 to 200, default 100), computed as the **current** state: a message
@@ -191,22 +202,50 @@ as a `message` item; other users' `hidden` items never appear. The response also
 `next_rev` and `has_more`: `next_rev` is the `rev` of the last item when `has_more`, else the head.
 The client stores `next_rev` and asks again while `has_more`. A phone that was offline during a
 delete therefore receives the tombstone. All parts of one response come from one database
-statement. A head lower than `after` means the server was restored from a backup: the client
-drops that conversation's cache and loads it again.
+statement. A response whose head `rev` is lower than the `after` that was sent means the server
+was restored from a backup: the client reloads that conversation (rules below).
 
 `GET .../messages?before_seq=&limit=` is history: the `limit` (1 to 100, default 50) messages with
 the highest `seq` below `before_seq` (without it: the newest), **returned ascending by `seq`**,
 tombstones included, hidden messages left out; `has_more` says whether older ones exist; `rev` is
-the head at the time of the read. A client opening a conversation without a cache loads the state
-and the newest page and sets its `synced_rev` to that page's `rev`. Older pages do not change
-`synced_rev`.
+the head at the time of the read. An `after` above the head answers 200 with no changes and
+`next_rev` = head.
 
-A client replaces a cached message only with a state whose `message.rev` is greater than the cached
-one (from any source: response, page or frame). It keeps the rev of the last pin item it applied;
-it applies a later pin item only if its `rev` is greater, and takes the pin of a state response only
-if that response's `rev` is not lower. An `after` above the head answers 200 with no changes and
-`next_rev` = head. A changed message older than the oldest cached one and not in the cache may be
-ignored; it arrives in its current state when that page is loaded.
+#### Sync rules for clients
+
+Responses and frames arrive out of order. These rules are binding for every client.
+
+1. **Newer wins.** A cached message is replaced only by a state whose `message.rev` is greater
+   than the cached one (from any source: response, page or frame). The client keeps the rev of the
+   last pin change it applied; a later pin item applies only if its `rev` is greater, and the pin of
+   a state response only if that response's `rev` is not lower.
+2. **First load.** A client opening a conversation without a cache loads the state and the newest
+   page and sets `synced_rev` = min(`state.rev`, `page.rev`). A pin taken from a state counts as
+   applied at `state.rev`.
+3. **Late response.** Older pages do not change `synced_rev`. If `page.rev < synced_rev`, the client
+   fetches `changes?after=page.rev` to the end and applies it to the page **before** storing or
+   showing it. The same holds for any other HTTP response that carries message states and is older
+   than `synced_rev` (a write response whose `message.rev`, or a state whose `rev`, is lower).
+4. **Uncached messages.** A frame with `rev <= synced_rev` for a message that is not cached is
+   ignored. A change item for a message older than the oldest cached one may skip the **insertion**
+   only: every `message` item still updates the cached reply previews that quote it and the pin.
+5. **Nothing comes back.** The client keeps the ids of the tombstones and hidden messages it has
+   seen, cached or not. A reply preview or pin from any source that names such an id is shown and
+   stored as deleted or hidden, without excerpt.
+6. **Lower head.** A frame, `ack` or `ping` with a lower `rev` than `synced_rev` is normal (frames
+   can arrive before the `ack`). The client then calls `changes?after=synced_rev`, and reloads only
+   if that response's `rev` is below `after`.
+7. **Reload** drops the cached messages, pin, members and revs of one conversation and loads it as
+   in rule 2. It **never drops the outbox**, and it keeps the ids of rule 5.
+
+The `chat_kit` tests must cover at least:
+
+- a history page that arrives after a delete of one of its messages was applied (rule 3);
+- a `change` frame that arrives before the `ack` of the subscription, followed by an `ack` and a
+  `ping` with a lower head: nothing is reloaded and the outbox stays (rules 6 and 7);
+- the cached reply preview of a message that is deleted while that message itself is not cached,
+  and a late send response that still quotes it (rules 4 and 5);
+- a first load where the pin changes between the state read and the page read (rule 2).
 
 **Idempotent send.** `client_msg_id` is a UUID made by the client, unique per conversation and
 sender. A send with a stored id compares body (normalized), `reply_to_id` and mentions with the
@@ -241,7 +280,8 @@ in `read` frames and in `ping` frames. They sync across a user's devices and aft
 The WebSocket is the normal path while connected; REST sync is the catch-up and the source of
 truth after a gap. Writes go over REST only. After a commit the server publishes at once to Redis,
 and every connected subscriber gets a `change` frame with the full current state of the changed
-message, never only a wake-up. Target: under 1 second on a normal connection. The sender shows its
+message, never only a wake-up. A revoked session (logout, revocation, password change, account
+deletion) is published too, and its sockets are closed at once. Target: under 1 second on a normal connection. The sender shows its
 message at once (optimistic) and reconciles it by `client_msg_id` from the response or the frame,
 whichever comes first. The protocol, its limits and the client's duties are in
 [`contract/chat-ws.md`](../../contract/chat-ws.md).
@@ -329,6 +369,10 @@ The number is chosen at merge time from the head of `main`; `down_revision` is t
 (true)`, and **no policy and no grant at all for `opendong_app`**, as for push (ADR-0008). The
 application reads and writes only through `SECURITY DEFINER` functions.
 
+The tables below are the complete result of the migration. The split between module SQL and host
+SQL (see Module boundary) puts `event_id`, the `kind` check and every foreign key to `users`,
+`groups` and `events` in the host part.
+
 `chat_conversations`
 
 | Column | Type and rules |
@@ -344,7 +388,7 @@ application reads and writes only through `SECURITY DEFINER` functions.
 | `pin_rev` | `bigint NULL`; the rev of the last pin change, kept after unpinning |
 | `created_at` | `timestamptz NOT NULL DEFAULT now()` |
 
-`UNIQUE (group_id, kind, subject_id)`, `UNIQUE (group_id, id)`.
+`UNIQUE (group_id, kind, subject_id)`, `UNIQUE (group_id, id)`; index `(pinned_by_user_id)`.
 
 `chat_messages`
 
@@ -374,11 +418,11 @@ references `chat_conversations (id)`, both `ON DELETE CASCADE`; each `user_id` r
 
 | Table | Columns | Keys and indexes |
 | --- | --- | --- |
-| `chat_mentions` | `message_id`, `ord smallint CHECK (ord BETWEEN 0 AND 19)`, `user_id`, `start_cp integer`, `length_cp integer` | PK `(message_id, ord)` |
-| `chat_reactions` | `message_id`, `user_id`, `reaction text` (`CHECK`: the 12 keys), `created_at` | PK `(message_id, user_id, reaction)` |
+| `chat_mentions` | `message_id`, `ord smallint CHECK (ord BETWEEN 0 AND 19)`, `user_id`, `start_cp integer`, `length_cp integer` | PK `(message_id, ord)`; index `(user_id)` |
+| `chat_reactions` | `message_id`, `user_id`, `reaction text` (`CHECK`: the 12 keys), `created_at` | PK `(message_id, user_id, reaction)`; index `(user_id)` |
 | `chat_hidden` | `message_id`, `conversation_id`, `user_id`, `rev bigint` | PK `(message_id, user_id)`; `UNIQUE (conversation_id, rev)`; index `(user_id)` |
 | `chat_reads` | `conversation_id`, `user_id`, `last_read_seq bigint`, `updated_at` | PK `(conversation_id, user_id)`; index `(user_id)` |
-| `chat_former_senders` | `conversation_id`, `user_id`, `name text CHECK (char_length(name) BETWEEN 1 AND 64)`, `rev bigint` | PK `(conversation_id, user_id)`; `UNIQUE (conversation_id, rev)` |
+| `chat_former_senders` | `conversation_id`, `user_id`, `name text NULL CHECK (char_length(name) BETWEEN 1 AND 64)` (`NULL`: the account has no message row here), `rev bigint` | PK `(conversation_id, user_id)`; `UNIQUE (conversation_id, rev)` |
 
 The revs of `chat_messages`, `chat_hidden`, `chat_former_senders` and `pin_rev` come from the one
 conversation counter, so they never collide.
@@ -396,22 +440,41 @@ normally has none.
 
 ### Database functions
 
-Two layers. **Host functions** are the database half of the adapter; they know events and users,
-are `SECURITY DEFINER` and are **not executable by `opendong_app`**:
+Two layers. **Host functions** are the database half of the adapter; they know events and users
+and are `SECURITY DEFINER`:
 
-| Function | Returns |
-| --- | --- |
-| `chat_access(p_kind text, p_subject uuid)` | one row `can_read, can_post, can_moderate, read_only_reason` for the current user and group; all false for an unknown kind |
-| `chat_user_can_read(p_kind, p_subject, p_user uuid)` | whether that user could read in the current group |
-| `chat_audience(p_kind, p_subject)` | `(user_id, can_post)` of every user who can read |
-| `chat_user_name(p_user uuid)` | `(name, deleted)` from `users` |
+| Function | Returns | Executable by `opendong_app` |
+| --- | --- | --- |
+| `chat_access(p_kind text, p_subject uuid)` | one row `can_read boolean, can_post boolean, can_moderate boolean, read_only_reason text` for the current user and group; all false for an unknown kind | yes: it takes no acting user, and the service adapter asks it |
+| `chat_user_can_read(p_kind text, p_subject uuid, p_user uuid)` | `boolean`: whether that user could read in the current group | no |
+| `chat_audience(p_kind text, p_subject uuid)` | `(user_id uuid, can_post boolean)` of every user who can read | no |
+| `chat_user_name(p_user uuid)` | `(name text, deleted boolean)` from `users` | no |
 
-`chat_access` calls `app_can_see_event()` for `can_read`. `chat_user_can_read` and
-`chat_audience` must repeat the visibility predicate of `0006_event_bearer_visibility` for another
-user; a test compares them with `app_can_see_event()` for every user of its fixtures, and any
-later change of the predicate must change both.
+**One visibility predicate.** The migration adds `event_visible_to(p_event uuid, p_user uuid)
+RETURNS boolean`, `STABLE SECURITY DEFINER`, **not executable by `opendong_app`**. Its body is the
+current body of `app_can_see_event()` (created by `0005_events`, replaced by
+`0006_event_bearer_visibility`; `0007_events_hardening` changed only its `search_path`) with
+`p_user` in place of `app_current_user_id()` and without `app_is_group_member()`, which its own
+join on `group_people` (current group, that user, kind `member`, not left) already implies.
+`app_can_see_event()` keeps its name, parameter name `p_event_id`, grants and policies and becomes
+a wrapper:
 
-**Module functions** are the only things the application can execute:
+```sql
+SELECT public.event_visible_to(p_event_id, public.app_current_user_id())
+```
+
+Both pin `SET search_path = pg_catalog, public, pg_temp` (a `CREATE OR REPLACE` that copied the
+text of `0006` would lose `pg_temp`). `chat_access`, `chat_user_can_read` and `chat_audience` all
+use this predicate, so there is no second copy to keep in step.
+
+This changes an existing security function and must be **behaviour preserving**. The existing
+event, expense and ledger test suites must pass unchanged, and a new comparison test must show the
+same answers as the `0006` body for every user of fixtures that cover: effective bearer, household,
+dependent, a member who left, a draft, a cancelled event (published and never published) and a
+second group, plus an empty user setting. The downgrade restores the previous body with the
+`pg_temp` path.
+
+**Module functions** are the other things the application can execute:
 
 | Function | Check and effect |
 | --- | --- |
@@ -421,12 +484,11 @@ later change of the predicate must change both.
 | `chat_changes(kind, subject, after, limit)` | `STABLE`; `can_read`; one statement |
 | `chat_message(kind, subject, message_id)` | `STABLE`; `can_read` |
 | `chat_members(kind, subject)` | `STABLE`; `can_read` |
-| `chat_publish_view(kind, subject, type, message_id)` | `STABLE`; `can_read`; the **current** state for a change of that type (a message may have changed again, so it is found by id, not by rev), with `audience`, `hidden_for` and `private_to` for the gateway; also the two highest read positions with their users, for `read` frames |
+| `chat_publish_view(kind, subject, type, message_id)` | `STABLE`; `can_read`; the **current** state for a change of that type (a message may have changed again, so it is found by id, not by rev), with `audience`, `hidden_for` and `private_to` for the gateway; for `read` frames also `reads` (the position of every audience member, 0 if none), which gives each recipient's `my_read_seq`, and the two highest positions of all users with their users, which give `others_read_seq` |
 | `chat_send(kind, subject, client_msg_id, body, reply_to, mentions jsonb)` | returns the message id, `created` and the rev taken |
 | `chat_edit(...)`, `chat_delete(...)`, `chat_hide(...)`, `chat_react(..., add boolean)`, `chat_pin(kind, subject, message_id or NULL)` | the rules above; each returns the changes it made as `(rev, type, message_id)` rows: none, one, or two (delete of the pinned message). The service publishes one frame per row, with that row's `rev` |
 | `chat_mark_read(kind, subject, seq)` | the rules above; returns whether the position grew |
 | `chat_export()` | `STABLE`; the caller's own messages |
-| `chat_release_deleted_user()` | acts on the caller alone; see Account deletion |
 
 Rules for all of them, as in ADR-0008:
 
@@ -434,28 +496,35 @@ Rules for all of them, as in ADR-0008:
   `INSERT ... ON CONFLICT` needs); `SET search_path = pg_catalog, public, pg_temp`; every name
   schema-qualified;
 - `REVOKE ALL ... FROM PUBLIC` on every function, trigger functions and host functions included;
-  `GRANT EXECUTE ... TO opendong_app` on module functions only;
+  `GRANT EXECUTE ... TO opendong_app` on module functions and on `chat_access` only;
 - the caller comes only from `app_current_user_id()` and `app_current_group_id()`, which apply
   `NULLIF`, so an empty setting matches nothing; no function reads a setting itself and none
   takes the acting user as a parameter;
-- every function starts with `chat_access`; a caller who cannot read gets no rows (reads) or
-  `opendong_chat_not_found` (writes), also for a conversation of another group;
+- every module function starts with `chat_access`, and a caller who cannot read gets no rows
+  (reads) or `opendong_chat_not_found` (writes), also for a conversation of another group. The two
+  exceptions: `chat_export`, which runs without a group and includes groups the caller has left,
+  filters on `sender_user_id = app_current_user_id()`; `chat_summaries` applies `chat_access` per
+  row;
 - a write raises unless the isolation level is `read committed`.
 
-**Locks.** Order, everywhere: (1) `chat_send` only: the caller's own `users` row `FOR SHARE`,
-requiring `deleted_at IS NULL`; (2) the conversation row `FOR NO KEY UPDATE`, **before any other
-chat row is read for a decision or written**; (3) message rows. `chat_send` creates a missing
-conversation with `INSERT ... ON CONFLICT (group_id, kind, subject_id) DO NOTHING` after the
-access check, then locks it, then checks access again in a later statement. No chat function locks
-`events` or `groups` rows beyond what foreign keys take: event deletion holds the event row and
-cascades into the conversation, so the reverse order would deadlock. As a result a message can
-commit in the same instant as a cancel or an attendee change; this is accepted.
+**Locks.** Every write (send, edit, delete, hide, react, pin, mark read) takes, in this order:
+(1) the caller's own `users` row `FOR SHARE`, requiring `deleted_at IS NULL` (else
+`opendong_chat_not_found`); (2) the conversation row `FOR NO KEY UPDATE`, **before any other chat
+row is read for a decision or written**; (3) message rows. After taking the conversation lock it
+**repeats `chat_access` in a new statement**. `chat_send` and `chat_edit` also lock, in step 1 and
+together with the caller's row in `id` order, the `users` rows of newly mentioned accounts
+`FOR SHARE` (deleted or not), and check mentions only after that, so a mention cannot commit
+unseen next to the deletion of the mentioned account. `chat_send` creates a missing conversation
+with `INSERT ... ON CONFLICT (group_id, kind, subject_id) DO NOTHING` after the first access
+check, then locks it. It catches `foreign_key_violation` on that insert (the event row
+disappeared) and raises `opendong_chat_not_found`; without this the answer would be a 500, because
+`errors.py` maps only SQLSTATE 23514. No chat function locks `events` or `groups` rows beyond
+what foreign keys take: event deletion holds the event row and cascades into the conversation, so
+the reverse order would deadlock. As a result a message can commit in the same instant as a
+cancel or an attendee change; this is accepted.
 
-Step 1 exists for account deletion: `meDelete` holds the user row `FOR NO KEY UPDATE`, so a send
+Step 1 exists for account deletion: `meDelete` holds the user row `FOR NO KEY UPDATE`, so a write
 by the same user either commits first or waits and is refused.
-
-`chat_edit`, `chat_react`, `chat_mark_read` and the others lock the conversation row too, so a
-delete and an edit or reaction cannot interleave.
 
 **Refusals** are named check violations, added to `CHECK_VIOLATIONS`; messages carry no content:
 `opendong_chat_not_found` (404 `not_found`), `opendong_chat_read_only` (403),
@@ -463,24 +532,38 @@ delete and an edit or reaction cannot interleave.
 `not_admin`), `opendong_chat_sender_deleted`, `opendong_chat_message_deleted`,
 `opendong_chat_edit_window` (409 `edit_window_closed`), `opendong_chat_client_msg_id` (409
 `client_msg_id_conflict`), `opendong_chat_already_pinned`, `opendong_chat_reaction_limit` (409
-`limit_reached`), `opendong_chat_mention` (400 `invalid_mention`). A foreign-key error because the
-event disappeared maps to 404.
+`limit_reached`), `opendong_chat_mention` (400 `invalid_mention`).
 
 ### Account deletion
 
 Retained personal data: the name of a deleted account on its old messages. It lives only in
-`chat_former_senders`, one row per conversation the account has a message row in (tombstones
-included), and disappears with the conversation.
+`chat_former_senders` and disappears with the conversation. The table has one row per
+conversation in which the account sent (tombstones included), reacted, was mentioned or set the
+pin; `name` is filled only where the account has a message row, else `NULL`.
 
-`ProfileService.delete_account` calls `SELECT chat_release_deleted_user()` in its transaction,
-after `leave_all_groups` and **before** the statement that sets `users.display_name = NULL`. The
-function, for the current user only: locks each conversation the user sent in, in `id` order;
-takes a rev and inserts the former-sender row with `users.display_name`; deletes the user's
-`chat_reads` and `chat_hidden` rows. Reactions and mentions of the account stay, without its id on
-the wire. A deferred constraint trigger on `chat_former_senders` refuses the commit unless that
-user's `deleted_at` is set, so a call outside a deletion has no effect. The function needs no
-group membership (the user has just left). These changes are not published; connected clients get
-them at the next head check (at most 30 s).
+**There is no callable function.** An owner-owned `SECURITY DEFINER` trigger function runs from
+`AFTER UPDATE OF deleted_at ON users FOR EACH ROW WHEN (OLD.deleted_at IS NULL AND
+NEW.deleted_at IS NOT NULL)`. It uses `OLD.id` and `OLD.display_name` and:
+
+1. locks every conversation concerned `FOR NO KEY UPDATE`, in `id` order;
+2. takes a rev in each and inserts the former-sender row;
+3. sets `pinned_by_user_id` to `NULL` where it is that account;
+4. deletes the account's `chat_reads` and `chat_hidden` rows.
+
+Reactions and mentions of the account stay, without its id on the wire. A call outside a deletion
+is impossible, a rolled back deletion leaves nothing behind, and `users_deletion_final()`
+(`0011_fund`) already stops the application from taking a deletion back. The trigger needs no
+group setting or membership.
+
+`ProfileService.delete_account` needs **no change**: it holds the user row `FOR NO KEY UPDATE`,
+runs `leave_all_groups`, and then erases the personal columns and sets `deleted_at` in **one**
+`UPDATE` statement, so `OLD.display_name` is still the name. The chat test of account deletion
+must fail if a later change clears the name in an earlier statement (a former sender with a
+`NULL` name must not occur).
+
+The trigger publishes nothing; connected clients of others get these changes at the next head
+check (at most 30 s). The deleted account's own sockets are closed at once through the session
+revocation (contract/chat-ws.md).
 
 The data export (`meExport`) gains `chat_messages`: `group_id`, `kind`, `subject_id`, `body`,
 `created_at`, `edited_at`, `deleted_at` of the caller's own messages, from `chat_export()`,
@@ -516,6 +599,33 @@ class ChatIdentity(Protocol):
 the events code (`server/app/events/chat_access.py`) and asks `chat_access()`; the identity
 adapter lives outside `app/chat` and wraps the existing auth service and `tenant_session`. The
 service checks give clean errors; the database functions enforce the same rules on their own.
+The module also offers `sessions_revoked(user_id, session_ids)`, which publishes the revocation;
+the host calls it after the commit of every statement that revokes a session (logout, revoke,
+revoke others, replaced login, refresh reuse or device mismatch, password change, recovery,
+account deletion).
+
+**SQL, the same boundary.** The migration is a host file that loads module files.
+
+| Part | Where | Content |
+| --- | --- | --- |
+| module SQL | `server/app/chat/sql/*.sql`, loaded by the migration | the chat tables with their keys among each other, indexes, row level security, the module functions and the module's own trigger functions |
+| host SQL | the app migration | `chat_access`, `chat_user_can_read`, `chat_audience`, `chat_user_name`, `event_visible_to` and the `app_can_see_event` wrapper; every foreign key from a chat table to `users`, `groups` or `events`; the `kind` check; the generated `event_id` column; the account deletion trigger on `users` with its function |
+
+A released SQL file is never edited (a migration must keep doing what it did); a change adds a new
+file loaded by a new migration. The server image must contain these files.
+
+**The seam: what module SQL expects from the host.** Another application supplies exactly:
+
+- the four host functions with the signatures and results of the table under Database functions;
+- `app_current_user_id()` and `app_current_group_id()`, returning `uuid` or `NULL` (the caller and
+  the tenant);
+- `users (id uuid primary key, deleted_at timestamptz)`, which the owner role may lock
+  `FOR SHARE`;
+- `groups (id uuid primary key)`, the tenant table;
+- two database roles, the schema owner and the application role (here `opendong_owner` and
+  `opendong_app`), whose names the loader substitutes.
+
+It also supplies its own account deletion trigger, foreign keys and `kind` check.
 
 **App, `app/packages/chat_kit`.** A Flutter package with models, sync engine, outbox and widgets.
 It imports nothing from `app/lib`. The host supplies:
@@ -554,28 +664,81 @@ implements `ChatTransport` over the existing API client and token refresh, `Chat
 ### Client rules (`chat_kit`)
 
 - **Cache.** Persisted per conversation: messages, pin, members, `synced_rev`, `my_read_seq`,
-  `others_read_seq`, hidden ids, outbox. Only in encrypted app-private storage, excluded from
-  backup. Wiped on logout, session expiry or revocation and account deletion. A 404 for a
-  conversation wipes that conversation, its outbox included.
+  `others_read_seq`, hidden and tombstone ids, outbox. Only in encrypted app-private storage,
+  excluded from backup, with real erasure (below). Wiped on logout, session expiry or revocation
+  and account deletion.
+- **Lost access.** Only a 404 from `GET` of the state, messages, changes or members, or
+  `not_found` on `sub`, wipes that conversation, its outbox included. A 404 from `chatsList`
+  means the group is lost and wipes its conversations. After a 404 on a **write** the client calls
+  `chatGet` to decide: a reply to a message hidden on another device answers the same 404.
+- **Sync.** The rules under Ordering and sync apply; a reload never drops the outbox.
 - **Outbox.** A message is written to the store with its `client_msg_id` before the first attempt.
   One send in flight per conversation, in order. Network errors, 5xx and 503 are retried with
   backoff (1, 2, 4, 8, 16, 30 s, with jitter) and survive an app restart; 429 waits
-  `Retry-After`. 400, 403, 404 and 409 mark it **failed** and the queue continues; the user can
-  retry or discard (a retry without the reply when the target was deleted is a new
-  `client_msg_id`). Only sends are queued; edit, delete, reaction and pin need a connection and
+  `Retry-After`. 400, 403, 404 and 409 mark it **failed** and the queue continues (after a 404,
+  see Lost access); the user can retry or discard (a retry without the reply when the target was
+  deleted is a new `client_msg_id`). Only sends are queued; edit, delete, reaction and pin need a connection and
   show an error.
 - **Pending and failed messages** are shown at the end of the list, after all server messages,
   in outbox order, with a clock or an error mark and no actions except copy, retry and discard.
 - **Reconcile.** Match by `client_msg_id` and own `user_id`, from the HTTP response or a frame.
 - **Tombstones and hides.** On a tombstone, delete from the store at once: body, mentions,
   reactions, the excerpt in every cached reply to it, the pin copy, any cached image file
-  (phase 2) and any shown notification that quotes it. The same for a hidden item. The store must
-  overwrite deleted data (for SQLite, `secure_delete`). On any message change, refresh the
-  previews of cached replies and the pin from the new state.
+  (phase 2) and any shown notification that quotes it. The same for a hidden item. On any message
+  change, cached or not, refresh the previews of cached replies and the pin from the new state.
 - **Unknown values** (change type, frame type, reaction key, error code) are ignored or treated as
   a general failure.
 - **No body, name or draft in logs, crash reports or push.**
 - The edit and delete menus are hints only; the server decides.
+- Mention offsets are converted through `runes` (see Mentions).
+
+#### Local store and erasure
+
+The store must erase for real: after a tombstone or hide, the removed text must not be readable
+from the app's files, even with the database key.
+
+**Choice** (the dependency itself is approved with the app task): `drift` on `package:sqlite3` 3.x
+built as **SQLite3 Multiple Ciphers**, selected in `pubspec.yaml` with
+`hooks.user_defines.sqlite3.source: sqlite3mc`; random database key kept in the Android Keystore.
+Reasons:
+
+- `drift` is already the planned local cache (ADR-0001), and its documentation names this setup
+  for encryption. `sqlcipher_flutter_libs`, the older way, is no longer functional.
+- SQLite3 Multiple Ciphers is MIT, with its ciphers built in and its third party code under
+  licences its project states are MIT compatible: usable in an AGPL application, nothing
+  proprietary.
+- It is plain native code without Google services. The setting is in `pubspec.yaml`, so `foss` and
+  `play` get the same library.
+
+**Condition for F-Droid:** by default `package:sqlite3` downloads **precompiled binaries** from its
+GitHub releases. That is a binary blob for F-Droid. The app must instead compile from source
+(`source: source` with `path` to a pinned, checksummed amalgamation, with the needed defines).
+
+**Fallback:** the same `drift` code with SQLCipher Community Edition (BSD style licence of Zetetic,
+attribution required), `source: sqlcipher`, under the same build-from-source condition. It needs a
+crypto provider (OpenSSL or LibTomCrypt), so building it is more work. SQLCipher's Android library
+supports API 23 and up on `armeabi-v7a`, `arm64-v8a`, `x86` and `x86_64`. The app's `minSdk` is 26
+and does not change.
+
+Not yet verified, and gates of the app task: that the SQLite3 Multiple Ciphers amalgamation builds
+from source through the hook for every shipped ABI at `minSdk` 26; the licence files of `drift` and
+`package:sqlite3`; and that the `foss` build contains no downloaded native binary.
+
+**Erasure rules:**
+
+- `PRAGMA secure_delete = ON` after the key, on every open, and read back; SQLite then overwrites
+  deleted content with zeros. Assert that the cipher is present (`PRAGMA cipher`) and refuse to
+  open an unencrypted database, also in release builds.
+- After a purge, run `PRAGMA wal_checkpoint(TRUNCATE)`, so the old pages do not stay in the
+  write-ahead log. If a reader prevents it, repeat it later.
+- No full text index over bodies, drafts or excerpts (`secure_delete` does not scrub the shadow
+  tables of virtual tables), and no copy of them outside the database.
+- `wipe()` of everything closes the database, deletes the database, WAL and shared memory files
+  and destroys the key.
+- A test deletes a message with a known marker text and checks that the decrypted database and WAL
+  no longer contain it.
+
+Residual: flash storage may keep old encrypted blocks; they are useless without the key.
 
 ### Push (phase 3, extension points only)
 
@@ -591,12 +754,13 @@ Status of this subsection: **Proposed, needs the owner's decision.** The plan is
 `server/app/chat` and `app/packages/chat_kit` each carry their own `LICENSE` file (Apache-2.0),
 while the rest of the repository stays AGPL-3.0-or-later (decision D2 of the spec, which this
 would amend). Mixing licences is the owner's decision; no `LICENSE` file is added until then.
-If confirmed: Apache-2.0 code may be part of the AGPL program; nothing AGPL-only may be copied
-into those two directories; contributions to them need the same DCO sign-off; and the migration,
-host SQL functions and adapters stay AGPL.
+The two directories are `app/packages/chat_kit` and `server/app/chat`, the latter including the
+module SQL in `server/app/chat/sql`. If confirmed: Apache-2.0 code may be part of the AGPL
+program; nothing AGPL-only may be copied into those two directories; contributions to them need
+the same DCO sign-off; and the migration, host SQL and adapters stay AGPL.
 
-Reusing the module elsewhere means supplying the two server protocols, the four host SQL
-functions, a migration equivalent to this one, and the Dart interfaces above.
+Reusing the module elsewhere means supplying the two server protocols, the SQL seam under Module
+boundary, a migration that loads the module SQL, and the Dart interfaces above.
 
 ### Privacy text
 
@@ -618,16 +782,43 @@ release; no site text is changed by this record):
 8. Others in the conversation can see when you are typing and that someone has seen their message.
 9. A copy of messages is kept encrypted on your phone until you log out.
 
+### Operator runbook: restoring a backup
+
+Restoring a database backup **brings back messages deleted after the backup was taken** (and old
+bodies of edited messages, hides, and anything else changed since). Deletions leave no record
+outside the database, so the backup alone cannot say what to delete again.
+
+- Before restoring, if the current database can still be read, export the later deletions:
+  `SELECT id, conversation_id, deleted_at, deleted_by FROM chat_messages WHERE deleted_at >
+  <backup time>`, and the `chat_hidden` rows added since.
+- After restoring and **before** the API is started again, re-apply them in one transaction as the
+  schema owner. For each exported id that exists: set `body`, `reply_to_id` and `edited_at` to
+  `NULL`, set `deleted_at` and `deleted_by`, delete its mentions and reactions, clear a pin of it
+  (setting `pin_rev`), and give the row the next `rev` of its conversation, advancing
+  `chat_conversations.rev`. Do not raise a counter further than that.
+- If no export is possible, the operator accepts the residual and tells the members that deleted
+  messages are visible again.
+- Clients whose position is above the restored head reload the conversation (sync rule 6). A client
+  whose position the new head has already passed keeps stale entries until its next reload.
+- Accounts deleted after the backup are live again after a restore; their deletion has to be
+  repeated by the operator as well.
+
 ### Tests the server task must include
 
 As the application role: a second user of the group who cannot see the event (member and admin)
 gets 404 on every chat route and on subscribe; a user of another group gets 404 with either group
 id; a message id of another conversation is 404 on every message route; an empty session setting
 reads nothing; direct `SELECT`, `INSERT`, `UPDATE` and `DELETE` on every chat table are refused;
-host functions are not executable; all functions pin `pg_temp` last and are revoked from `PUBLIC`;
+`chat_access` is executable by the application role while `chat_user_can_read`, `chat_audience`,
+`chat_user_name`, `event_visible_to` and the trigger functions are not; all functions pin
+`pg_temp` last and are revoked from `PUBLIC`; the comparison test of the visibility predicate;
 concurrent sends give gapless `seq` and `rev`; a deleted body is absent from every table, response,
-frame, reply preview and export; account deletion racing a send never leaves a message without a
-former-sender row; `chat_former_senders` cannot be written outside a deletion.
+frame, reply preview and export; account deletion racing a send, an edit, a mark read or a mention
+of the account never leaves a message, read position or mention without its former-sender row or
+recreates a read position; a reader who sent nothing and deletes the account loses reads and hides
+in the same transaction; the id of a deleted account appears on the wire only in `sender_deleted`;
+a revoked session's socket is closed without waiting for the periodic check; a client frame over
+4096 bytes is closed with 1009 by the real ASGI server.
 
 ## Consequences
 
@@ -677,11 +868,13 @@ Each is decided in this record as recommended, and the owner may overturn it.
 | 3 | May a user who lost access still delete their old messages? | No (404); they can ask the organizer or an admin |
 | 4 | Does delete for everyone bring a hidden message back as a tombstone? | No, hide rows are kept |
 | 5 | Should a deleted account's reactions be removed? | No; they are counted without an id |
-| 6 | Encrypted local store: which one? | SQLite with SQLCipher, key in the Android Keystore (epic plan section 4); the dependency is approved with the app task |
+| 6 | Encrypted local store: which one? | `drift` with SQLite3 Multiple Ciphers compiled from source, fallback SQLCipher (see Local store and erasure). This refines "drift on SQLCipher" of ADR-0001 and the epic plan. Source build, ABIs and two licence files are still to be verified; approved with the app task |
 | 7 | Screenshot protection (`FLAG_SECURE`) on chat screens? | Not by default; offer it with the money-screen setting (E13) |
 | 8 | Cap on messages per conversation? | None in v1; revisit with storage figures |
 | 9 | Apache-2.0 for the two module directories? | Owner's decision; see Reuse and licence |
 | 10 | Is the operator's backup retention still 14 days everywhere the privacy text is shown? | The text states the retention of the deployment; change it if the deployment keeps backups longer |
+| 11 | **Needs the owner's approval with this record:** may the existing security function `app_can_see_event()` become a wrapper around a new `event_visible_to()`? | Yes: one predicate instead of three copies, behaviour preserving, proven by the existing suites and a comparison test. It changes what row level security of events, expenses and the ledger calls, and adds one function call to it |
+| 12 | May a deleted account's reaction, mention or pin leave a `chat_former_senders` row? | Yes, without a name: it is needed to make clients drop the cached id, and the row holds only ids that the database already has, no name |
 
 ## Examples
 
@@ -758,6 +951,28 @@ A `changes` response (a phone that last saw rev 60):
   "has_more": false,
   "my_read_seq": 40,
   "others_read_seq": 41
+}
+```
+
+A mention in Persian text. The body is `حتماً 🎉 @علی می‌آیی؟`: it has a combining mark (U+064B
+after the alef), an emoji outside the Basic Multilingual Plane (U+1F389) and a ZWNJ (U+200C) in
+the last word.
+
+| Part | Code points | Offsets in code points | Offsets in Dart `String` (UTF-16) |
+| --- | --- | --- | --- |
+| `حتماً` | U+062D U+062A U+0645 U+0627 U+064B | 0 to 4 | 0 to 4 |
+| space, U+1F389, space | U+0020 U+1F389 U+0020 | 5 to 7 | 5 to 8 (the emoji takes 6 and 7) |
+| `@علی` | U+0040 U+0639 U+0644 U+06CC | 8 to 11 | 9 to 12 |
+| space, `می‌آیی؟` | U+0020 U+0645 U+06CC U+200C U+0622 U+06CC U+06CC U+061F | 12 to 19 | 13 to 20 |
+
+The body has 20 code points and a Dart `length` of 21. The request sends `offset` 8 and `length` 4,
+not the `String` index 9:
+
+```json
+{
+  "client_msg_id": "9a1d2c33-0d4e-4c55-8f0a-1b2c3d4e5f61",
+  "body": "حتماً 🎉 @علی می‌آیی؟",
+  "mentions": [{"user_id": "5d7e1f20-1111-4a2b-9c3d-000000000002", "offset": 8, "length": 4}]
 }
 ```
 
