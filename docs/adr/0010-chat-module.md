@@ -1,6 +1,6 @@
 # 0010. Chat as a reusable module
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-12-04; the Apache-2.0 licence of the module directories stays Proposed)
 - Date: 2026-12-04
 
 ## Context
