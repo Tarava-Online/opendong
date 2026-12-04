@@ -3,7 +3,8 @@
 Status: Draft v1 (2026-11-24), owner epic E0. Derived from `docs/epic-plan.md` sections 4 and 6.
 Updated 2026-11-27 for expenses and receipts (E4, ADR-0006), 2026-11-28 for payers as editors,
 for invite codes kept on the creating phone (ADR-0004), and for the map picker's place search
-and location permission (ADR-0005, section 3.8).
+and location permission (ADR-0005, section 3.8), and 2026-12-04 for the chat design
+(ADR-0010, section 3.9).
 All mitigations are `planned` until the named epic ships; the status column is updated then.
 
 Method: assets and trust boundaries first, then one STRIDE-style table per actor
@@ -19,7 +20,7 @@ E elevation of privilege).
 | Expenses, line items and their history | Postgres | Integrity: they become the ledger; reveals who spent what, where |
 | Phone numbers | Postgres, phone cache | Identifier and PII; used for login (not verified, ADR-0002) |
 | Event media (receipts, photos, video, music) | S3-compatible object store | Private photos; receipts show spending |
-| Chat | Postgres | Private conversation |
+| Chat | Postgres; in transit through Redis channels; encrypted cache on the phone | Private conversation; names of deleted accounts stay on old messages |
 | Live location | Redis (last point, TTL) | Physical safety |
 | Bank SMS | On the phone only, never sent | Contains account data |
 | Credentials and refresh tokens | Argon2id hashes in Postgres; refresh token in Keystore-backed storage | Account takeover |
@@ -47,7 +48,7 @@ change the ledger, or act as someone else.
 
 | Threat | Impact | Mitigation | Enforced in | Status |
 | --- | --- | --- | --- | --- |
-| IDOR: request another event's expenses, chat or gallery by id (I) | Disclosure of private data | RLS on every group/event table plus service checks; IDOR tests with a second user and group | Postgres, API (E3, E13) | planned E3, E13 |
+| IDOR: request another event's expenses, chat or gallery by id (I) | Disclosure of private data | RLS on every group/event table plus service checks; the chat tables have no application grant at all (section 3.9); IDOR tests with a second user and group | Postgres, API (E3, E8, E13) | planned E3, E8, E13 |
 | Edit or delete someone else's expense or payment (T) | Wrong debts | Ownership and role checks in the API and in RLS: the editors of an expense are its creator, a person named as its payer (who can therefore also change what the creator wrote, including the other payers), the organizer and a seeing admin; soft delete; append-only ledger entries with audit trail | API, DB constraints (E4, E5) | planned E4, E5 |
 | Change an expense without a trace, or deny a change (T, R) | Dispute | Revision written by the database in the same transaction, with actor and snapshot; the app role cannot insert, change or delete it | Postgres triggers (E4) | planned E4 |
 | Wrong sums or a payer who is not there, through a race, a bug or injected SQL (T) | Wrong debts | Deferred sum and payer checks, event row lock, guards on attendance, leaving, account deletion and cancel, all below the service; locked after finalize | Postgres (E4) | planned E4 |
@@ -60,7 +61,7 @@ change the ledger, or act as someone else.
 | Read cash, others' deposits or others' transfers (I) | Reveals who owes whom | Row-level security: own sides, the recorded custodian, and for fund kinds the current custodian; the overview only for the current custodian. Every member sees who is offered the role | Postgres (E5, `0011`) | database shipped with `0011`; routes planned E5 |
 | Call the release of a deleted account to drop pending transfers one does not want (T) | A claim or a refund disappears | The release acts on the caller alone and commits only in a transaction that deletes that account; only the owner writes its marker column | Postgres (E5, `0011`) | shipped with `0011` |
 | Guess object keys or reuse presigned URLs (I) | Media leak | Random UUID keys, URLs of 5 minutes or less, access check before signing; receipt keys constrained to their own prefix in the database | API, object store (E4, E9, E13) | planned E4, E9, E13 |
-| Keep reading an event after being removed (I, E) | Continued disclosure | Membership checked per request and on WebSocket subscribe; revoked on removal | API, RLS (E2, E8) | planned E2, E8 |
+| Keep reading an event after being removed (I, E) | Continued disclosure | Membership checked per request and on WebSocket subscribe; revoked on removal; for chat also section 3.9. What was already on the phone stays until the app learns of the loss and wipes it | API, RLS (E2, E8) | planned E2, E8 |
 | Upload hostile files or oversized media (T, D) | Server abuse, malware spread | MIME sniffing, size and pixel limits, re-encoding, EXIF/GPS stripping; 5 receipts per expense, upload and expense rate limits | API (E4, E9) | planned E4, E9 |
 | Spam invites or API calls (D) | Availability | Per-user and per-IP rate limits in Redis | API (E1, E13) | planned E1 |
 
@@ -125,7 +126,7 @@ bank SMS (never leaves the phone), and the phone's local encryption key.
 | Forged server via a bad certificate on a hostile network (S) | Credential theft | Standard certificate validation; pinning not used in v1 because operators choose their own server | App (E1) | planned E1 |
 | Replay of captured tokens (S) | Session hijack | Access token 10 minutes, rotating refresh token | API (E1) | planned E1 |
 | Credential stuffing and brute force on login or the emailed reset code (S, D) | Account takeover | Argon2id, per-phone and per-IP rate limits, progressive lockout, generic login errors, constant-time dummy hash | API (E1) | planned E1 |
-| Eavesdrop on WebSocket chat or location (I) | Disclosure | WSS only; auth on connect; subscription checks | API (E8, E10) | planned E8, E10 |
+| Eavesdrop on WebSocket chat or location (I) | Disclosure | WSS only; chat: one-time ticket in the first frame, nothing secret in the URL, access checked on every subscribe (ADR-0010) | API (E8, E10) | planned E8, E10 |
 | Intercept presigned media URLs (I) | Media leak | HTTPS object store, URLs of 5 minutes or less | Object store (E9) | planned E9 |
 
 ### 3.7 Push notifications
@@ -158,6 +159,36 @@ app asks for the coarse and fine location permission for the map picker only.
 | The user's own position becomes the event's place without them meaning it (I) | Home address shown to attendees | The pin is never placed automatically: the user taps the map or picks a result, then confirms | App (E3) | shipped with DONG-62 |
 | A hostile or broken geocoder returns crafted results (T, S) | Misleading names, bad points | Parsed defensively: coordinate range checks, at most 5 results, names capped and stripped of control and bidirectional characters, shown as plain text; the user confirms the point on the map | App (E3) | shipped with DONG-62 |
 
+### 3.9 Chat
+
+One conversation per event, readable by whoever sees the event, writable by the same people while the event is open (an effective bearer who does not attend included).
+Design: ADR-0010 and `contract/chat-ws.md`.
+
+| Threat | Impact | Mitigation | Enforced in | Status |
+| --- | --- | --- | --- | --- |
+| IDOR across conversations, groups or by message id: read, edit, delete, react, pin or reply to a message of a conversation one cannot see (I, T) | Disclosure or change of private messages | No grant or policy for the application role; every module function checks access to the named conversation first and looks the message up inside it (the export filters on the caller as sender, the summaries check per row); host functions that take another user are not executable by the application role; every hidden thing answers the same 404; IDOR tests with a second user and group | Postgres, API (E8) | planned E8 |
+| The visibility of an event drifts between events, expenses, the ledger and chat, or the redefinition of `app_can_see_event()` widens it (I, E) | Disclosure of hidden events and their chat | One predicate `event_visible_to()`, not executable by the application role, with `app_can_see_event()` as a wrapper; the change is behaviour preserving, covered by the existing suites and a comparison test; needs the owner's approval | Postgres (E8) | planned E8 |
+| Write into a draft or cancelled event, or without being able to see the event (T, E) | Unwanted messages | Posting right checked by the database function under the conversation lock | Postgres, API (E8) | planned E8 |
+| A write or mention that waits behind an account deletion commits after it (T, I) | Data of a deleted account comes back, or its id stays visible | Every write locks the caller's user row (and newly mentioned ones) before the conversation and checks access again under the lock; the release runs as a trigger inside the deletion | Postgres (E8) | planned E8 |
+| Read a deleted or edited-away body anywhere: table, revision, response, frame, export, reply, log, phone cache (I) | Content thought gone is disclosed | Body set to NULL, mentions and reactions deleted, no revision table, no content hash; exports and errors carry no old text; clients purge on the tombstone. Residual: database files until vacuum, write-ahead logs and backups keep it, backups for their retention period of 14 days; a restore brings it back; a phone that stays offline keeps its copy; anyone may have copied or screenshotted it | Postgres, app (E8) | planned E8 |
+| A reply preview keeps the quoted text after deletion (I) | Deleted content survives | Previews are joined at read time and never stored; clients refresh cached previews on every change, purge on a tombstone and remember its id | Postgres, app (E8) | planned E8 |
+| A late history page or response, arriving after a delete was applied, puts the old body back (I) | Deleted content reappears on the phone | Client sync rules: catch up from the page's `rev` before storing; tombstone and hidden ids are remembered; tests for each case | App (E8) | planned E8 |
+| Normal reordering or a failed reply makes the client wipe its cache and unsent messages (D) | Lost messages | Reload only when `changes` confirms a lower head, never dropping the outbox; only a 404 on a conversation read or subscribe wipes | App (E8) | planned E8 |
+| Steal or replay the WebSocket credential, or find it in proxy logs (S, I) | Read another user's chat | Random one-time ticket, 30 s, stored hashed, consumed atomically, bound to user and session, sent only inside the TLS stream | API (E8) | planned E8 |
+| Subscribe to a conversation of others, or keep a subscription after rights changed (E, I) | Continued or foreign disclosure | Access checked on every subscribe; each published change is delivered only to the audience computed after its commit | API (E8) | planned E8 |
+| Keep receiving after logout, revoked session or account deletion (E, I) | Continued disclosure | The revocation is published on the user's channel and the gateway closes that session's sockets at once; session re-checked every 25 s as the backstop; the app wipes its cache. Residual: if the publish is lost (Redis failure), messages reach the revoked session for up to 30 s | API, app (E8) | planned E8 |
+| Keep receiving after leaving, removal or losing sight of the event (E, I) | Continued disclosure | Each message is delivered only to the audience computed after its commit; access re-checked every 25 s; the socket closes; the app wipes its cache. Residual: typing and read positions for up to 30 s | API, app (E8) | planned E8 |
+| Flood a conversation, open many sockets, hold unauthenticated connections or spam typing (D) | Nuisance, cost, outage | Rate limits per user and conversation, 5 sockets per user, 5 s to authenticate, frame size (explicit maximum on the ASGI server) and rate limits, bounded send buffer, typing throttled on the server and never stored. No cap on stored messages | API, proxy (E8) | planned E8 |
+| Spoof names or order with control and bidirectional characters, or hostile mention ranges (S, T) | Misleading display | Body and mention ranges validated by the server; shown as plain text, no links resolved automatically | API, app (E8) | planned E8 |
+| Use mentions to learn whether a user id exists, is a member or deleted their account (I) | Enumeration of non-members | Anything that is not a reader of this conversation gets the same `invalid_mention`; `sender_deleted` only for accounts that wrote in it; `members` lists readers only | Postgres (E8) | planned E8 |
+| The name of a deleted account stays on its messages (I) | Personal data retained after deletion | Owner decision. Kept per conversation in one table, the name only where the account wrote (a row without a name where it only reacted, was mentioned or pinned), written only by a trigger inside a deletion; the id is sent only in the `sender_deleted` item, which tells clients to drop it; privacy text says so and tells the user to delete messages first. Text in which others mention the account stays | Postgres, documentation (E8, E13) | planned E8 |
+| A backup restore brings back deleted messages and reuses revisions (I, T) | Reappearing content, stale caches | Operator runbook (ADR-0010): export the later deletions before restoring and re-apply them, else accept the residual and tell members; clients reload a conversation whose head is lower than theirs, keeping the outbox. Residual: the backup alone cannot say what was deleted; a client whose position the new head has passed keeps stale entries until reload | App, documentation (E8, E14) | planned E8 |
+| Reach Redis and read or forge published messages or tickets (I, S) | Disclosure, false content on screens | Redis on a private network with authentication, used by the API only; channels never logged; nothing persisted by pub/sub; the database stays the source of truth | Deployment (E8, E14) | planned E8, E14 |
+| Message text in server, database, proxy or app logs and crash reports (I) | Secondary leak | Bound parameters hidden in errors, check violations without content, no frame logging, no body in app logs | Server, app, documentation (E8) | planned E8 |
+| Activity metadata inside a conversation: typing, "seen", the counter advancing on another user's private hide (I) | Others learn when someone is active | Only the highest read position of others is exposed; a private change is an empty frame without identity or message | API (E8) | planned E8 |
+| The operator reads messages (I) | Full disclosure to the operator | Not prevented in v1 (spec D9: TLS and encryption at rest); disclosed in the privacy text | Documentation (E8, E13) | planned E8, E13 |
+| Read the cached chat or outbox from the phone (I) | Private conversation exposed | Encrypted app-private store compiled from source, excluded from backup, wiped with its key on logout, expiry and deletion, deleted content overwritten (`secure_delete`, WAL truncated, no full text index). Residual: old encrypted flash blocks | App (E8) | planned E8 |
+
 ## 4. Residual and accepted risks
 
 | Risk | Decision |
@@ -171,6 +202,9 @@ app asks for the coarse and fine location permission for the map picker only.
 | Push provider sees metadata (timing, device token) | Accepted; content-free payloads limit it to metadata. |
 | Rooted device or malware on the phone defeats local protections | Accepted; out of scope. |
 | Group members can screenshot or forward what they legitimately see | Accepted; cannot be prevented. |
+| Deleted and edited chat text stays in backups for up to 14 days, and a deleted account's name stays on its old messages (ADR-0010) | Name: owner decision. Both stated in the privacy text. |
+| A person added to an event later, or becoming a bearer, reads the whole chat history (ADR-0010) | Accepted; stated in the privacy text. |
+| A message can commit in the same instant as its event is cancelled or its sender stops attending (ADR-0010 locks) | Accepted; avoids deadlocks with event deletion. |
 | Any viewer of an event can name an attending member as payer, which blocks that member's leaving, removal and account deletion, and the event's cancel, until the expense is changed or the event finalized (ADR-0006) | Accepted for v1; the named member is an editor of the expense and can lift the block; the history names the author. Revisit before a public release (account deletion must not depend on others). |
 | A removing admin who cannot see an event learns from `member_is_payer` that the member paid something in an open event | Accepted; no event, amount or name is revealed. |
 | Receipt images, titles and line names stay after their author deletes the account; a receipt can show personal data | Accepted: they are the group's record. Editors can remove a receipt while the event is scheduled; disclose in the privacy policy (E13). |
