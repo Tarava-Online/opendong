@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -7,6 +8,8 @@ import '../../auth/auth_providers.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/app_tokens.dart';
+import 'avatar_crop_screen.dart';
+import 'avatar_image.dart';
 import 'platform_services.dart';
 import 'profile_widgets.dart';
 
@@ -57,16 +60,40 @@ class _AvatarSectionState extends ConsumerState<AvatarSection> {
     await _run(() => _upload(source));
   }
 
+  /// Picks a photo, lets the user crop it and uploads the cropped square.
   Future<void> _upload(PhotoSource source) async {
-    final discard = ref.read(discardPhotoProvider);
     final auth = _auth;
+    final decode = ref.read(decodeAvatarProvider);
+    final bytes = await _pick(source);
+    if (bytes == null) return;
+    final image = await decode(bytes);
+    if (!mounted) {
+      image.dispose();
+      return;
+    }
+    // The crop screen owns the image from here on.
+    final cropped = await Navigator.of(context, rootNavigator: true)
+        .push<Uint8List>(
+          MaterialPageRoute(builder: (_) => AvatarCropScreen(image: image)),
+        );
+    if (cropped == null || !mounted) return;
+    if (cropped.length > kMaxAvatarBytes) {
+      throw const ApiException(ApiErrorCode.tooLarge);
+    }
+    await auth.uploadAvatar(cropped);
+  }
+
+  /// The picked photo in memory, or null when the user cancelled. The picker's
+  /// file is deleted here, before anything else can go wrong.
+  Future<Uint8List?> _pick(PhotoSource source) async {
+    final discard = ref.read(discardPhotoProvider);
     final photo = await ref.read(pickPhotoProvider)(source);
-    if (photo == null) return;
+    if (photo == null) return null;
     try {
       if (await photo.length() > kMaxAvatarBytes) {
         throw const ApiException(ApiErrorCode.tooLarge);
       }
-      await auth.uploadAvatar(await photo.readAsBytes());
+      return await photo.readAsBytes();
     } finally {
       await discard(photo);
     }

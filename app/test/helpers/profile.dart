@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' as ui;
 
 import 'package:dongino/auth/auth_providers.dart';
 import 'package:dongino/auth/session_store.dart';
+import 'package:dongino/features/profile/avatar_image.dart';
 import 'package:dongino/features/profile/platform_services.dart';
 import 'package:dongino/groups/group_providers.dart';
 import 'package:flutter/foundation.dart';
@@ -51,6 +54,18 @@ class ProfileFakes {
   bool saveResult = true;
   final saved = <(String, Uint8List)>[];
 
+  /// The size of the "decoded" photo, and the images handed out.
+  (int, int) imageSize = (400, 200);
+  final images = <ui.Image>[];
+  Exception? decodeError;
+
+  /// What the crop is encoded to, and the source squares asked for.
+  Uint8List cropped = Uint8List.fromList([1, 2, 3, 4, 5, 6, 7]);
+  final cropRects = <Rect>[];
+
+  /// Holds the encoding back until completed.
+  Completer<void>? renderGate;
+
   /// URLs the avatar was loaded from.
   final avatarUrls = <String>[];
 
@@ -70,6 +85,22 @@ class ProfileFakes {
       return photo;
     }),
     discardPhotoProvider.overrideWithValue((p) async => discarded.add(p)),
+    decodeAvatarProvider.overrideWithValue((bytes) async {
+      final error = decodeError;
+      if (error != null) throw error;
+      final recorder = ui.PictureRecorder();
+      ui.Canvas(recorder);
+      final picture = recorder.endRecording();
+      final image = picture.toImageSync(imageSize.$1, imageSize.$2);
+      picture.dispose();
+      images.add(image);
+      return image;
+    }),
+    renderAvatarProvider.overrideWithValue((image, source) async {
+      cropRects.add(source);
+      await renderGate?.future;
+      return cropped;
+    }),
     saveFileProvider.overrideWithValue((name, bytes) async {
       saved.add((name, bytes));
       return saveResult;
