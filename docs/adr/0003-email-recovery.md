@@ -138,3 +138,13 @@ section wins.
 - Reset confirm (`/v1/auth/recover`) is also limited per IP: 20 per 5 minutes. A successful
   reset clears the per-number login lockout.
 - The `console` mail backend is refused at startup unless `OPENDONG_DEBUG=true`.
+
+## Amendment 2026-12-03
+
+Where it differs from "Messages are short plain text" above, this section wins.
+
+- Each message is `multipart/alternative`: the same short plain text as before, plus an HTML
+  part in the app's theme (right-to-left, light and dark colours).
+- Still no links, and nothing is loaded from outside: no remote images, fonts or tracking.
+  The only image is the logo, carried inside the message and referenced with `cid:`.
+- Only the code is inserted into a message; no name, number or address.

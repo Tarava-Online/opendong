@@ -1,9 +1,12 @@
 """Mail backends and templates. smtplib is replaced by a recorder: no connection is opened."""
 
+import re
+
 import pytest
 
 from app.mail import send_quietly, templates
 from app.mail.backends import ConsoleMailer, SmtpMailer
+from app.mail.layout import LOGO_CID
 
 
 class RecordingSmtp:
@@ -70,7 +73,7 @@ async def test_send_quietly_logs_without_address_or_content(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     class Broken:
-        async def send(self, to: str, subject: str, body: str) -> None:
+        async def send(self, to: str, subject: str, body: str, html: str | None = None) -> None:
             raise OSError(f"cannot reach {to}: {body}")
 
     await send_quietly(Broken(), "secret@example.org", "subject", "code 123456")
@@ -92,7 +95,7 @@ async def test_console_mailer_prints_the_message(capsys: pytest.CaptureFixture[s
     ],
 )
 def test_code_templates_are_bilingual_short_and_linkless(build) -> None:
-    subject, body = build()
+    subject, body, _ = build()
     assert "123456" in body and body.count("123456") == 2  # Persian part, then English part
     assert "10 minutes" in body and "ignore" in body.lower()
     assert any("؀" <= ch <= "ۿ" for ch in body)  # Persian text present
@@ -102,6 +105,54 @@ def test_code_templates_are_bilingual_short_and_linkless(build) -> None:
 
 @pytest.mark.parametrize("build", [templates.password_reset_notice, templates.email_changed_notice])
 def test_notice_templates_carry_no_code_and_no_links(build) -> None:
-    subject, body = build()
+    subject, body, _ = build()
     assert "http" not in (subject + body).lower()
     assert not any(part.isdigit() and len(part) == 6 for part in body.split())
+
+
+ALL_TEMPLATES = [
+    lambda: templates.verify_email_code("123456"),
+    lambda: templates.reset_code("123456"),
+    templates.password_reset_notice,
+    templates.email_changed_notice,
+]
+
+
+@pytest.mark.parametrize("build", ALL_TEMPLATES)
+def test_html_has_no_links_and_loads_nothing_from_outside(build) -> None:
+    _, _, html = build()
+    lowered = html.lower()
+    for banned in ("http", "://", "<a ", "<link", "<script", "url(", "@import", "<form"):
+        assert banned not in lowered, banned
+    assert re.findall(r'src="([^"]*)"', html) == [f"cid:{LOGO_CID}"]
+    assert 'dir="rtl"' in html and 'dir="ltr"' in html
+
+
+@pytest.mark.parametrize("build", [ALL_TEMPLATES[0], ALL_TEMPLATES[1]])
+def test_html_shows_the_code_once(build) -> None:
+    _, _, html = build()
+    assert html.count("123456") == 1
+
+
+async def test_smtp_sends_text_first_then_html_with_the_inline_logo(smtp) -> None:
+    mailer = SmtpMailer(host="smtp.example.org", port=587, mail_from="noreply@example.org")
+    subject, body, html = templates.reset_code("123456")
+    await mailer.send("ali@example.org", subject, body, html)
+    message = smtp.instances[0].message
+    assert message.get_content_type() == "multipart/alternative"
+    text_part, related = message.get_payload()
+    assert text_part.get_content_type() == "text/plain"
+    assert text_part.get_content() == body
+    assert related.get_content_type() == "multipart/related"
+    html_part, logo = related.get_payload()
+    assert html_part.get_content_type() == "text/html"
+    assert logo.get_content_type() == "image/png"
+    assert logo["Content-ID"] == f"<{LOGO_CID}>"
+    assert logo.get_content().startswith(b"\x89PNG")
+    assert len(message.as_bytes()) < 60_000
+
+
+async def test_smtp_without_html_stays_plain_text(smtp) -> None:
+    mailer = SmtpMailer(host="smtp.example.org", port=587, mail_from="noreply@example.org")
+    await mailer.send("ali@example.org", "s", "b")
+    assert smtp.instances[0].message.get_content_type() == "text/plain"
