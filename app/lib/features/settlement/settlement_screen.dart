@@ -75,7 +75,7 @@ class SettlementScreen extends ConsumerWidget {
                       SizedBox(height: tokens.spaceLg),
                       TransfersLink(group: group, people: people),
                       SizedBox(height: tokens.spaceLg),
-                      HistorySection(group: group),
+                      HistorySection(group: group, people: people),
                     ] else if (peopleState.hasError)
                       _SectionError(
                         error: peopleState.error!,
@@ -985,9 +985,10 @@ class DebtsSection extends ConsumerWidget {
 
 /// The caller's own journal lines, newest first, a page at a time.
 class HistorySection extends ConsumerStatefulWidget {
-  const HistorySection({required this.group, super.key});
+  const HistorySection({required this.group, required this.people, super.key});
 
   final Group group;
+  final List<Person> people;
 
   @override
   ConsumerState<HistorySection> createState() => _HistorySectionState();
@@ -1036,6 +1037,7 @@ class _HistorySectionState extends ConsumerState<HistorySection> {
     final scheme = Theme.of(context).colorScheme;
     final tokens = Theme.of(context).extension<AppTokens>()!;
     final entries = ref.watch(myEntriesProvider);
+    final names = LedgerNames(l10n, widget.people);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1070,7 +1072,14 @@ class _HistorySectionState extends ConsumerState<HistorySection> {
                   ListTile(
                     contentPadding: EdgeInsets.zero,
                     title: Text(lineTitle(l10n, line)),
-                    subtitle: Text(formatDay(l10n, line.createdAt)),
+                    subtitle: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (lineParties(names, line) case final parties?)
+                          Text(parties),
+                        Text(formatDay(l10n, line.createdAt)),
+                      ],
+                    ),
                     trailing: Text(
                       moneyText(l10n, line.amount),
                       style: AppTypography.labelLg.copyWith(

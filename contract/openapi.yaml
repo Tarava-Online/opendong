@@ -3562,7 +3562,7 @@ components:
           description: Pending transfers and debts the caller must confirm.
     MyLedgerLine:
       type: object
-      required: [id, kind, account, component, amount, event, transfer_id, debt_id, created_at]
+      required: [id, kind, account, component, amount, event, transfer_id, debt_id, parties, created_at]
       properties:
         id: { type: string, format: uuid }
         kind:
@@ -3581,6 +3581,17 @@ components:
             name: { type: string }
         transfer_id: { type: [string, "null"], format: uuid }
         debt_id: { type: [string, "null"], format: uuid }
+        parties:
+          type: [object, "null"]
+          required: [from_person_id, to_person_id]
+          properties:
+            from_person_id: { type: [string, "null"], format: uuid }
+            to_person_id: { type: [string, "null"], format: uuid }
+          description: >-
+            Since 0.5.0. The two sides of the transfer or personal debt behind a `payment`,
+            `deposit`, `refund`, `payout` or `debt` line: payer and receiver, for a debt the
+            debtor (`from`) and the creditor (`to`). A null id is the fund. Null for every other
+            kind, and when the caller may not read the transfer or debt.
         created_at: { type: string, format: date-time }
     Party:
       type: object

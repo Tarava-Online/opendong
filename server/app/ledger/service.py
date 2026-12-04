@@ -41,7 +41,9 @@ _BALANCE = text(  # nosemgrep: avoid-sqlalchemy-text
 )
 # The amount is the change of the caller's balance or deposit: the journal line negated. The
 # events policy returns the event only while the caller may see it; the lateral lookup applies
-# it to the events of this page alone.
+# it to the events of this page alone. The two sides of a payment, deposit, refund, payout or
+# personal debt come from its own row, under the policies of those tables: a caller who may not
+# read that row gets none. Other kinds have no counterpart.
 _ENTRIES = text(
     "WITH page AS MATERIALIZED ("
     "SELECT l.id, t.kind, l.account, l.component, -l.amount AS amount, t.group_id, "
@@ -53,9 +55,17 @@ _ENTRIES = text(
     "OR t.created_at < CAST(:after_at AS timestamptz) "
     "OR (t.created_at = CAST(:after_at AS timestamptz) AND l.id > CAST(:after_id AS uuid))) "
     "ORDER BY t.created_at DESC, l.id LIMIT :n) "
-    "SELECT page.*, ev.id AS seen_event_id, ev.name AS event_name FROM page "
+    "SELECT page.*, ev.id AS seen_event_id, ev.name AS event_name, "
+    "party.found AS has_parties, party.from_person_id, party.to_person_id FROM page "
     "LEFT JOIN LATERAL (SELECT e.id, e.name FROM events e "
     "WHERE e.group_id = page.group_id AND e.id = page.event_id) ev ON true "
+    "LEFT JOIN LATERAL ("
+    "SELECT true AS found, x.from_person_id, x.to_person_id FROM ledger_transfers x "
+    "WHERE x.group_id = page.group_id AND x.id = page.transfer_id "
+    "AND page.kind IN ('payment', 'deposit', 'refund', 'payout') "
+    "UNION ALL SELECT true, d.debtor_person_id, d.creditor_person_id FROM ledger_debts d "
+    "WHERE d.group_id = page.group_id AND d.id = page.debt_id AND page.kind = 'debt'"
+    ") party ON true "
     "ORDER BY page.created_at DESC, page.id"
 )
 
@@ -179,6 +189,12 @@ class LedgerService:
                 "event": None
                 if row["seen_event_id"] is None
                 else {"id": row["seen_event_id"], "name": row["event_name"]},
+                "parties": None
+                if not row["has_parties"]
+                else {
+                    "from_person_id": row["from_person_id"],
+                    "to_person_id": row["to_person_id"],
+                },
             }
             for row in rows[:limit]
         ]

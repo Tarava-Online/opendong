@@ -650,6 +650,8 @@
   "lineKindPayment": "پرداخت",
   "lineKindDebt": "بدهی شخصی",
   "lineWithEvent": "{first} · {second}",
+  "lineDebtParties": "بدهکار: {debtor} · طلبکار: {creditor}",
+  "@lineDebtParties": {"placeholders": {"debtor": {"type": "String"}, "creditor": {"type": "String"}}},
   "ledgerCopy": "کپی",
   "dongTitle": "سهم هر نفر",
   "dongPreview": "پیش‌نمایش: دورهمی هنوز نهایی نشده و عددها ممکن است عوض شوند",

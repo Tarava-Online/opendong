@@ -5,7 +5,7 @@ statement is built from their own journal lines, transfers and debts. The custod
 is built from the fund overview and the fund transfers recorded under their name: deposits,
 refunds and payouts, never a balance, a debt or a payment between two other members. The
 privacy of both rests on the services and row-level security they call; this module has no SQL
-of its own except the group name and the people's names, which every member may read.
+of its own except the group name and the members' names, which every member may read.
 """
 
 import uuid
@@ -39,6 +39,8 @@ from app.ledger.statement import (
 PAGE = 100  # rows asked from a service at a time (its maximum)
 STATEMENT_PER_USER = (5, 3600)  # like the data export; one counter for both statements
 _GROUP_NAME = text("SELECT name FROM groups WHERE id = :g")
+# A member's name is on their account, not on their group row. Active members only.
+_MEMBER_NAMES = text("SELECT person_id, display_name FROM group_member_profiles()")
 
 _TEXT: dict[Lang, dict[str, str]] = {
     "fa": {
@@ -184,13 +186,14 @@ class StatementService:
         self.auth, self.ledger, self.fund, self.debts = auth, ledger, fund, debts
 
     async def _people(self, member: Membership) -> tuple[str, uuid.UUID, dict[uuid.UUID, str]]:
-        """The group's name, the caller's person id and the names of the active people."""
+        """The group's name, the caller's person id and the names of the active members."""
         async with tenant_session(member.user_id, member.group_id, sessionmaker=self.auth.sm) as s:
             roster = await read_roster(s, member.group_id, member.user_id)
             group = (await s.execute(_GROUP_NAME, {"g": member.group_id})).scalar_one_or_none()
+            profiles = {r.person_id: r.display_name for r in await s.execute(_MEMBER_NAMES)}
         if group is None:
             raise not_found()
-        names = {p.id: p.display_name or "" for p in roster.people.values() if p.is_member}
+        names = {p.id: profiles.get(p.id) or "" for p in roster.members()}
         return group, roster.me.id, names
 
     @staticmethod
@@ -241,9 +244,11 @@ class StatementService:
 
         entry_columns = [
             Column(t["date"], 1.0),
-            Column(t["kind"], 2.2),
-            Column(t["event"], 2.2),
-            Column(t["amount"], 1.4, "end"),
+            Column(t["kind"], 1.6),
+            Column(t["event"], 1.5),
+            Column(t["from"], 1.5),
+            Column(t["to"], 1.5),
+            Column(t["amount"], 1.2, "end"),
         ]
         transfer_columns = [
             Column(t["date"], 1.0),
@@ -262,6 +267,16 @@ class StatementService:
             Column(t["status"], 1.0),
             Column(t["note"], 1.8),
         ]
+
+        def entry_parties(row: dict[str, Any]) -> list[str]:
+            parties = row["parties"]
+            if parties is None:
+                return ["", ""]
+            sides = [who(parties["from_person_id"]), who(parties["to_person_id"])]
+            if row["kind"] == "debt":  # nothing moved from one to the other: say who is who
+                return [f"{t['debtor']}: {sides[0]}", f"{t['creditor']}: {sides[1]}"]
+            return sides
+
         page = Page(
             t["me_title"].format(name=names.get(me) or ""),
             [
@@ -279,6 +294,7 @@ class StatementService:
                             day_text(r["created_at"], lang),
                             entry_kind(r),
                             (r["event"] or {}).get("name") or "",
+                            *entry_parties(r),
                             money(int(r["amount"]), lang),
                         ]
                         for r in entries
@@ -335,7 +351,8 @@ class StatementService:
         budget = _Budget()
         transfers = await _all(lambda n, c: self.fund.transfers(member, None, n, c), budget)
         now = datetime.now(UTC)
-        deposits = {d["person_id"]: d["deposit"] for d in overview["deposits"]}
+        # From jsonb, so the ids are text; the rows of the transfers carry UUIDs.
+        deposits = {uuid.UUID(str(d["person_id"])): d["deposit"] for d in overview["deposits"]}
 
         def moved(row: dict[str, Any]) -> uuid.UUID | None:
             return row["from_person_id"] if row["kind"] == "deposit" else row["to_person_id"]

@@ -426,6 +426,10 @@ Both refuse past 3,000 rows in all (409 `limit_reached`, checked before drawing)
 hour per user (429, like the data export), draw off the event loop and are sent with
 `Cache-Control: no-store`. A member's statement keeps only rows the caller is a side of: a
 custodian can read every fund transfer, but those are in the fund statement.
+
+Names come from `group_member_profiles()`, so only active members have one; a person who has
+left prints as a former member. Journal lines of a payment, deposit, refund, payout or personal
+debt carry its two sides (`parties`), read from that row under its own policy.
 Dates are Solar Hijri in `fa`. A preview of an event that is not finalized never enters a
 statement or the plan: the settlement tab only points at such events.
 

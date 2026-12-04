@@ -70,3 +70,17 @@ String lineTitle(AppLocalizations l10n, MyLedgerLine line) {
   final event = line.event;
   return event == null ? kind : l10n.lineWithEvent(kind, event.name);
 }
+
+/// Who paid and who received; for a debt, who owes whom. Null for a line without
+/// a counterpart.
+String? lineParties(LedgerNames names, MyLedgerLine line) {
+  final parties = line.parties;
+  if (parties == null) return null;
+  final l10n = names.l10n;
+  String side(String? id) => id == null ? l10n.settlementFund : names.name(id);
+  final from = side(parties.fromPersonId);
+  final to = side(parties.toPersonId);
+  return line.kind == LedgerLineKind.debt
+      ? l10n.lineDebtParties(from, to)
+      : l10n.settlementMemberToMember(from, to);
+}

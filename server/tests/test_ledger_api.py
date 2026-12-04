@@ -402,6 +402,7 @@ async def test_my_entries(world: World, std: Standard) -> None:
             "event": {"id": std.event["id"], "name": "Trip"},
             "transfer_id": None,
             "debt_id": None,
+            "parties": None,
             "created_at": line["created_at"],
         }
     (own,) = await ok(await world.bob.get(mine(world, "/entries")))
