@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, StrictBool, field_validator, model_validator
 
 from app.auth.schemas import Strict
+from app.chat.schemas import ExportChatMessageOut
 from app.ledger.schemas import LedgerStatus, TransferKind
 
 
@@ -151,3 +152,4 @@ class ExportOut(BaseModel):
     ledger_lines: list[ExportLedgerLineOut]
     transfers: list[ExportTransferOut]
     debts: list[ExportDebtOut]
+    chat_messages: list[ExportChatMessageOut]
