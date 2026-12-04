@@ -38,7 +38,7 @@ class ChatPinIn(_In):
 
 
 class ChatReadIn(_In):
-    last_read_seq: Annotated[int, Field(ge=0)]
+    last_read_seq: Annotated[int, Field(ge=0, le=9223372036854775807)]
 
 
 # ---------------------------------------------------------------- responses

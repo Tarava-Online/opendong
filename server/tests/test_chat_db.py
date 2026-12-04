@@ -357,8 +357,8 @@ async def test_event_visible_to_answers_as_the_body_of_0006(world: World, db_env
     events.append(household)
     never = await world.event(alice, ("alice",), status="draft")
     cancelled_draft = await alice.post(world.url(never, "/cancel"))
-    if cancelled_draft.status_code == 200:
-        events.append(never)
+    assert cancelled_draft.status_code == 200
+    events.append(never)
     # A member who left: Carol.
     assert (await world.carol.leave(world.group)).status_code == 204
 

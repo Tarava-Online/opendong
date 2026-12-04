@@ -157,7 +157,7 @@ def _host_tables() -> None:
 def _replace_visibility(body: str, settings: str) -> None:
     """``app_can_see_event`` keeps its owner and grants (CREATE OR REPLACE)."""
     _run(
-        "CREATE OR REPLACE FUNCTION app_can_see_event(p_event_id uuid) RETURNS boolean "
+        "CREATE OR REPLACE FUNCTION public.app_can_see_event(p_event_id uuid) RETURNS boolean "
         f"LANGUAGE sql STABLE SECURITY DEFINER {settings} AS $$ {body} $$"
     )
 

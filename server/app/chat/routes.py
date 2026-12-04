@@ -65,7 +65,7 @@ async def chat_messages_list(
     subject_id: uuid.UUID,
     svc: Service,
     caller: Caller,
-    before_seq: Annotated[int | None, Query(ge=1)] = None,
+    before_seq: Annotated[int | None, Query(ge=1, le=9223372036854775807)] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ) -> dict:
     return await svc.list_messages(caller, group_id, kind, subject_id, before_seq, limit)
@@ -216,7 +216,7 @@ async def chat_changes_list(
     subject_id: uuid.UUID,
     svc: Service,
     caller: Caller,
-    after: Annotated[int, Query(ge=0)],
+    after: Annotated[int, Query(ge=0, le=9223372036854775807)],
     limit: Annotated[int, Query(ge=1, le=200)] = 100,
 ) -> dict:
     return await svc.list_changes(caller, group_id, kind, subject_id, after, limit)
