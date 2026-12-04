@@ -274,7 +274,8 @@ void main() {
     // An older server does not send the fields: no reopen, no cover.
     final old = {...capabilitiesJson('finalized')}
       ..remove('can_reopen')
-      ..remove('can_edit_cover');
+      ..remove('can_edit_cover')
+      ..remove('can_remove_cover');
     expect(eventActions(EventCapabilities.fromJson(old)), isEmpty);
   });
 }

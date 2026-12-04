@@ -25,18 +25,25 @@ enum EventAction {
   finalize,
   reopen,
   cover,
+  removeCover,
   transfer,
   delete,
 }
 
-/// What the menu offers: exactly what the capability fields allow.
-List<EventAction> eventActions(EventCapabilities may) => [
+/// What the menu offers: exactly what the capability fields allow. Without a
+/// cover ([hasCover]) there is nothing to remove.
+List<EventAction> eventActions(
+  EventCapabilities may, {
+  bool hasCover = false,
+}) => [
   if (may.canEdit) EventAction.edit,
   if (may.canPublish) EventAction.publish,
   if (may.canFinalize) EventAction.finalize,
   if (may.canReopen) EventAction.reopen,
   // Otherwise the cover is changed in the edit form.
   if (may.canEditCover && !may.canEdit) EventAction.cover,
+  if (hasCover && may.canRemoveCover && !may.canEditCover)
+    EventAction.removeCover,
   if (may.canEdit) EventAction.transfer,
   if (may.canCancel) EventAction.cancel,
   if (may.canDelete) EventAction.delete,

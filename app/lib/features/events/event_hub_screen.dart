@@ -184,6 +184,8 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
         await _reopen(event);
       case EventAction.cover:
         await _cover(event);
+      case EventAction.removeCover:
+        await _removeCover(event);
       case EventAction.transfer:
         await _transfer(event);
       case EventAction.delete:
@@ -243,17 +245,7 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
       canRemove: event.coverUrl != null,
     );
     if (change == null || !mounted || _busy) return;
-    if (change == CoverChange.remove) {
-      final confirmed = await confirmDialog(
-        context,
-        title: l10n.removeCoverQuestion,
-        confirmLabel: l10n.removeCover,
-      );
-      if (confirmed && mounted) {
-        await _change(() => api.deleteCover(_groupId, event.id));
-      }
-      return;
-    }
+    if (change == CoverChange.remove) return _removeCover(event);
     // Busy while picking too: no second picker, no other change.
     setState(() => _busy = true);
     final bytes = await pickCoverBytes(
@@ -265,6 +257,19 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
     setState(() => _busy = false);
     if (bytes != null) {
       await _change(() => api.setCover(_groupId, event.id, bytes));
+    }
+  }
+
+  Future<void> _removeCover(EventDetail event) async {
+    final l10n = AppLocalizations.of(context);
+    final api = ref.read(eventsApiProvider);
+    final confirmed = await confirmDialog(
+      context,
+      title: l10n.removeCoverQuestion,
+      confirmLabel: l10n.removeCover,
+    );
+    if (confirmed && mounted) {
+      await _change(() => api.deleteCover(_groupId, event.id));
     }
   }
 
@@ -503,7 +508,10 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
     // Publishing has its own button in the body, finalizing in the bar.
     final actions = [
       if (event != null)
-        for (final action in eventActions(event.capabilities))
+        for (final action in eventActions(
+          event.capabilities,
+          hasCover: event.coverUrl != null,
+        ))
           if (action != EventAction.publish &&
               action != EventAction.finalize &&
               (action != EventAction.cover ||
@@ -533,6 +541,7 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
                       EventAction.cancel => l10n.cancelEvent,
                       EventAction.reopen => l10n.reopenEvent,
                       EventAction.cover => l10n.coverAction,
+                      EventAction.removeCover => l10n.removeCover,
                       EventAction.transfer => l10n.transferOrganizer,
                       EventAction.delete => l10n.deleteDraft,
                     }),

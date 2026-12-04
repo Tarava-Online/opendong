@@ -290,6 +290,7 @@ void main() {
     expect(plain.attendeePreview, isEmpty);
     expect(plain.myNet, isNull);
     expect(plain.capabilities.canEditCover, isFalse);
+    expect(plain.capabilities.canRemoveCover, isFalse);
   });
 
   for (final MapEntry(:key, :value) in operations.entries) {

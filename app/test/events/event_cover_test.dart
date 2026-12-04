@@ -270,10 +270,44 @@ void main() {
       expect(find.text('تصویر کاور'), findsNothing);
     });
 
-    testWidgets('has no cover entry on a cancelled event', (tester) async {
-      final event = eventJson(status: 'cancelled');
-      (event['capabilities']! as Map)['can_edit_cover'] = true;
-      await _Server(event: event).openEvent(tester);
+    testWidgets('has no cover entry on a cancelled event without one', (
+      tester,
+    ) async {
+      await _Server(event: eventJson(status: 'cancelled')).openEvent(tester);
+
+      expect(find.byTooltip(_menu), findsNothing);
+    });
+
+    testWidgets('only removes the cover of a cancelled event', (tester) async {
+      late final _Server server;
+      server = _Server(
+        event: eventJson(status: 'cancelled', cover: _coverUrl),
+        handler: (r) {
+          if (r.method != 'DELETE') return null;
+          server.event = eventJson(status: 'cancelled');
+          return jsonBody(200, server.event);
+        },
+      );
+      await server.openMenu(tester);
+      expect(find.text('تصویر کاور'), findsNothing);
+      await tester.tap(find.text('حذف تصویر'));
+      await tester.pumpAndSettle();
+      // Straight to the confirmation: no picture can be picked.
+      expect(find.text('انتخاب از گالری'), findsNothing);
+      expect(server.writes, isEmpty);
+      await tester.tap(find.widgetWithText(FilledButton, 'حذف تصویر'));
+      await tester.pumpAndSettle();
+
+      expect(server.writes.single.method, 'DELETE');
+      expect(server.writes.single.path, '$_base/e1/cover');
+      expect(find.byType(CoverImage), findsNothing);
+      expect(find.byTooltip(_menu), findsNothing);
+    });
+
+    testWidgets('offers no removal to someone who may not', (tester) async {
+      await _Server(
+        event: eventJson(status: 'cancelled', manage: false, cover: _coverUrl),
+      ).openEvent(tester);
 
       expect(find.byTooltip(_menu), findsNothing);
     });

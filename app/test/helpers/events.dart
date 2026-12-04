@@ -106,6 +106,7 @@ Map<String, Object?> capabilitiesJson(
     'can_delete': manage && status == 'draft',
     'can_reopen': manage && status == 'finalized',
     'can_edit_cover': manage && status != 'cancelled',
+    'can_remove_cover': manage,
   };
 }
 

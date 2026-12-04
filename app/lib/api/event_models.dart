@@ -178,6 +178,7 @@ class EventCapabilities {
     required this.canDelete,
     this.canReopen = false,
     this.canEditCover = false,
+    this.canRemoveCover = false,
   });
 
   factory EventCapabilities.fromJson(Map<String, Object?> json) =>
@@ -191,6 +192,11 @@ class EventCapabilities {
         // Since 0.4.0; an older server does not send it.
         canReopen: json['can_reopen'] as bool? ?? false,
         canEditCover: json['can_edit_cover'] as bool? ?? false,
+        // An older server does not send it: removing came with editing.
+        canRemoveCover:
+            json['can_remove_cover'] as bool? ??
+            json['can_edit_cover'] as bool? ??
+            false,
       );
 
   final bool canManage;
@@ -203,8 +209,11 @@ class EventCapabilities {
   /// A finalized event may be reopened; the server can still refuse (409).
   final bool canReopen;
 
-  /// May set and remove the cover image.
+  /// May set or replace the cover image.
   final bool canEditCover;
+
+  /// May remove the cover image, also where it may not be set (cancelled).
+  final bool canRemoveCover;
 }
 
 /// One of the first attendees of an event, as shown on its card.

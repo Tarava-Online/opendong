@@ -223,6 +223,30 @@ void main() {
       expect(actions('scheduled', manage: false), isEmpty);
     });
 
+    test('a cover that may only be removed has its own entry', () {
+      List<EventAction> withCover(String status, {bool manage = true}) =>
+          eventActions(
+            EventCapabilities.fromJson(
+              capabilitiesJson(status, manage: manage),
+            ),
+            hasCover: true,
+          );
+
+      expect(withCover('cancelled'), [EventAction.removeCover]);
+      expect(withCover('cancelled', manage: false), isEmpty);
+      // Where it may be replaced, removing stays inside that entry.
+      expect(withCover('finalized'), [EventAction.reopen, EventAction.cover]);
+      expect(withCover('scheduled'), isNot(contains(EventAction.removeCover)));
+    });
+
+    test('without can_remove_cover, removing follows editing', () {
+      for (final status in ['finalized', 'cancelled']) {
+        final old = {...capabilitiesJson(status)}..remove('can_remove_cover');
+        final may = EventCapabilities.fromJson(old);
+        expect(may.canRemoveCover, may.canEditCover);
+      }
+    });
+
     test('a finalized event has read-only participants', () {
       expect(canEditParticipants(EventDetail.fromJson(eventJson())), isTrue);
       expect(
