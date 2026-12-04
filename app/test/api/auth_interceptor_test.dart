@@ -185,6 +185,101 @@ void main() {
     expect(rig.expired, 1);
   });
 
+  for (final (name, send) in <(String, Future<Object?> Function(_Rig))>[
+    ('a request', (rig) => rig.dio.get<Object?>('/v1/me')),
+    (
+      'a multipart request',
+      (rig) => rig.dio.post<Object?>(
+        '/v1/me/avatar',
+        data: FormData.fromMap({
+          'file': MultipartFile.fromBytes([1, 2, 3], filename: 'a.png'),
+        }),
+      ),
+    ),
+  ]) {
+    test('$name is not re-sent after another sign-in', () async {
+      late final _Rig rig;
+      rig = _Rig(
+        kv: MemoryKeyValueStore({SessionStore.refreshTokenKey: 'odr1_a'}),
+        handler: (r) async {
+          // Sign-out and a new sign-in while the request is on its way.
+          await rig.session.clearSession();
+          await rig.session.saveTokens(
+            TokenPair.fromJson(tokensJson(access: 'access-b')),
+          );
+          return errorBody(401, 'unauthenticated');
+        },
+      );
+      rig.session.accessToken = 'access-a';
+
+      await expectLater(
+        send(rig),
+        throwsA(
+          isA<DioException>().having(
+            (e) => e.response?.statusCode,
+            'status',
+            401,
+          ),
+        ),
+      );
+
+      expect(rig.adapter.requests.single.authorization, 'Bearer access-a');
+      expect(rig.session.accessToken, 'access-b');
+      expect(rig.expired, 0);
+    });
+  }
+
+  test('a sign-in during the refresh: no retry', () async {
+    late final _Rig rig;
+    rig = _Rig(
+      kv: MemoryKeyValueStore({SessionStore.refreshTokenKey: 'odr1_a'}),
+      handler: (r) async {
+        if (r.path != '/v1/auth/refresh') {
+          return errorBody(401, 'unauthenticated');
+        }
+        await rig.session.clearSession();
+        await rig.session.saveTokens(
+          TokenPair.fromJson(tokensJson(access: 'access-b')),
+        );
+        return jsonBody(200, {'tokens': tokensJson(access: 'access-a2')});
+      },
+    );
+    rig.session.accessToken = 'access-a';
+
+    await expectLater(rig.api.me(), throwsA(isA<ApiException>()));
+
+    expect(rig.adapter.count('/v1/me'), 1);
+    expect(rig.session.accessToken, 'access-b');
+    expect(rig.expired, 0);
+  });
+
+  test('a multipart request is retried after a refresh of the same session',
+      () async {
+    final rig = _Rig(
+      kv: MemoryKeyValueStore({SessionStore.refreshTokenKey: 'odr1_old'}),
+      handler: (r) {
+        if (r.path == '/v1/auth/refresh') {
+          return jsonBody(200, {'tokens': tokensJson(access: 'access-new')});
+        }
+        return r.authorization == 'Bearer access-new'
+            ? jsonBody(200, meJson())
+            : errorBody(401, 'unauthenticated');
+      },
+    );
+    rig.session.accessToken = 'access-stale';
+
+    final response = await rig.dio.post<Object?>(
+      '/v1/me/avatar',
+      data: FormData.fromMap({
+        'file': MultipartFile.fromBytes([1, 2, 3], filename: 'a.png'),
+      }),
+    );
+
+    expect(response.statusCode, 200);
+    expect(rig.adapter.count('/v1/me/avatar'), 2);
+    expect(rig.adapter.requests.last.authorization, 'Bearer access-new');
+  });
+
   test('login 401 is not refreshed and carries no bearer header', () async {
     final rig = _Rig(
       kv: MemoryKeyValueStore({SessionStore.refreshTokenKey: 'odr1_old'}),

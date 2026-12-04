@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
+import 'package:dongino/api/api_error.dart';
 import 'package:dongino/auth/auth_providers.dart';
 import 'package:dongino/auth/session_store.dart';
 import 'package:dongino/features/profile/avatar_section.dart';
@@ -189,15 +191,93 @@ void main() {
       await tapVisible(tester, find.text('تغییر عکس'));
       await tapVisible(tester, find.text('انتخاب از گالری'));
 
+      // The picker's file is gone before the user has decided anything.
+      expect(find.text('برش عکس'), findsOneWidget);
+      expect(fakes.discarded, hasLength(1));
+      expect(fakes.calls, isEmpty);
+      await tapVisible(tester, find.text('تأیید'));
+
       expect(fakes.pickedFrom, [PhotoSource.gallery]);
+      expect(fakes.cropRects, [const Rect.fromLTWH(100, 0, 200, 200)]);
       expect(fakes.calls.single.path, '/v1/me/avatar');
       expect(
         (fakes.calls.single.body! as FormData).files.single.value.length,
-        tinyPng.length,
+        fakes.cropped.length,
       );
-      expect(fakes.discarded, hasLength(1));
+      expect(fakes.images.single.debugDisposed, isTrue);
       expect(fakes.avatarUrls, contains(_avatarUrl));
       expect(find.text('حذف عکس'), findsOneWidget);
+    });
+
+    for (final (name, leave) in [
+      ('cancel', find.text('انصراف')),
+      ('back', find.byType(BackButton)),
+    ]) {
+      testWidgets('$name on the crop screen uploads nothing', (tester) async {
+        final fakes = ProfileFakes((r) => errorBody(500, 'x'))
+          ..photo = XFile.fromData(tinyPng);
+        await openProfile(tester, fakes);
+        await tapVisible(tester, find.text('تغییر عکس'));
+        await tapVisible(tester, find.text('انتخاب از گالری'));
+        await tapVisible(tester, leave);
+
+        expect(find.text('برش عکس'), findsNothing);
+        expect(fakes.calls, isEmpty);
+        expect(fakes.discarded, hasLength(1));
+        expect(fakes.images.single.debugDisposed, isTrue);
+      });
+    }
+
+    testWidgets('leaving while the crop is encoded uploads nothing', (
+      tester,
+    ) async {
+      final gate = Completer<void>();
+      final fakes = ProfileFakes((r) => errorBody(500, 'x'))
+        ..photo = XFile.fromData(tinyPng)
+        ..renderGate = gate;
+      await openProfile(tester, fakes);
+      await tapVisible(tester, find.text('تغییر عکس'));
+      await tapVisible(tester, find.text('انتخاب از گالری'));
+      await tapVisible(tester, find.text('تأیید'));
+      await tapVisible(tester, find.text('انصراف'));
+      gate.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.text('تغییر عکس'), findsOneWidget);
+      expect(fakes.calls, isEmpty);
+    });
+
+    testWidgets('a drag changes the square that is encoded', (tester) async {
+      final fakes = ProfileFakes((r) => jsonBody(200, meJson()))
+        ..photo = XFile.fromData(tinyPng);
+      await openProfile(tester, fakes);
+      await tapVisible(tester, find.text('تغییر عکس'));
+      await tapVisible(tester, find.text('انتخاب از گالری'));
+      // Far to the right: the window ends at the left edge of the picture.
+      await tester.drag(
+        find.byKey(const ValueKey('avatar-crop-area')),
+        const Offset(1000, 0),
+      );
+      await tester.pumpAndSettle();
+      await tapVisible(tester, find.text('تأیید'));
+
+      expect(fakes.cropRects, [const Rect.fromLTWH(0, 0, 200, 200)]);
+    });
+
+    testWidgets('a photo that cannot be decoded is refused', (tester) async {
+      final fakes = ProfileFakes((r) => errorBody(500, 'x'))
+        ..photo = XFile.fromData(tinyPng)
+        ..decodeError = const ApiException(ApiErrorCode.unsupportedImage);
+      await openProfile(tester, fakes);
+      await tapVisible(tester, find.text('تغییر عکس'));
+      await tapVisible(tester, find.text('انتخاب از گالری'));
+
+      expect(
+        find.text('این فایل پذیرفته نیست؛ عکس JPEG، PNG یا WebP انتخاب کن'),
+        findsOneWidget,
+      );
+      expect(fakes.calls, isEmpty);
+      expect(fakes.discarded, hasLength(1));
     });
 
     testWidgets('camera is opened only when chosen; cancel sends nothing', (
@@ -245,6 +325,7 @@ void main() {
         await openProfile(tester, fakes);
         await tapVisible(tester, find.text('تغییر عکس'));
         await tapVisible(tester, find.text('انتخاب از گالری'));
+        await tapVisible(tester, find.text('تأیید'));
         expect(find.text(message), findsOneWidget);
         expect(fakes.discarded, hasLength(1));
       });

@@ -2,8 +2,6 @@
 /// can replace them.
 library;
 
-import 'dart:io';
-
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -31,19 +29,8 @@ final pickPhotoProvider = Provider<PickPhoto>((ref) {
   );
 });
 
-/// Removes the copy of a picked photo that the picker leaves in the app cache.
+/// Removes what the picker leaves in the app cache for a picked photo.
 typedef DiscardPhoto = Future<void> Function(XFile photo);
-
-final discardPhotoProvider = Provider<DiscardPhoto>((ref) {
-  return (photo) async {
-    if (photo.path.isEmpty) return;
-    try {
-      await File(photo.path).delete();
-    } on FileSystemException {
-      // Already gone; the system clears the cache eventually.
-    }
-  };
-});
 
 /// Asks the user where to save [bytes]. False when they cancelled.
 typedef SaveFile = Future<bool> Function(String fileName, Uint8List bytes);
