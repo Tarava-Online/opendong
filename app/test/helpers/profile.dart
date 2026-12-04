@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:dongino/auth/auth_providers.dart';
 import 'package:dongino/auth/session_store.dart';
+import 'package:dongino/expenses/receipt_services.dart';
 import 'package:dongino/features/profile/avatar_image.dart';
 import 'package:dongino/features/profile/platform_services.dart';
 import 'package:dongino/groups/group_providers.dart';
@@ -84,7 +85,9 @@ class ProfileFakes {
       pickedFrom.add(source);
       return photo;
     }),
-    discardPhotoProvider.overrideWithValue((p) async => discarded.add(p)),
+    discardReceiptFilesProvider.overrideWithValue(
+      (p) async => discarded.add(p),
+    ),
     decodeAvatarProvider.overrideWithValue((bytes) async {
       final error = decodeError;
       if (error != null) throw error;

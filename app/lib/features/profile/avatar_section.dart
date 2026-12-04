@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../api/api_error.dart';
 import '../../api/api_models.dart';
 import '../../auth/auth_providers.dart';
+import '../../expenses/receipt_services.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/app_tokens.dart';
@@ -84,9 +85,9 @@ class _AvatarSectionState extends ConsumerState<AvatarSection> {
   }
 
   /// The picked photo in memory, or null when the user cancelled. The picker's
-  /// file is deleted here, before anything else can go wrong.
+  /// files are deleted here, before anything else can go wrong.
   Future<Uint8List?> _pick(PhotoSource source) async {
-    final discard = ref.read(discardPhotoProvider);
+    final discard = ref.read(discardReceiptFilesProvider);
     final photo = await ref.read(pickPhotoProvider)(source);
     if (photo == null) return null;
     try {
