@@ -270,7 +270,9 @@ void main() {
           'my_net',
         }.contains(key),
       );
-    (old['capabilities']! as Map).remove('can_edit_cover');
+    (old['capabilities']! as Map)
+      ..remove('can_edit_cover')
+      ..remove('can_remove_cover');
 
     final (newApi, _) = _api((r) => jsonBody(200, full));
     final event = await newApi.event('g1', 'e1');

@@ -238,7 +238,6 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
   /// Changes or removes the cover of an event whose edit form is closed.
   Future<void> _cover(EventDetail event) async {
     if (_busy) return;
-    final l10n = AppLocalizations.of(context);
     final api = ref.read(eventsApiProvider);
     final change = await chooseCoverChange(
       context,
