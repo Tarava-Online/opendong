@@ -119,6 +119,9 @@ async def test_no_auth_frame_within_5_seconds_closes_with_4401(
         ('{"t": "auth"}', 4400),  # a missing field
         ('{"t": "sub", "id": "1"}', 4401),  # a known frame, but not the first
         ('{"t": "pong"}', 4401),
+        ('{"t": []}', 4400),
+        ('{"t": {}}', 4400),
+        ("[" * 2048 + "]" * 2048, 4400),  # exactly 4096 bytes, nested past the parser's depth
     ],
 )
 async def test_a_bad_first_frame_closes_with_its_code(
@@ -436,7 +439,25 @@ async def test_a_revocation_that_was_not_published_is_caught_by_the_recheck(
     c = await sockets.connect(world.carol)
     world.alice.api.app.state.auth.revocations = None  # as if Redis had failed
     assert (await world.carol.post("/v1/auth/logout")).status_code == 204
-    await carol_closed(c)
+    assert await c.close_code_of(3) == 4401  # pings may have come before the logout
+
+
+async def test_a_replayed_send_and_a_refused_write_publish_nothing(
+    world: World, sockets: Sockets
+) -> None:
+    chat = await open_chat(world)
+    a, c = await pair(world, sockets, chat)
+    client_id = new_id()
+    first = await chat.send(world.alice, "once", client_msg_id=client_id)
+    assert first.status_code == 201
+    for ws in (a, c):
+        assert (await ws.recv_t("change"))["rev"] == 1
+    replay = await chat.send(world.alice, "once", client_msg_id=client_id)
+    assert replay.status_code == 200
+    refused = await chat.edit(world.carol, first.json(), "not mine")
+    assert refused.status_code >= 400
+    for ws in (a, c):
+        await ws.expect_silence()
 
 
 async def test_a_failed_revocation_publish_does_not_fail_the_request(world: World) -> None:
@@ -501,6 +522,9 @@ async def test_frame_rules_after_auth(world: World, sockets: Sockets) -> None:
         ({"t": "sub", "id": "1", "group_id": conv["group_id"], "kind": "event"}, 4400),
         ({"t": "typing", "group_id": conv["group_id"]}, 4400),
         ({"t": "pong", "pad": "x" * 5000}, 1009),
+        ({"t": []}, 4400),
+        ({"t": {}}, 4400),
+        ("[" * 2048 + "]" * 2048, 4400),
     ]
     for frame, code in cases:
         # One ticket each, and the limit is 10 a minute.

@@ -139,6 +139,7 @@ class ChatGateway:
         self._lock = asyncio.Lock()
         self._has_channels = asyncio.Event()
         self._reconnected = False
+        self._armed = False
         self._pump_task: asyncio.Task[None] | None = None
 
     # ------------------------------------------------------------------ lifecycle
@@ -198,13 +199,17 @@ class ChatGateway:
             asyncio.create_task(self._read_loop(sock)),
             asyncio.create_task(self._recheck_loop(sock)),
         ]
+        finished = asyncio.create_task(sock.done.wait())
         try:
             sock.send(wire.encode({"t": "ready", "ping_seconds": self.ping_seconds}))
-            await sock.done.wait()
+            # Ends when the socket is closed, or when any of its tasks ends by itself (a bug):
+            # a socket must never stay open without a reader.
+            await asyncio.wait([finished, *tasks], return_when=asyncio.FIRST_COMPLETED)
+            sock.close(wire.CLOSE_BUSY)
         finally:
-            for task in tasks:
+            for task in [finished, *tasks]:
                 task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+            await asyncio.gather(finished, *tasks, return_exceptions=True)
             await self._teardown(sock)
 
     async def _authenticate(self, ws: WebSocket) -> Sock | None:
@@ -359,6 +364,10 @@ class ChatGateway:
             except BadFrame as bad:
                 sock.close(bad.code)
                 return
+            except Exception as exc:  # a bug in a handler closes this socket, never hangs it
+                logger.warning("chat frame handling failed (%s)", type(exc).__name__)
+                sock.close(wire.CLOSE_BUSY)
+                return
 
     async def _dispatch(self, sock: Sock, frame: dict[str, Any]) -> None:
         kind = frame["t"]
@@ -472,7 +481,8 @@ class ChatGateway:
                         if head is None:
                             sock.close(wire.CLOSE_ACCESS_LOST)
                             return
-                        sock.subs[key] = head
+                        if key in sock.subs:  # not unsubscribed while we were asking
+                            sock.subs[key] = head
                         listed.append({**wire.conv_fields(key), **_sub_json(head)})
         except ChatError:  # no longer a member of a group
             sock.close(wire.CLOSE_ACCESS_LOST)
@@ -507,6 +517,7 @@ class ChatGateway:
         self._confirm[channel] = confirmed
         try:
             await self._pubsub.subscribe(channel)
+            self._armed = True
             self._has_channels.set()
             await asyncio.wait_for(confirmed, SUBSCRIBE_CONFIRM_SECONDS)
         except BaseException:
@@ -543,12 +554,11 @@ class ChatGateway:
         original = getattr(pubsub, "on_connect", None)
         if original is None:
             return
-        connects = 0
 
         async def on_connect(connection: Any) -> Any:
-            nonlocal connects
-            connects += 1
-            if connects > 1:
+            # Armed once the first subscribe has returned: whatever connects after that is a
+            # reconnect, whether or not redis-py ran the callback for the first connection.
+            if self._armed:
                 self._reconnected = True
             return await original(connection)
 
@@ -594,6 +604,7 @@ class ChatGateway:
             self._active.clear()
             self._has_channels.clear()
             self._reconnected = False
+            self._armed = False
             pubsub, self._pubsub = self._pubsub, None
             if pubsub is not None:
                 with contextlib.suppress(Exception):
@@ -686,9 +697,12 @@ def _parse(message: dict[str, Any]) -> dict[str, Any]:
         raise BadFrame(wire.CLOSE_TOO_BIG)
     try:
         frame = json.loads(body)
-    except ValueError:
+    except (ValueError, RecursionError):  # deeply nested brackets
         raise BadFrame from None
-    if not isinstance(frame, dict) or frame.get("t") not in _CLIENT_TYPES:
+    if not isinstance(frame, dict):
+        raise BadFrame
+    kind = frame.get("t")
+    if not isinstance(kind, str) or kind not in _CLIENT_TYPES:
         raise BadFrame
     return frame
 
