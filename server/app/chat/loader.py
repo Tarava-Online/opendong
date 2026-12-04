@@ -2,8 +2,11 @@
 
 Each file holds statements separated by lines that contain only ``--@`` (a ``;`` cannot be the
 separator: function bodies use it). The tokens ``@OWNER@`` and ``@APP@`` are replaced by the
-names of the schema owner role and the application role. The files are a fixed, ordered list: a
-released file is never edited, a change adds a new file that a new migration loads.
+names of the schema owner role and the application role. The host must run each statement as
+plain driver SQL (``exec_driver_sql``), not through ``sqlalchemy.text``: the files contain
+``HH24:MI:SS`` and ``%ROWTYPE``, which a bind-parameter parser would misread.
+The files are a fixed, ordered list: a released file is never edited, a change adds a new file
+that a new migration loads.
 """
 
 from pathlib import Path
