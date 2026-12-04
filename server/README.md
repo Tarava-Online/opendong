@@ -170,7 +170,8 @@ runs through `app.db.user_session`, which sets only `app.user_id`.
 - The cover image of an event (`PUT` and `DELETE` under `.../events/{event_id}/cover`,
   [ADR-0005](../docs/adr/0005-events-attendance-lifecycle.md)) takes the same image rules and
   shares the upload limit. It is stored as `event-covers/<random uuid>.jpg` and listed in
-  `event_covers` (migration `0017_event_cover`), one per event. A database trigger queues the
+  `event_covers` (migration `0017_event_cover`), one per event. A cancelled event takes no new
+  cover, but the one it has can be removed. A database trigger queues the
   key of every deleted row, also when the row goes with its event.
 - Replacing or removing a photo, and deleting the account, queue the old key in
   `pending_object_deletes` in the same transaction, then delete the object right after the

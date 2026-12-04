@@ -6,9 +6,9 @@ key rules are those of 0009. Run as ``opendong_owner``.
 
 - ``event_covers`` with forced RLS, at most one row per event. A table of its own, not columns
   of ``events``: ``events_guard`` keeps a finalized event read-only, and its cover may change.
-  Who sees the event reads it; the organizer or an admin who sees it inserts and deletes it
-  while the event is not cancelled. The policies are the whole write door: no definer function
-  is needed. No UPDATE is granted, a new image is a new row.
+  Who sees the event reads it. The organizer or an admin who sees it inserts it while the
+  event is not cancelled, and deletes it in every status. The policies are the whole write
+  door: no definer function is needed. No UPDATE is granted, a new image is a new row.
 - ``object_key`` is ``event-covers/<uuid>.jpg``, a form of its own and unique.
 - The foreign key to ``events`` cascades, so every path that deletes an event removes the row,
   also ``events_release_left_people()``, which would fail on the key otherwise.
@@ -98,9 +98,15 @@ def _create_policies() -> None:
     manages = (
         "EXISTS (SELECT 1 FROM events e "
         "WHERE e.group_id = event_covers.group_id AND e.id = event_covers.event_id "
-        f"AND e.status <> 'cancelled' AND (e.organizer_person_id = {me} "
+        f"AND (e.organizer_person_id = {me} "
         "OR EXISTS (SELECT 1 FROM group_people p "
         f"WHERE p.group_id = e.group_id AND p.id = {me} AND p.role = 'admin')))"
+    )
+    # A cancelled event takes no new cover; the one it has can still be removed.
+    open_event = (
+        "EXISTS (SELECT 1 FROM events e "
+        "WHERE e.group_id = event_covers.group_id AND e.id = event_covers.event_id "
+        "AND e.status <> 'cancelled')"
     )
     op.execute("ALTER TABLE event_covers ENABLE ROW LEVEL SECURITY")
     op.execute("ALTER TABLE event_covers FORCE ROW LEVEL SECURITY")
@@ -111,7 +117,11 @@ def _create_policies() -> None:
     )
     for command, clause in (
         ("SELECT", f"USING ({visible})"),
-        ("INSERT", f"WITH CHECK ({visible} AND {manages} AND uploaded_by_person_id = {me})"),
+        (
+            "INSERT",
+            f"WITH CHECK ({visible} AND {manages} AND {open_event} "
+            f"AND uploaded_by_person_id = {me})",
+        ),
         ("DELETE", f"USING ({visible} AND {manages})"),
     ):
         op.execute(

@@ -213,7 +213,8 @@ class OpenEvent:
             raise ApiError(409, "not_editable")
 
     def require_cover_editor(self) -> None:
-        """The cover changes in every status but cancelled, also after finalize."""
+        """A cover is set in every status but cancelled, also after finalize. Removing one
+        needs only ``require_manager``."""
         self.require_manager()
         if self.status == "cancelled":
             raise ApiError(409, "not_editable")

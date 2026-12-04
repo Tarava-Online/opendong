@@ -72,6 +72,7 @@ async def test_create_preselects_everyone(world: World) -> None:
         "can_delete": True,
         "can_reopen": False,
         "can_edit_cover": True,
+        "can_remove_cover": True,
     }
 
 
@@ -382,7 +383,8 @@ async def test_a_closed_event_is_read_only(world: World, status: str) -> None:
         assert error(r) == (409, "not_editable"), (method, suffix)
     caps = (await world.alice.get(world.url(event))).json()["capabilities"]
     finalized = {"can_reopen", "can_edit_cover"}
-    allowed = {"can_manage"} | (finalized if status == "finalized" else set())
+    always = {"can_manage", "can_remove_cover"}
+    allowed = always | (finalized if status == "finalized" else set())
     assert caps == {k: k in allowed for k in caps}
 
 

@@ -302,8 +302,9 @@ Amended 2026-11-26 (DONG-53): (c) to (f) restated for the new rule 3.
 ### Cover image and card fields (DONG-86)
 
 **Cover.** `PUT` and `DELETE .../events/{event_id}/cover`. The organizer or an admin who sees
-the event writes it in every status but `cancelled` (409 `not_editable`), also after finalize;
-others who see it get 403 `not_admin`, everyone else 404. A cancelled event keeps its cover.
+the event sets it in every status but `cancelled` (409 `not_editable`), also after finalize,
+and removes it in every status; others who see it get 403 `not_admin`, everyone else 404.
+A cancelled event keeps its cover until a manager removes it (owner decision 2026-12-04).
 The image is checked, re-encoded and stripped of metadata exactly as a receipt of
 [ADR-0006](0006-expenses-receipts.md), under the same upload limit.
 

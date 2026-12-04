@@ -3,9 +3,10 @@ with bound parameters.
 
 The upload follows the receipts of expenses (app/expenses/service.py): everything that can
 refuse it is checked before the body is read, no lock is held while the image is decoded, and
-it is checked again in the write. Row-level security shows a cover to whoever sees the event
-and lets the organizer or an admin among them write it while the event is not cancelled. The
-event row itself is not written, so a finalized event takes a cover too.
+it is checked again in the write. Row-level security shows a cover to whoever sees the event.
+It lets the organizer or an admin among them add one while the event is not cancelled, and
+remove it in every status. The event row itself is not written, so a finalized event takes a
+cover too.
 
 An object key is no secret from a client: it is the path of the presigned URL. No response has
 it as a field of its own and it is never logged.
@@ -88,7 +89,7 @@ class EventCoverService:
     async def remove(self, member: Membership, event_id: uuid.UUID) -> dict[str, Any]:
         """No rate limit ever refuses it. Returns the event, also when it had no cover."""
         async with self.events.visible_event(member, event_id) as event:
-            event.require_cover_editor()
+            event.require_manager()
             old = (await event.s.execute(_REMOVE, event.keys)).scalar_one_or_none()
             detail = await self.events.read_detail(event)
         if old is not None:

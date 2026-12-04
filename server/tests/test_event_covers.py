@@ -186,12 +186,14 @@ async def test_a_draft_that_goes_with_its_organizer_queues_its_cover(
 async def test_the_organizer_and_an_admin_who_sees_the_event_manage_it(world: World) -> None:
     event = await world.event(world.bob, ("bob", "carol", "dan"))
     assert event["capabilities"]["can_edit_cover"] is True
+    assert event["capabilities"]["can_remove_cover"] is True
     await set_cover(world.bob, world, event)
     await set_cover(world.dan, world, event)  # an attending admin
     assert (await drop(world.dan, world, event)).status_code == 200
 
     seen = await got(world.carol, world, event)  # attends, manages nothing
     assert seen["capabilities"]["can_edit_cover"] is False
+    assert seen["capabilities"]["can_remove_cover"] is False
     assert error(await upload(world.carol, world, event)) == NOT_MANAGER
     assert error(await drop(world.carol, world, event)) == NOT_MANAGER
 
@@ -219,23 +221,35 @@ async def test_every_status_but_cancelled_takes_a_cover(world: World, status: st
     event = await world.event(world.alice, status=status)
     allowed = status != "cancelled"
     assert event["capabilities"]["can_edit_cover"] is allowed
+    assert event["capabilities"]["can_remove_cover"] is True
     r = await upload(world.alice, world, event)
     if allowed:
         assert r.status_code == 200, r.text
-        assert (await drop(world.alice, world, event)).status_code == 200
     else:
         assert error(r) == NOT_EDITABLE
-        assert error(await drop(world.alice, world, event)) == NOT_EDITABLE
         assert store(world).objects == {}
+    # Also without a cover.
+    assert (await drop(world.alice, world, event)).status_code == 200
 
 
-async def test_a_cancelled_event_keeps_its_cover(db_env: DbEnv, world: World) -> None:
-    event = await world.event(world.alice)
+async def test_the_cover_of_a_cancelled_event_can_only_be_removed(
+    db_env: DbEnv, world: World
+) -> None:
+    event = await world.event(world.alice, ("alice", "carol"))
     await set_cover(world.alice, world, event)
+    before = await cover_keys(db_env)
     r = await world.alice.post(world.url(event, "/cancel"))
     assert r.status_code == 200 and r.json()["cover_url"] is not None
-    assert error(await drop(world.alice, world, event)) == NOT_EDITABLE
-    assert len(await cover_keys(db_env)) == 1 and await queued(db_env) == []
+
+    assert error(await upload(world.alice, world, event)) == NOT_EDITABLE
+    assert error(await drop(world.carol, world, event)) == NOT_MANAGER
+    assert error(await drop(world.eve, world, event)) == NOT_FOUND
+    assert await cover_keys(db_env) == before == list(store(world).objects)
+
+    r = await drop(world.alice, world, event)
+    assert r.status_code == 200 and r.json()["cover_url"] is None
+    assert await cover_keys(db_env) == [] and store(world).objects == {}
+    assert await queued(db_env) == []
 
 
 async def test_the_stored_image_has_no_metadata(world: World) -> None:
@@ -476,8 +490,14 @@ async def test_the_policies_let_only_a_manager_write(
 
     r = await world.bob.post(world.url(event, "/cancel"))
     assert r.status_code == 200, r.text
-    async with tenant(world, app_sessionmaker, "bob") as s:
+    # Cancelled: the manager may delete the row, but not insert one.
+    async with tenant(world, app_sessionmaker, "carol") as s:
         assert (await s.execute(text("DELETE FROM event_covers"))).rowcount == 0
+    async with tenant(world, app_sessionmaker, "bob") as s:
+        assert (await s.execute(text("DELETE FROM event_covers"))).rowcount == 1
+    message = await refused(world, app_sessionmaker, "bob", values(world, event, "bob"))
+    assert "row-level security" in message
+    assert await cover_keys(db_env) == [] and await queued(db_env) == before
 
 
 async def test_the_key_has_its_own_form_and_is_unique(world: World, app_sessionmaker: Sm) -> None:

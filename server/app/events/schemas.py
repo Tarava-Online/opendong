@@ -146,6 +146,7 @@ class EventCapabilitiesOut(BaseModel):
     can_delete: bool
     can_reopen: bool
     can_edit_cover: bool
+    can_remove_cover: bool
 
 
 class EventAttendeePreviewOut(BaseModel):

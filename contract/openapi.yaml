@@ -1345,7 +1345,8 @@ paths:
       x-opendong-since: "0.5.1"
       summary: Remove the cover image (organizer or admin who can see the event)
       description: |
-        Also 200 when there was no cover. Any status but `cancelled` (409 `not_editable`).
+        Also 200 when there was no cover. Every status, also `cancelled`. Others who see the
+        event get 403 `not_admin`, who does not see it 404.
       security: [{ bearerAuth: [] }]
       responses:
         "200":
@@ -1356,7 +1357,6 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/NotAdmin" }
         "404": { $ref: "#/components/responses/EventNotFound" }
-        "409": { $ref: "#/components/responses/NotEditable" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
   /v1/groups/{group_id}/events/{event_id}/publish:
     parameters:
@@ -3076,9 +3076,10 @@ components:
     EventCapabilities:
       type: object
       description: What the caller may do now, so the app need not repeat the rules. Never a security check; the server enforces every rule again.
-      required: [can_manage, can_edit, can_publish, can_cancel, can_finalize, can_delete, can_reopen, can_edit_cover]
+      required: [can_manage, can_edit, can_publish, can_cancel, can_finalize, can_delete, can_reopen, can_edit_cover, can_remove_cover]
       properties:
         can_edit_cover: { type: boolean, description: "`can_manage` and status not cancelled; since 0.5.1." }
+        can_remove_cover: { type: boolean, description: "`can_manage`, in every status; since 0.5.1." }
         can_reopen: { type: boolean, description: "`can_manage` and status finalized; since 0.4.0. The reopen can still be refused (409)." }
         can_manage:
           type: boolean
