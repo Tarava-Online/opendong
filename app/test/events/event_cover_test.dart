@@ -321,6 +321,11 @@ void main() {
       expect(find.byType(CoverImage), findsOneWidget);
       expect(server.coverUrls, contains(_coverUrl));
       expect(find.text('مادرخرج: شما'), findsOneWidget);
+      // On the picture, as in the design.
+      expect(
+        tester.getBottomLeft(find.text('مادرخرج: شما')).dy,
+        lessThan(tester.getBottomLeft(find.byType(CoverImage)).dy),
+      );
       expect(find.byKey(const Key('preview-p1')), findsOneWidget);
       expect(find.byKey(const Key('preview-p3')), findsOneWidget);
       expect(find.text('۴ نفر (ضریب ۲٫۵)'), findsOneWidget);
@@ -328,6 +333,14 @@ void main() {
       expect(find.text('طلب شما: ${formatToman(150000)}'), findsOneWidget);
       // The badge asks for nothing of its own.
       expect(server.fakes.adapter.count(_fund), 1);
+    });
+
+    testWidgets('keeps the badge when there is no cover', (tester) async {
+      final server = _Server(custodian: 'p1', event: eventSummaryJson());
+      await server.open(tester);
+
+      expect(find.byType(CoverImage), findsNothing);
+      expect(find.text('مادرخرج: شما'), findsOneWidget);
     });
 
     testWidgets('shows what the caller owes, and no badge for others', (

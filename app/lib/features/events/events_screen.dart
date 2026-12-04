@@ -278,7 +278,18 @@ class _EventCard extends ConsumerWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (cover != null) CoverImage(url: cover),
+            if (cover != null)
+              Stack(
+                children: [
+                  CoverImage(url: cover),
+                  if (custodian)
+                    PositionedDirectional(
+                      top: tokens.spaceMd,
+                      start: tokens.spaceMd,
+                      child: Pill(label: l10n.custodianYouBadge),
+                    ),
+                ],
+              ),
             Padding(
               padding: EdgeInsets.all(tokens.spaceLg),
               child: Column(
@@ -294,7 +305,8 @@ class _EventCard extends ConsumerWidget {
                       PhaseChip(phase: event.phase),
                     ],
                   ),
-                  if (custodian) ...[
+                  // Without a cover the badge has no picture to sit on.
+                  if (custodian && cover == null) ...[
                     SizedBox(height: tokens.spaceXs),
                     Align(
                       alignment: AlignmentDirectional.centerStart,
