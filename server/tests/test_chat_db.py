@@ -360,7 +360,7 @@ async def test_event_visible_to_answers_as_the_body_of_0006(world: World, db_env
     if cancelled_draft.status_code == 200:
         events.append(never)
     # A member who left: Carol.
-    assert (await world.carol.leave(world.group)).status_code == 200
+    assert (await world.carol.leave(world.group)).status_code == 204
 
     users = [u.id for u in (world.alice, world.bob, world.carol, world.dan, world.eve)] + [""]
     groups = [world.group["id"], world.other["id"], ""]

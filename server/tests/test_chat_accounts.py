@@ -262,7 +262,7 @@ async def test_the_export_holds_the_callers_own_messages(world: World) -> None:
 async def test_the_export_includes_groups_the_user_has_left(world: World) -> None:
     chat = await open_chat(world)
     await chat.say(world.carol, "from a group I leave")
-    assert (await world.carol.leave(world.group)).status_code == 200
+    assert (await world.carol.leave(world.group)).status_code == 204
     assert error(await chat.state(world.carol)) == (404, "not_found")  # no access any more
     rows = (await world.carol.get("/v1/me/export")).json()["chat_messages"]
     assert [x["body"] for x in rows] == ["from a group I leave"]

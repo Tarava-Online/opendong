@@ -23,13 +23,13 @@ class ChatMentionIn(_In):
 
 class ChatSendIn(_In):
     client_msg_id: uuid.UUID
-    body: Annotated[str, Field(min_length=1, max_length=16000)]
+    body: Annotated[str, Field(max_length=16000)]
     reply_to_id: uuid.UUID | None = None
     mentions: Annotated[list[ChatMentionIn], Field(max_length=20)] = Field(default_factory=list)
 
 
 class ChatEditIn(_In):
-    body: Annotated[str, Field(min_length=1, max_length=16000)]
+    body: Annotated[str, Field(max_length=16000)]
     mentions: Annotated[list[ChatMentionIn], Field(max_length=20)]
 
 
