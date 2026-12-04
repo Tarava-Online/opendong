@@ -38,6 +38,8 @@ tags:
     description: Expenses of an event, their payers, line items, receipts and history (ADR-0006). Since 0.3.0.
   - name: ledger
     description: Dong shares, balances, fund, payments, personal debts and settlement (ADR-0007). Since 0.4.0.
+  - name: chat
+    description: Conversations per event, messages and realtime ticket (ADR-0010, contract/chat-ws.md). Planned.
 paths:
   /healthz:
     get:
@@ -2648,8 +2650,473 @@ paths:
         "404": { $ref: "#/components/responses/GroupNotFound" }
         "409": { $ref: "#/components/responses/LedgerConflict" }
 
+  # ---------------------------------------------------------------- chat (bearer token)
+  # Design: docs/adr/0010-chat-module.md. WebSocket: contract/chat-ws.md. Not implemented yet.
+  # A caller who cannot read a conversation gets 404 `not_found` on every route, exactly like an
+  # unknown group, kind, subject or message. 403 and 409 are answered only to readers.
+  /v1/groups/{group_id}/chats:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+    get:
+      operationId: chatsList
+      x-opendong-status: planned
+      tags: [chat]
+      summary: Conversations of the group that the caller can read, with unread counters
+      description: |
+        Only conversations that have a message row. At most 100, newest message first. 60 per
+        minute per user.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Summaries.
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 100
+                items: { $ref: "#/components/schemas/ChatSummary" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/groups/{group_id}/chats/{kind}/{subject_id}:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/ChatKind"
+      - $ref: "#/components/parameters/ChatSubjectId"
+    get:
+      operationId: chatGet
+      x-opendong-status: planned
+      tags: [chat]
+      summary: State of one conversation (rights, read positions, pin)
+      description: |
+        Also 200 before the first message (`rev` 0). The `GET` routes of one conversation share
+        240 requests per minute per user.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: The state.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChatState" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/ChatNotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/groups/{group_id}/chats/{kind}/{subject_id}/messages:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/ChatKind"
+      - $ref: "#/components/parameters/ChatSubjectId"
+    get:
+      operationId: chatMessagesList
+      x-opendong-status: planned
+      tags: [chat]
+      summary: History page, older messages by `seq`
+      description: |
+        The `limit` messages with the highest `seq` below `before_seq` (without it, the newest),
+        returned ascending by `seq`. Tombstones included, messages the caller hid left out. `rev`
+        is the head at the time of the read.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: before_seq
+          in: query
+          required: false
+          schema: { type: integer, format: int64, minimum: 1 }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        "200":
+          description: One page.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChatMessagePage" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/ChatNotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      operationId: chatMessageSend
+      x-opendong-status: planned
+      tags: [chat]
+      summary: Send a message (idempotent by `client_msg_id`)
+      description: |
+        `client_msg_id` is unique per conversation and sender. A repeat with the same normalized
+        body, `reply_to_id` and mentions answers 200 with the stored message, other content 409
+        `client_msg_id_conflict`; if the stored message was edited or deleted meanwhile, 200 with
+        its current state. The replay check comes before the posting right. Errors: 400
+        `invalid_message`, `invalid_mention`; 403 `chat_read_only`; 404 also for an unknown or
+        hidden `reply_to_id`; 409 `message_deleted`, `sender_deleted`,
+        `client_msg_id_conflict`. 30 per minute per user and conversation.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChatSendInput" }
+            example:
+              client_msg_id: "9a1d2c33-0d4e-4c55-8f0a-1b2c3d4e5f60"
+              body: "@Ali please bring bread"
+              reply_to_id: null
+              mentions:
+                - { user_id: "5d7e1f20-1111-4a2b-9c3d-000000000002", offset: 0, length: 4 }
+      responses:
+        "200":
+          description: Replay; the stored message.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChatMessage" }
+        "201":
+          description: Stored.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChatMessage" }
+        "400": { $ref: "#/components/responses/BadInput" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/ChatForbidden" }
+        "404": { $ref: "#/components/responses/ChatNotFound" }
+        "409": { $ref: "#/components/responses/ChatConflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/groups/{group_id}/chats/{kind}/{subject_id}/messages/{message_id}:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/ChatKind"
+      - $ref: "#/components/parameters/ChatSubjectId"
+      - $ref: "#/components/parameters/ChatMessageId"
+    patch:
+      operationId: chatMessageEdit
+      x-opendong-status: planned
+      tags: [chat]
+      summary: Edit the body of an own message (within 48 hours)
+      description: |
+        Needs the posting right and being the sender. `mentions` describes the new body. No change
+        in body and mentions answers 200 without a new `rev`. Errors: 400 `invalid_message`,
+        `invalid_mention`; 403 `chat_read_only`, `not_message_editor`; 409 `message_deleted`,
+        `edit_window_closed`, `sender_deleted` (a mention). Edit, delete, hide, reaction and pin
+        share 60 per minute per user and conversation.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChatEditInput" }
+      responses:
+        "200":
+          description: The message.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChatMessage" }
+        "400": { $ref: "#/components/responses/BadInput" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/ChatForbidden" }
+        "404": { $ref: "#/components/responses/ChatNotFound" }
+        "409": { $ref: "#/components/responses/ChatConflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      operationId: chatMessageDelete
+      x-opendong-status: planned
+      tags: [chat]
+      summary: Delete for everyone; returns the tombstone
+      description: |
+        The sender at any time, or a moderator (organizer or group admin who sees the event); also
+        in a read-only conversation. Others get 403 `not_admin`. Erases body, mentions and
+        reactions, and unpins. Idempotent.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: The tombstone.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChatMessage" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/ChatForbidden" }
+        "404": { $ref: "#/components/responses/ChatNotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/groups/{group_id}/chats/{kind}/{subject_id}/messages/{message_id}/hidden:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/ChatKind"
+      - $ref: "#/components/parameters/ChatSubjectId"
+      - $ref: "#/components/parameters/ChatMessageId"
+    put:
+      operationId: chatMessageHide
+      x-opendong-status: planned
+      tags: [chat]
+      summary: Delete for me (hide on all of the caller's devices)
+      description: Any reader. Repeating it, or hiding a tombstone, changes nothing and answers 204.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "204": { description: Hidden. }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/ChatNotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/groups/{group_id}/chats/{kind}/{subject_id}/messages/{message_id}/reactions/{reaction}:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/ChatKind"
+      - $ref: "#/components/parameters/ChatSubjectId"
+      - $ref: "#/components/parameters/ChatMessageId"
+      - $ref: "#/components/parameters/ChatReactionKey"
+    put:
+      operationId: chatReactionAdd
+      x-opendong-status: planned
+      tags: [chat]
+      summary: Add one reaction of the caller
+      description: |
+        Needs the posting right. At most 3 keys per user and message. A present one answers 200
+        without change. Errors: 400 `invalid_reaction`; 403 `chat_read_only`; 409
+        `message_deleted`, `sender_deleted`, `limit_reached`.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: The message.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChatMessage" }
+        "400": { $ref: "#/components/responses/BadInput" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/ChatForbidden" }
+        "404": { $ref: "#/components/responses/ChatNotFound" }
+        "409": { $ref: "#/components/responses/ChatConflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      operationId: chatReactionRemove
+      x-opendong-status: planned
+      tags: [chat]
+      summary: Remove one reaction of the caller
+      description: |
+        Needs the posting right. An absent one answers 200 without change, also on a message of
+        a deleted account. A tombstone answers 409 `message_deleted`.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: The message.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChatMessage" }
+        "400": { $ref: "#/components/responses/BadInput" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/ChatForbidden" }
+        "404": { $ref: "#/components/responses/ChatNotFound" }
+        "409": { $ref: "#/components/responses/ChatConflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/groups/{group_id}/chats/{kind}/{subject_id}/pin:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/ChatKind"
+      - $ref: "#/components/parameters/ChatSubjectId"
+    put:
+      operationId: chatPinSet
+      x-opendong-status: planned
+      tags: [chat]
+      summary: Pin a message, replacing the previous pin
+      description: |
+        Moderators only (403 `not_admin`); a draft or cancelled event is 403 `chat_read_only`.
+        409 `already_pinned` if it is the pin, `message_deleted` for a tombstone.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [message_id]
+              properties:
+                message_id: { type: string, format: uuid }
+      responses:
+        "200":
+          description: The conversation state.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChatState" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/ChatForbidden" }
+        "404": { $ref: "#/components/responses/ChatNotFound" }
+        "409": { $ref: "#/components/responses/ChatConflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      operationId: chatPinClear
+      x-opendong-status: planned
+      tags: [chat]
+      summary: Remove the pin
+      description: Same rights as setting it. No pin answers 200 without change.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: The conversation state.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChatState" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/ChatForbidden" }
+        "404": { $ref: "#/components/responses/ChatNotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/groups/{group_id}/chats/{kind}/{subject_id}/read:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/ChatKind"
+      - $ref: "#/components/parameters/ChatSubjectId"
+    put:
+      operationId: chatReadSet
+      x-opendong-status: planned
+      tags: [chat]
+      summary: Move the caller's read position forward
+      description: |
+        Stores the greater of the stored value and min(`last_read_seq`, the conversation's
+        `last_seq`). Any reader. 120 per minute per user and conversation.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [last_read_seq]
+              properties:
+                last_read_seq: { type: integer, format: int64, minimum: 0 }
+      responses:
+        "200":
+          description: The read state.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChatReadState" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/ChatNotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/groups/{group_id}/chats/{kind}/{subject_id}/changes:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/ChatKind"
+      - $ref: "#/components/parameters/ChatSubjectId"
+    get:
+      operationId: chatChangesList
+      x-opendong-status: planned
+      tags: [chat]
+      summary: Catch-up, the current state of everything changed after a `rev`
+      description: |
+        Items with `rev` greater than `after`, ascending by `rev`. `next_rev` is the last item's
+        `rev` when `has_more`, else the head. A head lower than `after` means the server was
+        restored: drop the cache.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: after
+          in: query
+          required: true
+          schema: { type: integer, format: int64, minimum: 0 }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 200, default: 100 }
+      responses:
+        "200":
+          description: One page of changes.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChatChangePage" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/ChatNotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/groups/{group_id}/chats/{kind}/{subject_id}/members:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/ChatKind"
+      - $ref: "#/components/parameters/ChatSubjectId"
+    get:
+      operationId: chatMembersList
+      x-opendong-status: planned
+      tags: [chat]
+      summary: Users who can read the conversation now (mention picker)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Readers, ordered by `user_id`.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ChatMember" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/ChatNotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/chat/ws-ticket:
+    post:
+      operationId: chatWsTicket
+      x-opendong-status: planned
+      tags: [chat]
+      summary: One-time ticket to authenticate the chat WebSocket
+      description: |
+        Single use, 30 seconds, stored hashed, bound to the user and session. Sent in the first
+        frame of `/v1/chat/ws`, never in a URL (contract/chat-ws.md). 10 per minute per user.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "201":
+          description: Ticket.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ticket, expires_in]
+                properties:
+                  ticket: { type: string, pattern: "^odw1_[A-Za-z0-9_-]{43}$" }
+                  expires_in: { type: integer, const: 30 }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
 components:
   parameters:
+    ChatKind:
+      name: kind
+      in: path
+      required: true
+      description: Kind of conversation. Only `event` exists; any other value answers 404.
+      schema: { type: string, minLength: 1, maxLength: 32 }
+    ChatSubjectId:
+      name: subject_id
+      in: path
+      required: true
+      description: For `event`, the event id.
+      schema: { type: string, format: uuid }
+    ChatMessageId:
+      name: message_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    ChatReactionKey:
+      name: reaction
+      in: path
+      required: true
+      description: A key of reaction set 1 (schema `ChatReactionName`); any other answers 400 `invalid_reaction`.
+      schema: { type: string, minLength: 1, maxLength: 32 }
     DueId:
       name: due_id
       in: path
@@ -2734,6 +3201,10 @@ components:
             not_editable, limit_reached, not_found, unsupported_image, too_large,
             invalid_cursor).
             Push codes (since 0.5.0): push_disabled, invalid_push_endpoint (plus rate_limited).
+            Chat codes (planned, ADR-0010): invalid_message, invalid_mention, invalid_reaction,
+            chat_read_only, not_message_editor, sender_deleted, message_deleted,
+            edit_window_closed, client_msg_id_conflict, already_pinned (plus not_found,
+            not_admin, limit_reached, rate_limited, unavailable).
             Clients treat a code they do not know as a general failure.
           examples: [invalid_credentials]
     PushStatus:
@@ -3568,6 +4039,280 @@ components:
           description: Since 0.4.0. Personal debts of the user, without the other person.
           type: array
           items: { $ref: "#/components/schemas/ExportDebt" }
+        chat_messages:
+          description: Added with the chat (ADR-0010, planned). The user's own messages, also from left groups.
+          type: array
+          items: { $ref: "#/components/schemas/ExportChatMessage" }
+
+    # ---- chat (ADR-0010). Positions and revisions are per conversation. ----
+    ChatReactionName:
+      description: Reaction set version 1. Clients ignore a key they do not know.
+      type: string
+      enum: [thumbs_up, thumbs_down, heart, joy, wow, sad, angry, party, pray, clap, fire, check]
+    ChatSender:
+      type: object
+      required: [user_id, name, deleted]
+      properties:
+        user_id:
+          type: [string, "null"]
+          format: uuid
+          description: Null when the account was deleted.
+        name:
+          type: string
+          description: Current display name, or for a deleted account the name it had at deletion.
+        deleted: { type: boolean }
+    ChatMentionInput:
+      type: object
+      additionalProperties: false
+      required: [user_id, offset, length]
+      properties:
+        user_id: { type: string, format: uuid }
+        offset: { type: integer, minimum: 0, description: Unicode code points into the body as sent. }
+        length: { type: integer, minimum: 2, maximum: 65, description: 'Code points; the range starts with "@".' }
+    ChatMention:
+      type: object
+      required: [user_id, offset, length]
+      properties:
+        user_id: { type: [string, "null"], format: uuid, description: Null for a deleted account. }
+        offset: { type: integer, minimum: 0, description: Code points into the stored body. }
+        length: { type: integer, minimum: 2, maximum: 65 }
+    ChatReplyPreview:
+      type: object
+      description: Computed at read time, never stored.
+      required: [message_id, seq, state, sender, excerpt]
+      properties:
+        message_id: { type: string, format: uuid }
+        seq: { type: integer, format: int64, minimum: 1 }
+        state: { type: string, enum: [visible, deleted, hidden] }
+        sender:
+          description: Null when `state` is `hidden`.
+          oneOf:
+            - { $ref: "#/components/schemas/ChatSender" }
+            - { type: "null" }
+        excerpt:
+          type: [string, "null"]
+          maxLength: 120
+          description: First 120 code points of the current body; null unless `visible`.
+    ChatReaction:
+      type: object
+      required: [reaction, count, user_ids]
+      properties:
+        reaction: { $ref: "#/components/schemas/ChatReactionName" }
+        count: { type: integer, minimum: 1 }
+        user_ids:
+          type: array
+          description: Without deleted accounts, so it can be shorter than `count`.
+          items: { type: string, format: uuid }
+    ChatMessage:
+      type: object
+      required: [id, seq, rev, client_msg_id, sender, body, mentions, reply_to, reactions, attachment, created_at, edited_at, deleted_at, deleted_by]
+      properties:
+        id: { type: string, format: uuid }
+        seq: { type: integer, format: int64, minimum: 1, description: Position; never changes. }
+        rev: { type: integer, format: int64, minimum: 1, description: Revision of the last change. }
+        client_msg_id: { type: string, format: uuid }
+        sender: { $ref: "#/components/schemas/ChatSender" }
+        body:
+          type: [string, "null"]
+          maxLength: 4000
+          description: Null exactly for a deleted message (tombstone).
+        mentions:
+          type: array
+          maxItems: 20
+          items: { $ref: "#/components/schemas/ChatMention" }
+        reply_to:
+          oneOf:
+            - { $ref: "#/components/schemas/ChatReplyPreview" }
+            - { type: "null" }
+        reactions:
+          type: array
+          maxItems: 12
+          description: In the order of the reaction set.
+          items: { $ref: "#/components/schemas/ChatReaction" }
+        attachment:
+          type: "null"
+          description: Reserved for one image per message (phase 2). Always null now.
+        created_at: { type: string, format: date-time }
+        edited_at: { type: [string, "null"], format: date-time }
+        deleted_at: { type: [string, "null"], format: date-time }
+        deleted_by:
+          oneOf:
+            - { type: string, enum: [self, moderator] }
+            - { type: "null" }
+    ChatPin:
+      type: object
+      required: [message, pinned_at, pinned_by_user_id]
+      properties:
+        message: { $ref: "#/components/schemas/ChatMessage" }
+        pinned_at: { type: string, format: date-time }
+        pinned_by_user_id: { type: [string, "null"], format: uuid, description: Null for a deleted account. }
+    ChatReadState:
+      type: object
+      required: [my_read_seq, others_read_seq, unread]
+      properties:
+        my_read_seq: { type: integer, format: int64, minimum: 0 }
+        others_read_seq: { type: integer, format: int64, minimum: 0, description: Highest read position of any other user. }
+        unread: { type: integer, minimum: 0 }
+    ChatState:
+      type: object
+      required: [kind, subject_id, rev, last_seq, my_read_seq, others_read_seq, unread, can_post, can_moderate, read_only_reason, pin, reaction_set]
+      properties:
+        kind: { type: string }
+        subject_id: { type: string, format: uuid }
+        rev: { type: integer, format: int64, minimum: 0 }
+        last_seq: { type: integer, format: int64, minimum: 0 }
+        my_read_seq: { type: integer, format: int64, minimum: 0 }
+        others_read_seq: { type: integer, format: int64, minimum: 0 }
+        unread:
+          type: integer
+          minimum: 0
+          description: Messages after `my_read_seq` that are not the caller's, not deleted and not hidden by the caller.
+        can_post: { type: boolean }
+        can_moderate: { type: boolean }
+        read_only_reason:
+          oneOf:
+            - { type: string, enum: [draft, cancelled, not_attending] }
+            - { type: "null" }
+        pin:
+          description: Null when nothing is pinned or the caller hid the pinned message.
+          oneOf:
+            - { $ref: "#/components/schemas/ChatPin" }
+            - { type: "null" }
+        reaction_set: { type: integer, const: 1 }
+    ChatSummary:
+      type: object
+      required: [kind, subject_id, rev, last_seq, unread, last_message]
+      properties:
+        kind: { type: string }
+        subject_id: { type: string, format: uuid }
+        rev: { type: integer, format: int64, minimum: 0 }
+        last_seq: { type: integer, format: int64, minimum: 0 }
+        unread: { type: integer, minimum: 0 }
+        last_message:
+          description: The newest message the caller has not hidden.
+          oneOf:
+            - { $ref: "#/components/schemas/ChatMessage" }
+            - { type: "null" }
+    ChatMember:
+      type: object
+      required: [user_id, name, can_post]
+      properties:
+        user_id: { type: string, format: uuid }
+        name: { type: string }
+        can_post: { type: boolean }
+    ChatMessagePage:
+      type: object
+      required: [messages, has_more, rev]
+      properties:
+        messages:
+          type: array
+          maxItems: 100
+          items: { $ref: "#/components/schemas/ChatMessage" }
+        has_more: { type: boolean, description: Older messages exist. }
+        rev: { type: integer, format: int64, minimum: 0, description: Head revision at the time of the read. }
+    ChatChange:
+      oneOf:
+        - { $ref: "#/components/schemas/ChatMessageChange" }
+        - { $ref: "#/components/schemas/ChatHiddenChange" }
+        - { $ref: "#/components/schemas/ChatPinChange" }
+        - { $ref: "#/components/schemas/ChatSenderDeletedChange" }
+    ChatMessageChange:
+      type: object
+      required: [type, rev, message]
+      properties:
+        type: { type: string, const: message }
+        rev: { type: integer, format: int64, minimum: 1 }
+        message: { $ref: "#/components/schemas/ChatMessage" }
+    ChatHiddenChange:
+      type: object
+      description: The caller's own delete for me.
+      required: [type, rev, message_id, seq]
+      properties:
+        type: { type: string, const: hidden }
+        rev: { type: integer, format: int64, minimum: 1 }
+        message_id: { type: string, format: uuid }
+        seq: { type: integer, format: int64, minimum: 1 }
+    ChatPinChange:
+      type: object
+      required: [type, rev, pin]
+      properties:
+        type: { type: string, const: pin }
+        rev: { type: integer, format: int64, minimum: 1 }
+        pin:
+          oneOf:
+            - { $ref: "#/components/schemas/ChatPin" }
+            - { type: "null" }
+    ChatSenderDeletedChange:
+      type: object
+      description: An account that sent messages here was deleted.
+      required: [type, rev, user_id, name]
+      properties:
+        type: { type: string, const: sender_deleted }
+        rev: { type: integer, format: int64, minimum: 1 }
+        user_id: { type: string, format: uuid, description: To match cached messages. }
+        name: { type: string }
+    ChatChangePage:
+      type: object
+      required: [changes, rev, next_rev, has_more, my_read_seq, others_read_seq]
+      properties:
+        changes:
+          type: array
+          maxItems: 200
+          items: { $ref: "#/components/schemas/ChatChange" }
+        rev: { type: integer, format: int64, minimum: 0, description: Head revision. }
+        next_rev: { type: integer, format: int64, minimum: 0, description: Pass as `after` next time. }
+        has_more: { type: boolean }
+        my_read_seq: { type: integer, format: int64, minimum: 0 }
+        others_read_seq: { type: integer, format: int64, minimum: 0 }
+      examples:
+        - changes:
+            - { type: pin, rev: 62, pin: null }
+          rev: 62
+          next_rev: 62
+          has_more: false
+          my_read_seq: 40
+          others_read_seq: 41
+    ChatBodyInput:
+      description: |
+        1 to 4000 code points after CRLF to LF, NFC and trimming. No control characters except LF
+        and no bidirectional controls; ZWNJ and ZWJ are allowed (400 `invalid_message`).
+      type: string
+      minLength: 1
+      maxLength: 16000
+    ChatSendInput:
+      type: object
+      additionalProperties: false
+      required: [client_msg_id, body]
+      properties:
+        client_msg_id: { type: string, format: uuid }
+        body: { $ref: "#/components/schemas/ChatBodyInput" }
+        reply_to_id: { type: [string, "null"], format: uuid }
+        mentions:
+          type: array
+          maxItems: 20
+          default: []
+          items: { $ref: "#/components/schemas/ChatMentionInput" }
+    ChatEditInput:
+      type: object
+      additionalProperties: false
+      required: [body, mentions]
+      properties:
+        body: { $ref: "#/components/schemas/ChatBodyInput" }
+        mentions:
+          type: array
+          maxItems: 20
+          items: { $ref: "#/components/schemas/ChatMentionInput" }
+    ExportChatMessage:
+      type: object
+      required: [group_id, kind, subject_id, body, created_at, edited_at, deleted_at]
+      properties:
+        group_id: { type: string, format: uuid }
+        kind: { type: string }
+        subject_id: { type: string, format: uuid }
+        body: { type: [string, "null"] }
+        created_at: { type: string, format: date-time }
+        edited_at: { type: [string, "null"], format: date-time }
+        deleted_at: { type: [string, "null"], format: date-time }
 
     # ---- ledger (ADR-0007). Balance: positive = the group owes this person. ----
     SignedToman:
@@ -3869,6 +4614,25 @@ components:
         decided_at: { type: [string, "null"], format: date-time }
 
   responses:
+    ChatNotFound:
+      description: |
+        `not_found`: no such group, kind, subject or message, the caller is not an active member,
+        or may not read the conversation (ADR-0010). All answer identically; never 403.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    ChatForbidden:
+      description: "`chat_read_only`, `not_message_editor` or `not_admin`: the caller reads the conversation but may not do this."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: chat_read_only }
+    ChatConflict:
+      description: "`sender_deleted`, `message_deleted`, `edit_window_closed`, `client_msg_id_conflict`, `already_pinned` or `limit_reached`."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: sender_deleted }
     LedgerConflict:
       description: A ledger rule refused the request; `error` is a code of ADR-0007.
       content:
