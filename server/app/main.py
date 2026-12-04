@@ -15,7 +15,8 @@ from sqlalchemy import text
 from app.auth import routes as auth_routes
 from app.auth.setup import build_auth
 from app.chat import routes as chat_routes
-from app.chat.publisher import NullPublisher
+from app.chat.gateway import ChatGateway
+from app.chat.redis_publisher import RedisChatPublisher
 from app.chat.service import ChatService
 from app.chat_host import ChatRateLimits, HostChatIdentity
 from app.db import make_engine, make_sessionmaker
@@ -81,6 +82,7 @@ def create_app(
         sweeper = None
         sender = None
         sending = None
+        gateway = None
         try:
             app.state.auth, created_redis = build_auth(
                 settings,
@@ -117,13 +119,21 @@ def create_app(
                 deletes,
                 decoder,
             )
-            # The publisher is the plug of the realtime gateway; this one publishes nothing.
+            # Realtime: the publisher writes to the Redis of the API, the gateway of this process
+            # reads it. Both share the identity, so access is the same as over HTTP.
+            chat_redis = app.state.auth.limiter.redis
+            chat_identity = HostChatIdentity(app.state.auth)
+            chat_publisher = RedisChatPublisher(chat_redis, chat_identity)
             app.state.chat = ChatService(
-                HostChatIdentity(app.state.auth),
+                chat_identity,
                 {"event": EventChatAccess()},
                 ChatRateLimits(app.state.auth.limiter),
-                NullPublisher(),
+                chat_publisher,
             )
+            app.state.auth.revocations = chat_publisher
+            gateway = ChatGateway(chat_redis, chat_identity, app.state.chat.access)
+            app.state.chat_gateway = gateway
+            await gateway.start()
             sweeper = asyncio.create_task(
                 deletes.run(settings.object_sweep_interval_seconds), name="object-sweeper"
             )
@@ -144,6 +154,8 @@ def create_app(
                 await asyncio.wait(tasks)
             if sender is not None:
                 await sender.aclose()
+            if gateway is not None:
+                await gateway.stop()
             if created_redis is not None:
                 await created_redis.aclose()
             await engine.dispose()
@@ -168,6 +180,7 @@ def create_app(
     app.include_router(expense_routes.router)
     app.include_router(ledger_routes.router)
     app.include_router(chat_routes.router)
+    app.include_router(chat_routes.ws_router)
 
     # Wrap the complete stack so the headers also reach responses that Starlette's
     # ServerErrorMiddleware builds for unhandled exceptions (add_middleware would sit inside it).

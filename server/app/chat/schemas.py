@@ -191,6 +191,11 @@ class ChatChangePageOut(BaseModel):
     others_read_seq: int
 
 
+class ChatWsTicketOut(BaseModel):
+    ticket: Annotated[str, Field(pattern=r"^odw1_[A-Za-z0-9_-]{43}$")]
+    expires_in: Literal[30]
+
+
 class ExportChatMessageOut(BaseModel):
     group_id: uuid.UUID
     kind: str

@@ -1,8 +1,10 @@
-"""Publishing of committed changes. The gateway of the realtime task plugs in here.
+"""Publishing of committed changes (ADR-0010, "Realtime"; contract/chat-ws.md, section 7).
 
 The service calls ``publish`` after the transaction of a change has committed, with the
-``(rev, type, message_id)`` rows that the database function returned. This phase ships the
-interface and a no-op implementation: no WebSocket and no Redis code.
+``(rev, type, message_id)`` rows that the database function returned and the user who made the
+change (``actor``: ``chat_publish_view`` is read as that user, and a ``hidden`` item is private to
+them). ``NullPublisher`` publishes nothing; ``RedisChatPublisher`` (``redis_publisher.py``) feeds
+the gateway.
 """
 
 import uuid
@@ -30,7 +32,9 @@ class Change:
 
 
 class ChatPublisher(Protocol):
-    async def publish(self, ref: ConversationRef, changes: Sequence[Change]) -> None: ...
+    async def publish(
+        self, ref: ConversationRef, changes: Sequence[Change], actor: uuid.UUID
+    ) -> None: ...
 
     async def sessions_revoked(self, user_id: uuid.UUID, session_ids: Sequence[uuid.UUID]) -> None:
         """A logout, revocation, password change or account deletion ended these sessions."""
@@ -38,7 +42,9 @@ class ChatPublisher(Protocol):
 
 
 class NullPublisher:
-    async def publish(self, ref: ConversationRef, changes: Sequence[Change]) -> None:
+    async def publish(
+        self, ref: ConversationRef, changes: Sequence[Change], actor: uuid.UUID
+    ) -> None:
         return None
 
     async def sessions_revoked(self, user_id: uuid.UUID, session_ids: Sequence[uuid.UUID]) -> None:
