@@ -1294,6 +1294,70 @@ paths:
         "403": { $ref: "#/components/responses/NotAdmin" }
         "404": { $ref: "#/components/responses/EventNotFound" }
         "409": { $ref: "#/components/responses/InvalidTransition" }
+  /v1/groups/{group_id}/events/{event_id}/cover:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/EventId"
+    put:
+      operationId: eventCoverSet
+      tags: [events]
+      x-opendong-since: "0.5.1"
+      summary: Set or replace the cover image (organizer or admin who can see the event)
+      description: |
+        One JPEG, PNG or WebP, at most 5 MiB, detected from the content. The server re-encodes
+        to JPEG (longer side at most 2048 px, all metadata incl. EXIF/GPS removed), stores it
+        under a random key and deletes the old image. Any status but `cancelled` (409
+        `not_editable`), also finalized. Others who see the event get 403 `not_admin`, who
+        does not see it 404. Uploads count with those of receipts, 30 per user per hour (429).
+        `updated_at` of the event does not change.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        "200":
+          description: Stored; the event.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EventDetail" }
+        "400": { $ref: "#/components/responses/BadInput" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/NotAdmin" }
+        "404": { $ref: "#/components/responses/EventNotFound" }
+        "409": { $ref: "#/components/responses/NotEditable" }
+        "413":
+          description: "`too_large`: more than 5 MiB."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      operationId: eventCoverDelete
+      tags: [events]
+      x-opendong-since: "0.5.1"
+      summary: Remove the cover image (organizer or admin who can see the event)
+      description: |
+        Also 200 when there was no cover. Every status, also `cancelled`. Others who see the
+        event get 403 `not_admin`, who does not see it 404.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: The event without a cover.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EventDetail" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/NotAdmin" }
+        "404": { $ref: "#/components/responses/EventNotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
   /v1/groups/{group_id}/events/{event_id}/publish:
     parameters:
       - $ref: "#/components/parameters/GroupId"
@@ -3012,8 +3076,10 @@ components:
     EventCapabilities:
       type: object
       description: What the caller may do now, so the app need not repeat the rules. Never a security check; the server enforces every rule again.
-      required: [can_manage, can_edit, can_publish, can_cancel, can_finalize, can_delete, can_reopen]
+      required: [can_manage, can_edit, can_publish, can_cancel, can_finalize, can_delete, can_reopen, can_edit_cover, can_remove_cover]
       properties:
+        can_edit_cover: { type: boolean, description: "`can_manage` and status not cancelled; since 0.5.1." }
+        can_remove_cover: { type: boolean, description: "`can_manage`, in every status; since 0.5.1." }
         can_reopen: { type: boolean, description: "`can_manage` and status finalized; since 0.4.0. The reopen can still be refused (409)." }
         can_manage:
           type: boolean
@@ -3025,7 +3091,7 @@ components:
         can_delete: { type: boolean, description: "`can_manage` and status draft." }
     EventSummary:
       type: object
-      required: [id, name, status, phase, start_date, end_date, start_time, location_label, organizer_person_id, attendee_count, guest_count, i_am_attending]
+      required: [id, name, status, phase, start_date, end_date, start_time, location_label, organizer_person_id, attendee_count, guest_count, i_am_attending, cover_url, expense_total, weight_total_permille, attendee_preview, my_net]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
@@ -3039,6 +3105,41 @@ components:
         attendee_count: { type: integer, description: Attending group persons, not guests. }
         guest_count: { type: integer }
         i_am_attending: { type: boolean }
+        cover_url:
+          type: [string, "null"]
+          description: Short-lived signed GET URL of the cover image, as for receipts; null without one. Since 0.5.1.
+        expense_total:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Toman, the live expenses of the event. Since 0.5.1.
+        weight_total_permille:
+          type: integer
+          minimum: 0
+          description: Weights of attendees and guests together, the effective ones (frozen once finalized). Since 0.5.1.
+        attendee_preview:
+          type: array
+          maxItems: 4
+          items: { $ref: "#/components/schemas/EventAttendeePreview" }
+          description: The first attendees, in the order of `EventDetail.attendees`. Since 0.5.1.
+        my_net:
+          type: [integer, "null"]
+          format: int64
+          description: |
+            Finalized or settled only: what the caller paid minus what the caller was charged
+            for this event, from the stored finalize result. Null in every other status and
+            when the caller is no payer, bearer or sponsor of it. Since 0.5.1.
+    EventAttendeePreview:
+      type: object
+      required: [person_id, display_name, avatar_url]
+      properties:
+        person_id: { type: string, format: uuid }
+        display_name:
+          type: [string, "null"]
+          description: Null only for a member whose account was deleted or who left.
+        avatar_url:
+          type: [string, "null"]
+          description: Short-lived signed GET URL; null without a photo and for a dependent.
     EventDetail:
       allOf:
         - { $ref: "#/components/schemas/EventSummary" }

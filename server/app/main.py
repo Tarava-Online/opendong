@@ -17,6 +17,7 @@ from app.auth.setup import build_auth
 from app.db import make_engine, make_sessionmaker
 from app.errors import install_error_handlers
 from app.events import routes as event_routes
+from app.events.covers import EventCoverService
 from app.events.lifecycle import Clock, system_clock
 from app.events.service import EventService
 from app.expenses import routes as expense_routes
@@ -98,6 +99,9 @@ def create_app(
             deletes = ObjectDeleteQueue(sessionmaker, app.state.auth.store)
             decoder = ImageDecoder()  # one bound for avatars and receipts together
             app.state.expenses = ExpenseService(app.state.auth, deletes, decoder)
+            app.state.event_covers = EventCoverService(
+                app.state.auth, app.state.events, deletes, decoder
+            )
             app.state.transfer_receipts = TransferReceiptService(
                 app.state.auth, app.state.fund, deletes, decoder
             )

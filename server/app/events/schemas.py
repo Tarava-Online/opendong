@@ -145,6 +145,14 @@ class EventCapabilitiesOut(BaseModel):
     can_finalize: bool
     can_delete: bool
     can_reopen: bool
+    can_edit_cover: bool
+    can_remove_cover: bool
+
+
+class EventAttendeePreviewOut(BaseModel):
+    person_id: uuid.UUID
+    display_name: str | None
+    avatar_url: str | None
 
 
 class EventSummaryOut(BaseModel):
@@ -160,6 +168,11 @@ class EventSummaryOut(BaseModel):
     attendee_count: int
     guest_count: int
     i_am_attending: bool
+    cover_url: str | None
+    expense_total: int
+    weight_total_permille: int
+    attendee_preview: list[EventAttendeePreviewOut]
+    my_net: int | None
 
     @model_validator(mode="before")
     @classmethod

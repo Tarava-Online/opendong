@@ -78,6 +78,10 @@ async def _setup_roles(admin_url: str, owner_pw: str, app_pw: str) -> None:
 
 
 RESET_STATEMENTS = [
+    # 0017_event_cover
+    "DROP TABLE IF EXISTS event_covers CASCADE",
+    "DROP FUNCTION IF EXISTS event_covers_queue_object()",
+    "DROP FUNCTION IF EXISTS app_event_cards(uuid[])",
     # 0016_push
     "DROP TABLE IF EXISTS push_outbox, push_subscriptions CASCADE",
     "DROP FUNCTION IF EXISTS push_subscribe(uuid, text, text, text)",
@@ -278,12 +282,13 @@ async def wipe(admin_url: str, statement: str) -> None:
 def no_receipts(db_env: DbEnv) -> None:
     """For tests that downgrade: 0009 refuses while a receipt exists, 0010 while the ledger
     has a row, 0011 while the fund has one, 0012 while there is a debt and 0015 while a
-    transfer has a receipt, and earlier tests leave some."""
+    transfer has a receipt, 0017 while an event has a cover, and earlier tests leave some."""
     asyncio.run(
         wipe(
             db_env.admin_url,
             "TRUNCATE expense_receipts, event_guest_dues, ledger_lines, ledger_entries, "
-            "ledger_transfers, fund_custodian_offers, ledger_debts, transfer_receipts",
+            "ledger_transfers, fund_custodian_offers, ledger_debts, transfer_receipts, "
+            "event_covers",
         )
     )
 

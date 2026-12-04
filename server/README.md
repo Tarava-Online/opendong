@@ -167,6 +167,12 @@ runs through `app.db.user_session`, which sets only `app.user_id`.
   `receipts/<random uuid>.jpg` and listed in `expense_receipts` (migration
   `0009_expense_receipts`). At most 5 per expense, and 30 uploads per user per hour. Their
   `url` is a presigned GET URL valid for 300 seconds.
+- The cover image of an event (`PUT` and `DELETE` under `.../events/{event_id}/cover`,
+  [ADR-0005](../docs/adr/0005-events-attendance-lifecycle.md)) takes the same image rules and
+  shares the upload limit. It is stored as `event-covers/<random uuid>.jpg` and listed in
+  `event_covers` (migration `0017_event_cover`), one per event. A cancelled event takes no new
+  cover, but the one it has can be removed. A database trigger queues the
+  key of every deleted row, also when the row goes with its event.
 - Replacing or removing a photo, and deleting the account, queue the old key in
   `pending_object_deletes` in the same transaction, then delete the object right after the
   commit. Removing a receipt, or deleting its expense, does the same; there a database trigger
@@ -177,7 +183,9 @@ runs through `app.db.user_session`, which sets only `app.user_id`.
   503.
 - A process that is killed between storing an object and committing the upload can still leave
   an orphan. To find one, compare the `avatars/` listing of the bucket with `users.avatar_key`,
-  and the `receipts/` listing with `expense_receipts.object_key`. A key still in
+  the `receipts/` listing with `expense_receipts.object_key`, the `transfer-receipts/` listing
+  with `transfer_receipts.object_key` and the `event-covers/` listing with
+  `event_covers.object_key`. A key still in
   `pending_object_deletes` is not an orphan: the sweeper will delete it. Take the listing
   first and query afterwards, and leave very new objects alone, because an upload stores its
   object before it commits its row. Query as `opendong_owner` or a superuser: row-level

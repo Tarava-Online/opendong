@@ -43,4 +43,6 @@ def capabilities(
         "can_delete": manages and status == "draft",
         # The database may still refuse: someone left, or a guest due is marked received.
         "can_reopen": manages and status == "finalized",
+        "can_edit_cover": manages and status != "cancelled",
+        "can_remove_cover": manages,
     }

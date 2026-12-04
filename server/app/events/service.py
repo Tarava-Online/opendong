@@ -16,7 +16,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.service import AuthService, clean_display_name
+from app.auth.service import AVATAR_URL_TTL_SECONDS, AuthService, clean_display_name
 from app.db import tenant_session
 from app.errors import ApiError
 from app.events.lifecycle import EDITABLE, Clock, capabilities, phase_of, system_clock, today
@@ -36,6 +36,7 @@ from app.events.validation import (
     decode_cursor,
     encode_cursor,
 )
+from app.expenses.service import RECEIPT_URL_TTL_SECONDS
 from app.groups.membership import Roster, locked_roster, not_found, read_roster
 from app.groups.service import Membership, invalid_person, limit_reached, not_admin
 from app.ledger import dong
@@ -47,6 +48,7 @@ logger = logging.getLogger("opendong.events")
 EVENT_CREATE_PER_USER = (30, 3600)
 MAX_OPEN_EVENTS_PER_GROUP = 500
 MAX_GUESTS_PER_EVENT = 50
+COVER_PREFIX = "event-covers/"  # the form of the key is a CHECK of migration 0017
 
 _EVENT = text("SELECT * FROM events WHERE group_id = :g AND id = :e")
 # Holds off parallel writes while the several reads of one event run.
@@ -80,6 +82,21 @@ _LIST = text(
     "SELECT id FROM page ORDER BY start_date DESC, id LIMIT :size)) c ON c.event_id = page.id "
     "ORDER BY page.start_date DESC, page.id"
 )
+
+# The fields of a whole page from one call, which judges visibility once per event (migration
+# 0017). It takes 100 ids, as many as the largest page.
+_CARDS = text(
+    "SELECT event_id, cover_object_key, expense_total, weight_total_permille, "
+    "attendee_preview, my_net FROM app_event_cards(CAST(:ids AS uuid[]))"
+)
+_PROFILES = text("SELECT person_id, display_name, avatar_key FROM group_member_profiles()")
+_NO_CARD: dict[str, Any] = {
+    "cover_url": None,
+    "expense_total": 0,
+    "weight_total_permille": 0,
+    "attendee_preview": [],
+    "my_net": None,
+}
 
 _ATTENDEES = text(
     "SELECT a.id, a.person_id, p.kind, p.display_name, "
@@ -195,6 +212,13 @@ class OpenEvent:
         if self.status not in EDITABLE:
             raise ApiError(409, "not_editable")
 
+    def require_cover_editor(self) -> None:
+        """A cover is set in every status but cancelled, also after finalize. Removing one
+        needs only ``require_manager``."""
+        self.require_manager()
+        if self.status == "cancelled":
+            raise ApiError(409, "not_editable")
+
     def require_status(self, *allowed: str) -> None:
         self.require_manager()
         if self.status not in allowed:
@@ -288,6 +312,46 @@ class EventService:
                 raise not_found()
             yield OpenEvent(s, roster, row)
 
+    def visible_event(self, member: Membership, event_id: uuid.UUID, *, write: bool = True):
+        """The transaction of an event the caller sees (404 otherwise), for covers.py."""
+        return self._event(member, event_id, write=write)
+
+    async def read_detail(self, event: OpenEvent) -> dict[str, Any]:
+        return await self._detail(event.s, event.roster, event.id)
+
+    async def _cards(
+        self, s: AsyncSession, event_ids: list[uuid.UUID]
+    ) -> dict[uuid.UUID, dict[str, Any]]:
+        """Cover, sums, first attendees and own result of each visible event: two statements
+        for any number of events."""
+        rows = (await s.execute(_CARDS, {"ids": event_ids})).mappings().all()
+        profiles = {row.person_id: row for row in (await s.execute(_PROFILES)).all()}
+        store = self.auth.store
+
+        def person(entry: dict[str, Any]) -> dict[str, Any]:
+            person_id = uuid.UUID(entry["person_id"])
+            name, url = entry["display_name"], None
+            if entry["kind"] == "member":
+                # As in _attendees: a member's name and photo live on the account.
+                profile = profiles.get(person_id)
+                name = None if profile is None else profile.display_name
+                if profile is not None and profile.avatar_key:
+                    url = store.presigned_get_url(profile.avatar_key, AVATAR_URL_TTL_SECONDS)
+            return {"person_id": person_id, "display_name": name, "avatar_url": url}
+
+        return {
+            row["event_id"]: {
+                "cover_url": None
+                if row["cover_object_key"] is None
+                else store.presigned_get_url(row["cover_object_key"], RECEIPT_URL_TTL_SECONDS),
+                "expense_total": row["expense_total"],
+                "weight_total_permille": row["weight_total_permille"],
+                "attendee_preview": [person(entry) for entry in row["attendee_preview"]],
+                "my_net": row["my_net"],
+            }
+            for row in rows
+        }
+
     async def _names(self, s: AsyncSession) -> dict[uuid.UUID, str | None]:
         """Names of the active members; ``None`` for a deleted account."""
         rows = await s.execute(text("SELECT person_id, display_name FROM group_member_profiles()"))
@@ -325,8 +389,10 @@ class EventService:
         attendees = await self._attendees(s, event_id)
         guests = await self._guests(s, event_id)
         on = today(self.clock)
+        cards = await self._cards(s, [event_id])
         return {
             **row,
+            **cards.get(event_id, _NO_CARD),
             "phase": phase_of(row["status"], row["start_date"], row["end_date"], on),
             "attendee_count": len(attendees),
             "guest_count": len(guests),
@@ -370,8 +436,14 @@ class EventService:
                 .mappings()
                 .all()
             )
+            cards = await self._cards(s, [r["id"] for r in rows[:limit]])
         page = [
-            {**r, "phase": phase_of(r["status"], r["start_date"], r["end_date"], on)}
+            {
+                **r,
+                # No card: the event went out of sight between the two statements.
+                **cards.get(r["id"], _NO_CARD),
+                "phase": phase_of(r["status"], r["start_date"], r["end_date"], on),
+            }
             for r in rows[:limit]
         ]
         more = len(rows) > limit

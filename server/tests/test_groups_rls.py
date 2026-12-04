@@ -14,6 +14,7 @@ from tests.conftest import DbEnv, admin_query, wipe
 Sm = async_sessionmaker[AsyncSession]
 TABLES = ("groups", "group_people", "group_invites")
 FUNCTIONS = [
+    "app_event_cards",  # 0017_event_cover
     "app_is_group_member",
     "group_create",
     "group_member_profiles",
@@ -325,5 +326,6 @@ async def test_security_definer_functions(db_env: DbEnv) -> None:
         "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
         "WHERE n.nspname = 'public' AND p.prosecdef",
     )
-    # 0002, 0003, 0005, 0007, 0008, 0010, 0011, 0012, 0013, 0015 and 0016
+    # 0002, 0003, 0005, 0007, 0008, 0010, 0011, 0012, 0013, 0015 and 0016; that of 0017 is
+    # in FUNCTIONS.
     assert total == len(FUNCTIONS) + 4 + 3 + 2 + 3 + 8 + 6 + 12 + 4 + 7 + 2 + 9

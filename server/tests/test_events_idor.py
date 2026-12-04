@@ -29,6 +29,9 @@ ROUTES: dict[str, tuple[str, str, object]] = {
     ),
     "eventGuestUpdate": ("PATCH", "/guests/{guest}", {"weight_permille": 1}),
     "eventGuestDelete": ("DELETE", "/guests/{guest}", None),
+    # No file: everyone refused here is refused before the body is read.
+    "eventCoverSet": ("PUT", "/cover", None),
+    "eventCoverDelete": ("DELETE", "/cover", None),
 }
 
 
