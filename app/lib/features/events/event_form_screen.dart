@@ -1,7 +1,10 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../api/api_error.dart';
 import '../../api/event_models.dart';
 import '../../config/app_config.dart';
 import '../../core/jalali_format.dart';
@@ -13,8 +16,12 @@ import '../../router/app_router.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
+import '../auth/auth_error_text.dart';
 import '../auth/auth_widgets.dart';
+import '../expenses/receipt_widgets.dart';
+import '../profile/profile_widgets.dart';
 import 'attendee_picker_screen.dart';
+import 'cover_widgets.dart';
 import 'event_services.dart';
 import 'jalali_date_picker.dart';
 
@@ -51,6 +58,16 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen>
   /// Null: everyone, which the server selects itself.
   Set<String>? _attendees;
   String? _dateError;
+
+  /// A picked cover, in memory until the event is saved.
+  Uint8List? _newCover;
+
+  /// The stored cover is to be removed on save.
+  bool _removeCover = false;
+  bool _picking = false;
+
+  /// Whoever creates an event organizes it.
+  bool get _canEditCover => widget.event?.capabilities.canEditCover ?? true;
 
   @override
   void initState() {
@@ -126,6 +143,26 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen>
     if (picked != null && mounted) setState(() => _attendees = picked);
   }
 
+  Future<void> _pickCover() async {
+    final source = await choosePhotoSource(context);
+    if (source == null || !mounted || _picking || busy) return;
+    setState(() => _picking = true);
+    final bytes = await pickCoverBytes(context, ref, source);
+    if (!mounted) return;
+    setState(() {
+      _picking = false;
+      if (bytes != null) {
+        _newCover = bytes;
+        _removeCover = false;
+      }
+    });
+  }
+
+  void _clearCover() => setState(() {
+    _newCover = null;
+    _removeCover = widget.event?.coverUrl != null;
+  });
+
   String? _dateProblem(AppLocalizations l10n) {
     final start = _start;
     if (start == null) return l10n.startDateRequired;
@@ -160,6 +197,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen>
   }
 
   Future<void> _save() async {
+    if (_picking) return;
     final l10n = AppLocalizations.of(context);
     final dateError = _dateProblem(l10n);
     setState(() => _dateError = dateError);
@@ -168,7 +206,28 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen>
     final api = ref.read(eventsApiProvider);
     final list = ref.read(eventListProvider.notifier);
     final event = widget.event;
+    final cover = _newCover;
+    final removeCover = _removeCover;
     EventDetail? created;
+    String? coverProblem;
+
+    // The event is saved by now: a failure here is reported, not thrown.
+    Future<void> saveCover(String eventId) async {
+      if (cover == null && !removeCover) return;
+      try {
+        if (cover != null) {
+          await api.setCover(_groupId, eventId, cover);
+        } else {
+          await api.deleteCover(_groupId, eventId);
+        }
+      } on ApiException catch (e) {
+        final what = cover != null
+            ? l10n.coverUploadFailed
+            : l10n.coverRemoveFailed;
+        coverProblem = '$what\n${authErrorText(l10n, e)}';
+      }
+    }
+
     final ok = await submit(() async {
       if (event != null) {
         final changes = _changes(event);
@@ -176,6 +235,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen>
         if (changes.isNotEmpty) {
           await api.updateEvent(_groupId, event.id, changes);
         }
+        await saveCover(event.id);
         return;
       }
       final label = _location.text.trim();
@@ -195,10 +255,12 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen>
             ? null
             : [for (final id in _attendees!) AttendeeInput(id)],
       );
+      await saveCover(created!.id);
     });
     if (!ok) return;
     await list.refresh();
     if (!mounted) return;
+    if (coverProblem case final problem?) showMessage(context, problem);
     final newId = created?.id;
     if (newId != null) {
       context.pushReplacement(AppRoutes.event(newId));
@@ -245,7 +307,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen>
     final attendees = _attendees;
     final dateError = _dateError;
     final gap = SizedBox(height: tokens.spaceMd);
-    return Scaffold(
+    final scaffold = Scaffold(
       appBar: AppBar(
         title: Text(creating ? l10n.createEventTitle : l10n.editEventTitle),
       ),
@@ -257,6 +319,15 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (_canEditCover) ...[
+                  CoverField(
+                    bytes: _newCover,
+                    url: _removeCover ? null : widget.event?.coverUrl,
+                    onPick: busy || _picking ? null : _pickCover,
+                    onRemove: busy || _picking ? null : _clearCover,
+                  ),
+                  gap,
+                ],
                 AuthTextField(
                   label: l10n.eventNameLabel,
                   controller: _name,
@@ -359,5 +430,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen>
         ),
       ),
     );
+    // Leaving in the middle of a save would hide how it ended.
+    return PopScope(canPop: !busy, child: scaffold);
   }
 }

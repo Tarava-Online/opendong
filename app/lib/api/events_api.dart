@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 
@@ -57,6 +58,25 @@ class EventsApi {
     String eventId,
     Map<String, Object?> changes,
   ) => _detail('PATCH', _event(groupId, eventId), changes);
+
+  /// Sets or replaces the cover image. The file name is a fixed one and says
+  /// nothing about the original file.
+  Future<EventDetail> setCover(
+    String groupId,
+    String eventId,
+    Uint8List bytes,
+  ) => _object(
+    'PUT',
+    '${_event(groupId, eventId)}/cover',
+    EventDetail.fromJson,
+    FormData.fromMap({
+      'file': MultipartFile.fromBytes(bytes, filename: 'cover'),
+    }),
+    const Duration(minutes: 2),
+  );
+
+  Future<EventDetail> deleteCover(String groupId, String eventId) =>
+      _detail('DELETE', '${_event(groupId, eventId)}/cover');
 
   /// Drafts only.
   Future<void> deleteEvent(String groupId, String eventId) =>
@@ -156,11 +176,12 @@ class EventsApi {
     String path,
     T Function(Map<String, Object?>) parse, [
     Object? data,
+    Duration? sendTimeout,
   ]) => _guard(() async {
     final response = await _dio.request<Object?>(
       path,
       data: data,
-      options: Options(method: method),
+      options: Options(method: method, sendTimeout: sendTimeout),
     );
     return parse(Map<String, Object?>.from(_decode(response.data)! as Map));
   });

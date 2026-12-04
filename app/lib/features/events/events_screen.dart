@@ -16,7 +16,10 @@ import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
 import '../../theme/brand_logo.dart';
 import '../auth/auth_error_text.dart';
+import '../expenses/expense_format.dart';
 import '../groups/group_switcher.dart';
+import '../groups/group_widgets.dart';
+import 'cover_widgets.dart';
 import 'event_format.dart';
 import 'event_widgets.dart';
 import 'home_summary.dart';
@@ -170,7 +173,8 @@ class _EventList extends ConsumerWidget {
       if (events != null && events.isEmpty && error == null)
         message(emptyListText(l10n, filter)),
       for (final event in events ?? const <EventSummary>[])
-        _EventCard(event: event),
+        // Keyed: a card never shows another event's picture while loading.
+        _EventCard(key: ValueKey(event.id), event: event),
       if (events != null && state.nextCursor != null)
         if (state.moreError case final more?) ...[
           message(eventErrorText(l10n, more), color: scheme.error),
@@ -233,71 +237,148 @@ class _LoadMoreState extends State<_LoadMore> {
   }
 }
 
-class _EventCard extends StatelessWidget {
-  const _EventCard({required this.event});
+class _EventCard extends ConsumerWidget {
+  const _EventCard({required this.event, super.key});
 
   final EventSummary event;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context);
     final tokens = Theme.of(context).extension<AppTokens>()!;
+    final scheme = Theme.of(context).colorScheme;
     final location = event.locationLabel;
+    final cover = event.coverUrl;
+    final myPersonId = ref.watch(
+      currentGroupProvider.select((g) => g?.myPersonId),
+    );
+    // The fund of the home summary: one request for all cards.
+    final custodianId = ref.watch(
+      homeSummaryProvider.select((s) => s.fund?.custodianPersonId),
+    );
+    final custodian = custodianId != null && custodianId == myPersonId;
+    final people = localDigits(
+      l10n,
+      '${event.attendeeCount + event.guestCount}',
+    );
+    final weight = event.weightTotalPermille;
+    final peopleText = weight > 0
+        ? l10n.peopleCountWeight(people, weightText(l10n, weight))
+        : l10n.peopleCount(people);
+    final total = event.expenseTotal;
+    // From the stored finalize result: once settled it would still read as
+    // money owed.
+    final net = event.phase == EventPhase.finalized ? event.myNet : null;
     return Card(
       key: Key('event-${event.id}'),
       margin: EdgeInsets.only(bottom: tokens.spaceMd),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: () => context.push(AppRoutes.event(event.id)),
-        child: Padding(
-          padding: EdgeInsets.all(tokens.spaceLg),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (cover != null)
+              Stack(
                 children: [
-                  Expanded(
-                    child: Text(event.name, style: AppTypography.titleMd),
-                  ),
-                  SizedBox(width: tokens.spaceSm),
-                  PhaseChip(phase: event.phase),
-                ],
-              ),
-              SizedBox(height: tokens.spaceXs),
-              IconLine(
-                icon: location == null ? AppIcons.calendar : AppIcons.place,
-                text: [
-                  ?location,
-                  formatEventDates(l10n, event.startDate, event.endDate),
-                ].join(' • '),
-              ),
-              SizedBox(height: tokens.spaceMd),
-              const Divider(height: 1),
-              SizedBox(height: tokens.spaceMd),
-              Row(
-                children: [
-                  Expanded(
-                    child: IconLine(
-                      icon: AppIcons.group,
-                      text: [
-                        l10n.attendeeCount(event.attendeeCount),
-                        if (event.guestCount > 0)
-                          l10n.guestsPlus(
-                            localDigits(l10n, '${event.guestCount}'),
-                          ),
-                      ].join(' + '),
+                  CoverImage(url: cover),
+                  if (custodian)
+                    PositionedDirectional(
+                      top: tokens.spaceMd,
+                      start: tokens.spaceMd,
+                      child: Pill(label: l10n.custodianYouBadge),
                     ),
-                  ),
-                  Icon(
-                    AppIcons.chevron,
-                    size: 18,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
                 ],
               ),
-            ],
-          ),
+            Padding(
+              padding: EdgeInsets.all(tokens.spaceLg),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Text(event.name, style: AppTypography.titleMd),
+                      ),
+                      SizedBox(width: tokens.spaceSm),
+                      PhaseChip(phase: event.phase),
+                    ],
+                  ),
+                  // Without a cover the badge has no picture to sit on.
+                  if (custodian && cover == null) ...[
+                    SizedBox(height: tokens.spaceXs),
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: Pill(label: l10n.custodianYouBadge),
+                    ),
+                  ],
+                  SizedBox(height: tokens.spaceXs),
+                  IconLine(
+                    icon: location == null
+                        ? AppIcons.calendar
+                        : AppIcons.place,
+                    text: [
+                      ?location,
+                      formatEventDates(l10n, event.startDate, event.endDate),
+                    ].join(' • '),
+                  ),
+                  SizedBox(height: tokens.spaceMd),
+                  const Divider(height: 1),
+                  SizedBox(height: tokens.spaceMd),
+                  Row(
+                    children: [
+                      if (event.attendeePreview.isEmpty)
+                        Icon(
+                          AppIcons.group,
+                          size: 18,
+                          color: scheme.onSurfaceVariant,
+                        )
+                      else
+                        AvatarStack(people: event.attendeePreview),
+                      SizedBox(width: tokens.spaceSm),
+                      Expanded(
+                        child: Text(peopleText, style: AppTypography.bodyMd),
+                      ),
+                      Icon(
+                        AppIcons.chevron,
+                        size: 18,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ],
+                  ),
+                  if (total > 0 || net != null) ...[
+                    SizedBox(height: tokens.spaceSm),
+                    Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      spacing: tokens.spaceMd,
+                      runSpacing: tokens.spaceXs,
+                      children: [
+                        if (total > 0)
+                          Text(
+                            l10n.eventExpenseTotal(moneyText(l10n, total)),
+                            style: AppTypography.bodySm.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        if (net != null)
+                          Text(
+                            net > 0
+                                ? l10n.eventNetCredit(moneyText(l10n, net))
+                                : net < 0
+                                ? l10n.eventNetDue(moneyText(l10n, -net))
+                                : l10n.eventNetEven,
+                            style: AppTypography.labelLg.copyWith(
+                              color: net < 0 ? scheme.error : scheme.primary,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );

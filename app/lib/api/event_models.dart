@@ -177,6 +177,8 @@ class EventCapabilities {
     required this.canFinalize,
     required this.canDelete,
     this.canReopen = false,
+    this.canEditCover = false,
+    this.canRemoveCover = false,
   });
 
   factory EventCapabilities.fromJson(Map<String, Object?> json) =>
@@ -189,6 +191,12 @@ class EventCapabilities {
         canDelete: json['can_delete']! as bool,
         // Since 0.4.0; an older server does not send it.
         canReopen: json['can_reopen'] as bool? ?? false,
+        canEditCover: json['can_edit_cover'] as bool? ?? false,
+        // An older server does not send it: removing came with editing.
+        canRemoveCover:
+            json['can_remove_cover'] as bool? ??
+            json['can_edit_cover'] as bool? ??
+            false,
       );
 
   final bool canManage;
@@ -200,6 +208,36 @@ class EventCapabilities {
 
   /// A finalized event may be reopened; the server can still refuse (409).
   final bool canReopen;
+
+  /// May set or replace the cover image.
+  final bool canEditCover;
+
+  /// May remove the cover image, also where it may not be set (cancelled).
+  final bool canRemoveCover;
+}
+
+/// One of the first attendees of an event, as shown on its card.
+class AttendeePreview {
+  const AttendeePreview({
+    required this.personId,
+    required this.displayName,
+    required this.avatarUrl,
+  });
+
+  factory AttendeePreview.fromJson(Map<String, Object?> json) =>
+      AttendeePreview(
+        personId: json['person_id']! as String,
+        displayName: json['display_name'] as String?,
+        avatarUrl: json['avatar_url'] as String?,
+      );
+
+  final String personId;
+
+  /// Null only for a member whose account was deleted.
+  final String? displayName;
+
+  /// Short-lived presigned URL.
+  final String? avatarUrl;
 }
 
 /// `EventSummary`.
@@ -218,7 +256,15 @@ class EventSummary {
       organizerPersonId = json['organizer_person_id']! as String,
       attendeeCount = json['attendee_count']! as int,
       guestCount = json['guest_count']! as int,
-      iAmAttending = json['i_am_attending']! as bool;
+      iAmAttending = json['i_am_attending']! as bool,
+      // The fields below are newer: an older server does not send them.
+      coverUrl = json['cover_url'] as String?,
+      expenseTotal = json['expense_total'] as int? ?? 0,
+      weightTotalPermille = json['weight_total_permille'] as int? ?? 0,
+      attendeePreview = json['attendee_preview'] == null
+          ? const []
+          : _objects(json['attendee_preview'], AttendeePreview.fromJson),
+      myNet = json['my_net'] as int?;
 
   final String id;
   final String name;
@@ -236,6 +282,21 @@ class EventSummary {
   final int attendeeCount;
   final int guestCount;
   final bool iAmAttending;
+
+  /// Short-lived presigned URL of the cover image.
+  final String? coverUrl;
+
+  /// Toman, the live expenses.
+  final int expenseTotal;
+
+  /// Attendees and guests together; 0 when unknown.
+  final int weightTotalPermille;
+
+  /// At most four attendees.
+  final List<AttendeePreview> attendeePreview;
+
+  /// Paid minus charged for the caller, once finalized; null otherwise.
+  final int? myNet;
 }
 
 /// `EventDetail`.

@@ -60,6 +60,11 @@ final avatarImageProvider = Provider<ImageProvider<Object> Function(String url)>
   (ref) => NetworkImage.new,
 );
 
+/// How an event cover URL becomes an image: in the memory cache only.
+final coverImageProvider = Provider<ImageProvider<Object> Function(String url)>(
+  (ref) => NetworkImage.new,
+);
+
 /// Android `FLAG_SECURE`: no screenshots, no screen recording and a blank
 /// preview in the recent apps list while at least one holder is active.
 class SecureWindow {
