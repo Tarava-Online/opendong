@@ -7,9 +7,13 @@ import 'auth_api.dart';
 
 const String _retriedExtra = 'authRetried';
 
+/// The session generation a request was first sent under.
+const String _generationExtra = 'authGeneration';
+
 /// Adds the bearer token and, on a 401 `unauthenticated`, refreshes the tokens
 /// (one refresh at a time, shared by every waiting request) and retries the
-/// request once.
+/// request once. A request is never retried after its session was cleared or
+/// replaced: that would send it as another account.
 class AuthInterceptor extends Interceptor {
   AuthInterceptor({
     required this.dio,
@@ -35,9 +39,12 @@ class AuthInterceptor extends Interceptor {
 
   @override
   void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
-    if (options.extra[kSkipAuthExtra] != true) {
-      final token = session.accessToken;
-      if (token != null) options.headers['Authorization'] = 'Bearer $token';
+    // A retry already carries the token chosen in [onError]. It must not be
+    // read again here: Dio runs this later, maybe under another session.
+    if (options.extra[kSkipAuthExtra] != true &&
+        options.extra[_retriedExtra] != true) {
+      options.extra[_generationExtra] = session.generation;
+      _attachToken(options);
     }
     handler.next(options);
   }
@@ -53,7 +60,8 @@ class AuthInterceptor extends Interceptor {
         ApiException.fromDio(err).code == ApiErrorCode.unauthenticated;
     if (!isUnauthenticated ||
         options.extra[kSkipAuthExtra] == true ||
-        options.extra[_retriedExtra] == true) {
+        options.extra[_retriedExtra] == true ||
+        options.extra[_generationExtra] != session.generation) {
       handler.next(err);
       return;
     }
@@ -72,7 +80,15 @@ class AuthInterceptor extends Interceptor {
       return;
     }
 
+    // The session may have been replaced while waiting.
+    if (options.extra[_generationExtra] != session.generation) {
+      handler.next(err);
+      return;
+    }
+
     options.extra[_retriedExtra] = true;
+    // In the same synchronous step as the check above.
+    _attachToken(options);
     // A multipart body can be sent only once: the retry needs a fresh copy.
     final data = options.data;
     if (data is FormData) options.data = data.clone();
@@ -81,6 +97,11 @@ class AuthInterceptor extends Interceptor {
     } on DioException catch (e) {
       handler.reject(e);
     }
+  }
+
+  void _attachToken(RequestOptions options) {
+    final token = session.accessToken;
+    if (token != null) options.headers['Authorization'] = 'Bearer $token';
   }
 
   /// [usedHeader] is the Authorization header the failed request carried: if
