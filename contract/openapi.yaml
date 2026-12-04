@@ -39,7 +39,7 @@ tags:
   - name: ledger
     description: Dong shares, balances, fund, payments, personal debts and settlement (ADR-0007). Since 0.4.0.
   - name: chat
-    description: Conversations per event, messages and realtime ticket (ADR-0010, contract/chat-ws.md). Planned.
+    description: Conversations per event, messages and realtime ticket (ADR-0010, contract/chat-ws.md). The HTTP operations are served; the realtime ticket (`chatWsTicket`) is planned.
 paths:
   /healthz:
     get:
@@ -2651,7 +2651,7 @@ paths:
         "409": { $ref: "#/components/responses/LedgerConflict" }
 
   # ---------------------------------------------------------------- chat (bearer token)
-  # Design: docs/adr/0010-chat-module.md. WebSocket: contract/chat-ws.md. Not implemented yet.
+  # Design: docs/adr/0010-chat-module.md. WebSocket: contract/chat-ws.md. All operations here are served except `chatWsTicket`.
   # A caller who cannot read a conversation gets 404 `not_found` on every route, exactly like an
   # unknown group, kind, subject or message. 403 and 409 are answered only to readers.
   /v1/groups/{group_id}/chats:
@@ -2659,7 +2659,6 @@ paths:
       - $ref: "#/components/parameters/GroupId"
     get:
       operationId: chatsList
-      x-opendong-status: planned
       tags: [chat]
       summary: Conversations of the group that the caller can read, with unread counters
       description: |
@@ -2687,7 +2686,6 @@ paths:
       - $ref: "#/components/parameters/ChatSubjectId"
     get:
       operationId: chatGet
-      x-opendong-status: planned
       tags: [chat]
       summary: State of one conversation (rights, read positions, pin)
       description: |
@@ -2712,7 +2710,6 @@ paths:
       - $ref: "#/components/parameters/ChatSubjectId"
     get:
       operationId: chatMessagesList
-      x-opendong-status: planned
       tags: [chat]
       summary: History page, older messages by `seq`
       description: |
@@ -2742,7 +2739,6 @@ paths:
         "503": { $ref: "#/components/responses/Unavailable" }
     post:
       operationId: chatMessageSend
-      x-opendong-status: planned
       tags: [chat]
       summary: Send a message (idempotent by `client_msg_id`)
       description: |
@@ -2792,7 +2788,6 @@ paths:
       - $ref: "#/components/parameters/ChatMessageId"
     patch:
       operationId: chatMessageEdit
-      x-opendong-status: planned
       tags: [chat]
       summary: Edit the body of an own message (within 48 hours)
       description: |
@@ -2823,7 +2818,6 @@ paths:
         "503": { $ref: "#/components/responses/Unavailable" }
     delete:
       operationId: chatMessageDelete
-      x-opendong-status: planned
       tags: [chat]
       summary: Delete for everyone; returns the tombstone
       description: |
@@ -2851,7 +2845,6 @@ paths:
       - $ref: "#/components/parameters/ChatMessageId"
     put:
       operationId: chatMessageHide
-      x-opendong-status: planned
       tags: [chat]
       summary: Delete for me (hide on all of the caller's devices)
       description: Any reader. Repeating it, or hiding a tombstone, changes nothing and answers 204.
@@ -2872,7 +2865,6 @@ paths:
       - $ref: "#/components/parameters/ChatReactionKey"
     put:
       operationId: chatReactionAdd
-      x-opendong-status: planned
       tags: [chat]
       summary: Add one reaction of the caller
       description: |
@@ -2896,7 +2888,6 @@ paths:
         "503": { $ref: "#/components/responses/Unavailable" }
     delete:
       operationId: chatReactionRemove
-      x-opendong-status: planned
       tags: [chat]
       summary: Remove one reaction of the caller
       description: |
@@ -2924,7 +2915,6 @@ paths:
       - $ref: "#/components/parameters/ChatSubjectId"
     put:
       operationId: chatPinSet
-      x-opendong-status: planned
       tags: [chat]
       summary: Pin a message, replacing the previous pin
       description: |
@@ -2956,7 +2946,6 @@ paths:
         "503": { $ref: "#/components/responses/Unavailable" }
     delete:
       operationId: chatPinClear
-      x-opendong-status: planned
       tags: [chat]
       summary: Remove the pin
       description: Same rights as setting it. No pin answers 200 without change.
@@ -2980,7 +2969,6 @@ paths:
       - $ref: "#/components/parameters/ChatSubjectId"
     put:
       operationId: chatReadSet
-      x-opendong-status: planned
       tags: [chat]
       summary: Move the caller's read position forward
       description: |
@@ -3015,7 +3003,6 @@ paths:
       - $ref: "#/components/parameters/ChatSubjectId"
     get:
       operationId: chatChangesList
-      x-opendong-status: planned
       tags: [chat]
       summary: Catch-up, the current state of everything changed after a `rev`
       description: |
@@ -3051,7 +3038,6 @@ paths:
       - $ref: "#/components/parameters/ChatSubjectId"
     get:
       operationId: chatMembersList
-      x-opendong-status: planned
       tags: [chat]
       summary: Users who can read the conversation now (mention picker)
       security: [{ bearerAuth: [] }]
@@ -3202,7 +3188,7 @@ components:
             not_editable, limit_reached, not_found, unsupported_image, too_large,
             invalid_cursor).
             Push codes (since 0.5.0): push_disabled, invalid_push_endpoint (plus rate_limited).
-            Chat codes (planned, ADR-0010): invalid_message, invalid_mention, invalid_reaction,
+            Chat codes (ADR-0010): invalid_message, invalid_mention, invalid_reaction,
             chat_read_only, not_message_editor, sender_deleted, message_deleted,
             edit_window_closed, client_msg_id_conflict, already_pinned (plus not_found,
             not_admin, limit_reached, rate_limited, unavailable).
@@ -4041,7 +4027,7 @@ components:
           type: array
           items: { $ref: "#/components/schemas/ExportDebt" }
         chat_messages:
-          description: Added with the chat (ADR-0010, planned). The user's own messages, also from left groups.
+          description: Added with the chat (ADR-0010). The user's own messages, also from left groups.
           type: array
           items: { $ref: "#/components/schemas/ExportChatMessage" }
 

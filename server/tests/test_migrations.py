@@ -134,11 +134,22 @@ def test_bearer_visibility_migration_downgrade_then_upgrade(db_env: DbEnv) -> No
     assert asyncio.run(_event_objects(db_env.admin_url)) == (3, 5, 1)
     command.upgrade(cfg, "0006_event_bearer_visibility")
     assert function() == new
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "0007_events_hardening")
     # 0007 changes the search path of the function and nothing else of it.
     path, longer = "TO 'pg_catalog', 'public'\n", "TO 'pg_catalog', 'public', 'pg_temp'\n"
     assert path in new[0]
     assert function() == (new[0].replace(path, longer), new[1])
+    after_0007 = function()
+    # 0018 turns it into a wrapper of event_visible_to(); owner, grants and path stay.
+    command.upgrade(cfg, "head")
+    wrapper = function()
+    assert "event_visible_to(p_event_id, public.app_current_user_id())" in wrapper[0]
+    assert "public.event_visible_to" in wrapper[0] and "pg_temp" in wrapper[0]
+    assert wrapper[1] == after_0007[1]
+    # And its downgrade gives the body of 0007 back, character for character.
+    command.downgrade(cfg, "0017_event_cover")
+    assert function() == after_0007
+    command.upgrade(cfg, "head")
 
 
 _SCHEMA = {

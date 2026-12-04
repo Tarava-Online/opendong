@@ -78,6 +78,39 @@ async def _setup_roles(admin_url: str, owner_pw: str, app_pw: str) -> None:
 
 
 RESET_STATEMENTS = [
+    # 0018_chat; the trigger on users goes with its function.
+    "DROP FUNCTION IF EXISTS chat_user_deleted() CASCADE",
+    "DROP TABLE IF EXISTS chat_former_senders, chat_reads, chat_hidden, chat_reactions, "
+    "chat_mentions, chat_messages, chat_conversations CASCADE",
+    "DROP FUNCTION IF EXISTS chat_ts(timestamptz)",
+    "DROP FUNCTION IF EXISTS chat_sender_json(uuid, uuid)",
+    "DROP FUNCTION IF EXISTS chat_reply_json(uuid, uuid, uuid)",
+    "DROP FUNCTION IF EXISTS chat_message_json(uuid, uuid)",
+    "DROP FUNCTION IF EXISTS chat_pin_json(uuid, uuid)",
+    "DROP FUNCTION IF EXISTS chat_mentions_equal(uuid, jsonb)",
+    "DROP FUNCTION IF EXISTS chat_open(text, uuid, text, uuid[])",
+    "DROP FUNCTION IF EXISTS chat_state(text, uuid)",
+    "DROP FUNCTION IF EXISTS chat_history(text, uuid, bigint, integer)",
+    "DROP FUNCTION IF EXISTS chat_changes(text, uuid, bigint, integer)",
+    "DROP FUNCTION IF EXISTS chat_message(text, uuid, uuid)",
+    "DROP FUNCTION IF EXISTS chat_members(text, uuid)",
+    "DROP FUNCTION IF EXISTS chat_summaries()",
+    "DROP FUNCTION IF EXISTS chat_publish_view(text, uuid, text, uuid)",
+    "DROP FUNCTION IF EXISTS chat_export()",
+    "DROP FUNCTION IF EXISTS chat_send(text, uuid, uuid, text, uuid, jsonb)",
+    "DROP FUNCTION IF EXISTS chat_edit(text, uuid, uuid, text, jsonb)",
+    "DROP FUNCTION IF EXISTS chat_delete(text, uuid, uuid)",
+    "DROP FUNCTION IF EXISTS chat_hide(text, uuid, uuid)",
+    "DROP FUNCTION IF EXISTS chat_react(text, uuid, uuid, text, boolean)",
+    "DROP FUNCTION IF EXISTS chat_pin(text, uuid, uuid)",
+    "DROP FUNCTION IF EXISTS chat_mark_read(text, uuid, bigint)",
+    "DROP FUNCTION IF EXISTS chat_access(text, uuid)",
+    "DROP FUNCTION IF EXISTS chat_user_can_read(text, uuid, uuid)",
+    "DROP FUNCTION IF EXISTS chat_audience(text, uuid)",
+    "DROP FUNCTION IF EXISTS chat_user_name(uuid)",
+    # app_can_see_event is dropped below; the wrapper calls event_visible_to without a
+    # dependency, so the order does not matter.
+    "DROP FUNCTION IF EXISTS event_visible_to(uuid, uuid)",
     # 0017_event_cover
     "DROP TABLE IF EXISTS event_covers CASCADE",
     "DROP FUNCTION IF EXISTS event_covers_queue_object()",
@@ -282,13 +315,15 @@ async def wipe(admin_url: str, statement: str) -> None:
 def no_receipts(db_env: DbEnv) -> None:
     """For tests that downgrade: 0009 refuses while a receipt exists, 0010 while the ledger
     has a row, 0011 while the fund has one, 0012 while there is a debt and 0015 while a
-    transfer has a receipt, 0017 while an event has a cover, and earlier tests leave some."""
+    transfer has a receipt, 0017 while an event has a cover, 0018 while a chat message exists,
+    and earlier tests leave some."""
     asyncio.run(
         wipe(
             db_env.admin_url,
             "TRUNCATE expense_receipts, event_guest_dues, ledger_lines, ledger_entries, "
             "ledger_transfers, fund_custodian_offers, ledger_debts, transfer_receipts, "
-            "event_covers",
+            "event_covers, chat_former_senders, chat_reads, chat_hidden, chat_reactions, "
+            "chat_mentions, chat_messages, chat_conversations",
         )
     )
 

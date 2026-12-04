@@ -264,6 +264,23 @@ Design: [ADR-0008](../docs/adr/0008-push-notifications.md); migration `0016_push
   not logged, returned or exported.
 - A user keeps at most 10 subscribed devices, the newest.
 
+## Chat
+
+Design: [ADR-0010](../docs/adr/0010-chat-module.md); migration `0018_chat`. Phase 1 serves the
+HTTP API of the `chat` tag of the contract (every operation except `chatWsTicket`); the realtime
+gateway comes with its own task.
+
+- It needs **no new setting**. Rate limits use the Redis of the API and fail closed (503).
+- The module is `app/chat` (imports nothing else from `app`, SQL in `app/chat/sql`, which the
+  migration loads and the image contains). The `event` adapter is `app/events/chat_access.py`,
+  the identity and limiter adapters are `app/chat_host.py`.
+- The tables have no policy and no grant for the application role. It reaches chat only through
+  the `SECURITY DEFINER` functions `chat_*`; `chat_access` is the one host function it may call.
+- The service calls a `ChatPublisher` after each commit. The shipped one publishes nothing.
+- Deleting an account keeps its messages with the name it had (a trigger on `users`). The
+  data export has `chat_messages`.
+- The downgrade of `0018_chat` refuses while a message exists.
+
 ## Run
 
 ```sh

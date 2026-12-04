@@ -15,6 +15,7 @@ from sqlalchemy import text
 
 from app.auth.emailcode import PURPOSE_RESET_PASSWORD, PURPOSE_VERIFY_EMAIL
 from app.auth.service import AuthContext, AuthService, clean_display_name
+from app.chat.export import export_chat_messages
 from app.errors import ApiError, unauthenticated
 from app.expenses.export import export_expenses
 from app.groups.membership import export_groups, leave_all_groups
@@ -164,6 +165,7 @@ class ProfileService:
             groups = await export_groups(s)
             expenses = await export_expenses(s)
             ledger = await export_ledger(s)
+            chat_messages = await export_chat_messages(s)
         return {
             "exported_at": datetime.now(UTC),
             "user": dict(user),
@@ -171,6 +173,7 @@ class ProfileService:
             "groups": groups,
             **expenses,
             **ledger,
+            "chat_messages": chat_messages,
         }
 
     # ------------------------------------------------------------------ delete

@@ -14,9 +14,14 @@ from sqlalchemy import text
 
 from app.auth import routes as auth_routes
 from app.auth.setup import build_auth
+from app.chat import routes as chat_routes
+from app.chat.publisher import NullPublisher
+from app.chat.service import ChatService
+from app.chat_host import ChatRateLimits, HostChatIdentity
 from app.db import make_engine, make_sessionmaker
 from app.errors import install_error_handlers
 from app.events import routes as event_routes
+from app.events.chat_access import EventChatAccess
 from app.events.covers import EventCoverService
 from app.events.lifecycle import Clock, system_clock
 from app.events.service import EventService
@@ -112,6 +117,13 @@ def create_app(
                 deletes,
                 decoder,
             )
+            # The publisher is the plug of the realtime gateway; this one publishes nothing.
+            app.state.chat = ChatService(
+                HostChatIdentity(app.state.auth),
+                {"event": EventChatAccess()},
+                ChatRateLimits(app.state.auth.limiter),
+                NullPublisher(),
+            )
             sweeper = asyncio.create_task(
                 deletes.run(settings.object_sweep_interval_seconds), name="object-sweeper"
             )
@@ -155,6 +167,7 @@ def create_app(
     app.include_router(event_routes.router)
     app.include_router(expense_routes.router)
     app.include_router(ledger_routes.router)
+    app.include_router(chat_routes.router)
 
     # Wrap the complete stack so the headers also reach responses that Starlette's
     # ServerErrorMiddleware builds for unhandled exceptions (add_middleware would sit inside it).

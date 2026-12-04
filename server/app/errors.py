@@ -5,6 +5,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import DBAPIError
 
+from app.chat.errors import ChatError
+
 
 class ApiError(Exception):
     def __init__(self, status: int, code: str, headers: dict[str, str] | None = None) -> None:
@@ -83,6 +85,18 @@ CHECK_VIOLATIONS: dict[str, tuple[int, str]] = {
     # 0014_people_hardening has no API error: opendong_left_is_final.
     # 0013_settlement_access. Leaving and removal; an admin learns only that something is open.
     "opendong_member_open_state": (409, "open_balance"),
+    # 0018_chat (ADR-0010). The messages carry no content.
+    "opendong_chat_not_found": (404, "not_found"),
+    "opendong_chat_read_only": (403, "chat_read_only"),
+    "opendong_chat_not_editor": (403, "not_message_editor"),
+    "opendong_chat_not_moderator": (403, "not_admin"),
+    "opendong_chat_sender_deleted": (409, "sender_deleted"),
+    "opendong_chat_message_deleted": (409, "message_deleted"),
+    "opendong_chat_edit_window": (409, "edit_window_closed"),
+    "opendong_chat_client_msg_id": (409, "client_msg_id_conflict"),
+    "opendong_chat_already_pinned": (409, "already_pinned"),
+    "opendong_chat_reaction_limit": (409, "limit_reached"),
+    "opendong_chat_mention": (400, "invalid_mention"),
 }
 _CHECK_VIOLATION_SQLSTATE = "23514"
 
@@ -108,6 +122,11 @@ def install_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(ApiError)
     async def _api_error(_: Request, exc: ApiError) -> JSONResponse:
+        return JSONResponse({"error": exc.code}, status_code=exc.status, headers=exc.headers)
+
+    @app.exception_handler(ChatError)
+    async def _chat_error(_: Request, exc: ChatError) -> JSONResponse:
+        # The chat module has its own error type (it imports nothing from app).
         return JSONResponse({"error": exc.code}, status_code=exc.status, headers=exc.headers)
 
     @app.exception_handler(RequestValidationError)
