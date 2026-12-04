@@ -1,0 +1,20 @@
+name: chat_kit
+description: "Reusable Flutter chat: models, sync engine, outbox, WebSocket client and widgets (ADR-0010)."
+publish_to: 'none'
+version: 0.1.0
+
+environment:
+  sdk: ^3.12.2
+
+dependencies:
+  flutter:
+    sdk: flutter
+  # BSD-3-Clause (Dart project authors). Only the default WebSocket
+  # implementation uses it; everything else talks to ChatSocket.
+  web_socket_channel: ^3.0.3
+  # lib/testing.dart (store contract suite, fake clock) is built on it.
+  flutter_test:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_lints: ^6.0.0
