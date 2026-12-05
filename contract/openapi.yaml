@@ -38,6 +38,8 @@ tags:
     description: Expenses of an event, their payers, line items, receipts and history (ADR-0006). Since 0.3.0.
   - name: ledger
     description: Dong shares, balances, fund, payments, personal debts and settlement (ADR-0007). Since 0.4.0.
+  - name: billing
+    description: Paid modules on Cafe Bazaar - products, purchase intents, binding a purchase, refresh and entitlements (ADR-0011).
   - name: chat
     description: Conversations per event, messages and realtime ticket (ADR-0010, contract/chat-ws.md). All operations are served; the WebSocket itself is described in contract/chat-ws.md.
 paths:
@@ -3077,6 +3079,140 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/billing/products:
+    get:
+      operationId: billingProducts
+      tags: [billing]
+      summary: The products this server sells (no prices)
+      description: |
+        The app reads the prices from Bazaar at run time (ADR-0011). `configured` is false when
+        the server has no Bazaar API token: nothing can be bought. `enforced` tells whether the
+        server acts on entitlements at all (`ENTITLEMENT_ENFORCED`).
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Products.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BillingProducts" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+  /v1/billing/entitlements:
+    get:
+      operationId: billingEntitlements
+      tags: [billing]
+      summary: What the signed-in account holds, from purchases and grants
+      description: |
+        Always the real state. `enforced: false` means the server does not act on it (every
+        check passes). No purchase token is ever returned.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Entitlements.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BillingEntitlements" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+  /v1/billing/intents:
+    post:
+      operationId: billingIntentCreate
+      tags: [billing]
+      summary: A single-use payload for a Bazaar purchase
+      description: |
+        The app hands `payload` to Bazaar as the developer payload when it starts the purchase.
+        It is shown once and valid 15 minutes; the server keeps only its SHA-256. 10 per hour per
+        account, which is the only limit. `unknown_sku` (422) for a SKU that is not sold;
+        `billing_unavailable` (503) when the server has no Bazaar API token.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BillingIntentInput" }
+      responses:
+        "201":
+          description: Intent.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BillingIntent" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "422":
+          description: "`unknown_sku`, or the body does not match the schema (FastAPI `detail` list)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/BillingUnavailable" }
+  /v1/billing/purchases:
+    post:
+      operationId: billingPurchaseBind
+      tags: [billing]
+      summary: Bind a Bazaar purchase to the signed-in account
+      description: |
+        The server asks Bazaar whether the token is a real purchase of the SKU (a one-time
+        purchase must also carry the `payload` as its developer payload; a subscription yields
+        its end and its linked token), then binds the token to the account. Sending a token that
+        this account already holds answers 200 and changes nothing. The payload must be one this
+        account issued for this SKU; used or expired is fine (a restore after a reinstall).
+        An account that was deleted and created again has no intents (the deletion removes
+        them), so its restore answers 403 `unknown_intent` and the operator gives the
+        entitlement with the server command. The server never binds a token only because
+        Bazaar says it is paid.
+
+        Errors: `unknown_sku`, `purchase_not_valid` (not a normal purchase, or another payload)
+        and `purchase_not_found` (Bazaar does not know the token; for a subscription Bazaar
+        answers only for the first token) are 422; `unknown_intent` is 403;
+        `purchase_bound_to_another_account` is 409; `billing_unavailable` is 503 (Bazaar is not
+        reachable or the server has no working API token): nothing was stored, send the same
+        token again later.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BillingPurchaseInput" }
+      responses:
+        "200":
+          description: Entitlements after the bind.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BillingEntitlements" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403":
+          description: "`unknown_intent`: this account did not issue the payload for this SKU."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: "`purchase_bound_to_another_account`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: "`unknown_sku`, `purchase_not_valid`, `purchase_not_found`, or the body does not match the schema (FastAPI `detail` list)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503": { $ref: "#/components/responses/BillingUnavailable" }
+  /v1/billing/refresh:
+    post:
+      operationId: billingRefresh
+      tags: [billing]
+      summary: Revalidate the due purchases with Bazaar
+      description: |
+        Call it when the app starts and when the purchase screen opens. Revalidates at most 5
+        subscriptions that ended or end within a day and one-time purchases not checked for 24
+        hours (refund detection). A Bazaar failure keeps the last known state and still answers
+        200; a subscription never extends past its end. 6 per hour per account.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Entitlements after the check.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BillingEntitlements" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
 
 components:
   parameters:
@@ -3162,6 +3298,63 @@ components:
       description: Access token from TokenPair (EdDSA JWT, 10 minutes). A revoked session's token is refused at once.
 
   schemas:
+    BillingProducts:
+      type: object
+      required: [configured, enforced, products]
+      properties:
+        configured: { type: boolean, description: The server has a Bazaar API token. }
+        enforced: { type: boolean, description: The server acts on entitlements. }
+        products:
+          type: array
+          items:
+            type: object
+            required: [sku, kind, period_days]
+            properties:
+              sku: { type: string, examples: [media_30d] }
+              kind: { type: string, enum: [chat, media] }
+              period_days: { type: [integer, "null"], description: Length of one subscription period; null for the one-time chat unlock. }
+    BillingEntitlements:
+      type: object
+      required: [enforced, chat, media]
+      properties:
+        enforced: { type: boolean, description: "False: the server does not act on the entitlements (every check passes)." }
+        chat:
+          type: object
+          required: [active, source]
+          properties:
+            active: { type: boolean }
+            source: { type: [string, "null"], enum: [purchase, grant, null] }
+        media:
+          type: object
+          required: [active, valid_until, source, ends_in_days]
+          properties:
+            active: { type: boolean }
+            valid_until:
+              type: [string, "null"]
+              format: date-time
+              description: End of the purchased period; when nothing is active, the end of the last one. Null for a grant or when there never was a purchase.
+            source: { type: [string, "null"], enum: [purchase, grant, null] }
+            ends_in_days: { type: [integer, "null"], description: Days left, rounded up; only for a purchase that is active. }
+    BillingIntentInput:
+      type: object
+      additionalProperties: false
+      required: [sku]
+      properties:
+        sku: { type: string, minLength: 1, maxLength: 64 }
+    BillingIntent:
+      type: object
+      required: [payload, expires_at]
+      properties:
+        payload: { type: string, description: Random, shown once. Give it to Bazaar as the developer payload. }
+        expires_at: { type: string, format: date-time }
+    BillingPurchaseInput:
+      type: object
+      additionalProperties: false
+      required: [sku, purchase_token, payload]
+      properties:
+        sku: { type: string, minLength: 1, maxLength: 64 }
+        purchase_token: { type: string, minLength: 1, maxLength: 1024 }
+        payload: { type: string, minLength: 1, maxLength: 256 }
     Error:
       type: object
       required: [error]
@@ -3191,6 +3384,9 @@ components:
             chat_read_only, not_message_editor, sender_deleted, message_deleted,
             edit_window_closed, client_msg_id_conflict, already_pinned (plus not_found,
             not_admin, limit_reached, rate_limited, unavailable).
+            Billing codes (ADR-0011): unknown_sku, unknown_intent, purchase_not_valid,
+            purchase_not_found, purchase_bound_to_another_account, billing_unavailable (plus
+            rate_limited).
             Clients treat a code they do not know as a general failure.
           examples: [invalid_credentials]
     PushStatus:
@@ -4719,6 +4915,14 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
     RateLimited:
       description: "`rate_limited`: too many attempts. Wait `Retry-After` seconds."
+      headers:
+        Retry-After:
+          schema: { type: integer }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    BillingUnavailable:
+      description: "`billing_unavailable`: Bazaar cannot be reached, or the server has no working Bazaar API token. Nothing was stored; retry later (`Retry-After` when trying again can help)."
       headers:
         Retry-After:
           schema: { type: integer }

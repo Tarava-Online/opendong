@@ -291,6 +291,45 @@ HTTP API of the `chat` tag of the contract and the realtime gateway of
   data export has `chat_messages`.
 - The downgrade of `0018_chat` refuses while a message exists.
 
+## Paid modules (Cafe Bazaar)
+
+Design: [ADR-0011](../docs/adr/0011-paid-modules-bazaar.md); migration `0019_billing`; code in
+`app/billing`. Routes (tag `billing`): `GET /v1/billing/products`, `GET /v1/billing/entitlements`,
+`POST /v1/billing/intents`, `POST /v1/billing/purchases`, `POST /v1/billing/refresh`.
+
+- Settings (all optional; a fork without them sells nothing and checks nothing):
+  `OPENDONG_BAZAAR_API_TOKEN_FILE` (file with the per-app Bazaar token; billing is "configured"
+  only when it exists and is not empty), `OPENDONG_BAZAAR_PACKAGE_NAME`,
+  `OPENDONG_BAZAAR_BASE_URL`, `OPENDONG_ENTITLEMENT_ENFORCED` (default off; the server then
+  refuses to start without the token file), `OPENDONG_BAZAAR_USE_ACTIVE_SUBSCRIPTIONS` (default
+  off; fallback for a restore with a renewal token, unverified, see the ADR). The API token is
+  never logged or returned.
+- No database transaction is open while Bazaar is called: the writing functions lock the user's
+  row. A purchase is bound in three steps (consume the intent, ask Bazaar, bind), a refresh in
+  three (read what is due, ask Bazaar for at most 5 rows, write).
+- A payload this account did not issue is refused with 403 `unknown_intent`. An account that was
+  deleted and created again has no intents, so its restore is refused the same way: give it the
+  entitlement with the command below.
+
+### Grants (operator command)
+
+Run on the server, with the owner connection (`OPENDONG_MIGRATION_DATABASE_URL`, the variable
+that Alembic uses). There is no HTTP route for it.
+
+```sh
+python -m app.billing.cli grant --kind chat|media (--phone <number> | --group-id <uuid>) \
+    --reason <text> [--until YYYY-MM-DD]
+python -m app.billing.cli revoke <grant-id>
+python -m app.billing.cli list [--all]
+```
+
+- The phone is read like at sign-up (`09121234567` and `+989121234567` are the same). A group
+  grant covers every active member, those who join later too. `--until` is the last day, through
+  its end (UTC). `granted_by` is `cli:<operating-system user>`.
+- Exit codes: `0` done, `2` wrong input (unknown phone or group, bad date, no such grant, no
+  database URL), `1` the database failed. The connection URL is never printed.
+- Do not sell grants: what users pay for goes through Bazaar.
+
 ## Run
 
 ```sh
