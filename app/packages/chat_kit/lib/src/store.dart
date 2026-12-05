@@ -306,6 +306,8 @@ class MemoryChatStore implements ChatStore {
     if (b.meta != null) c.meta = b.meta;
     for (final m in b.putMessages) {
       if (c.hidden.contains(m.id) || b.addHiddenIds.contains(m.id)) continue;
+      // A live copy of an id known as tombstone is stale: never stored again.
+      if (c.tombstones.contains(m.id) && !m.isTombstone) continue;
       final old = c.messages[m.id];
       if (old != null && m.rev <= old.rev) continue;
       c.messages[m.id] = m;
