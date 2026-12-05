@@ -37,12 +37,9 @@ class LocationFetcher(private val activity: Activity) {
         if (permitted()) {
             locate()
         } else {
-            // Android 12+ lets the user grant the approximate position only.
+            // Approximate position only: it is enough to centre the map.
             activity.requestPermissions(
-                arrayOf(
-                    Manifest.permission.ACCESS_FINE_LOCATION,
-                    Manifest.permission.ACCESS_COARSE_LOCATION,
-                ),
+                arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION),
                 REQUEST_CODE,
             )
         }
@@ -66,8 +63,7 @@ class LocationFetcher(private val activity: Activity) {
         activity.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
     private fun permitted(): Boolean =
-        granted(Manifest.permission.ACCESS_COARSE_LOCATION) ||
-            granted(Manifest.permission.ACCESS_FINE_LOCATION)
+        granted(Manifest.permission.ACCESS_COARSE_LOCATION)
 
     // The permission is checked by the callers; a revocation in between is caught.
     @SuppressLint("MissingPermission")
@@ -139,9 +135,7 @@ class LocationFetcher(private val activity: Activity) {
         }
         wanted.add(LocationManager.NETWORK_PROVIDER)
         // Before Android 12 the GPS provider refuses the coarse permission.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ||
-            granted(Manifest.permission.ACCESS_FINE_LOCATION)
-        ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             wanted.add(LocationManager.GPS_PROVIDER)
         }
         val present = manager.allProviders

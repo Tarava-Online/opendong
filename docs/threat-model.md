@@ -148,7 +148,7 @@ The endpoint URL comes from the user's phone and the server calls it. Design: AD
 
 Two third parties see requests from the phone: the map tile server and, since DONG-62, a
 Nominatim geocoder (by default the public OpenStreetMap one). Both are set at build time. The
-app asks for the coarse and fine location permission for the map picker only.
+app asks for the coarse (approximate) location permission, for the map picker only.
 
 | Threat | Impact | Mitigation | Enforced in | Status |
 | --- | --- | --- | --- | --- |
