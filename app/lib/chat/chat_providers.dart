@@ -1,40 +1,38 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:chat_kit/chat_kit.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:path_provider/path_provider.dart';
 
 import '../auth/auth_providers.dart';
 import '../config/app_config.dart';
 import 'chat_auth.dart';
 import 'chat_socket.dart';
 import 'chat_transport.dart';
+import 'store/chat_store_directory.dart';
 import 'store/encrypted_chat_store.dart';
 
-/// Where the encrypted chat database lives: the app-private support directory
-/// (not backed up: see `data_extraction_rules.xml` and `allowBackup=false`).
-final chatStoreDirectoryProvider = Provider<Future<Directory> Function()>(
-  (ref) => () async {
-    final base = await getApplicationSupportDirectory();
-    return Directory('${base.path}${Platform.pathSeparator}chat');
-  },
-);
+export 'store/chat_store_directory.dart' show chatStoreDirectoryProvider;
 
 /// THE seam for the local cache and outbox: the encrypted SQLite store (ADR-0010,
-/// "Local store and erasure"). One instance per signed-in user, opened lazily on
-/// first use, closed when the user changes or signs out. The session provider
-/// wipes it (files and key) whenever the signed-in session goes away. Tests
-/// override this with `MemoryChatStore`.
+/// "Local store and erasure"). One instance per signed-in user, bound to that
+/// user (its file and key are named from a hash of the user id), opened lazily
+/// on first use, closed when the user changes or signs out. Opening first
+/// removes whatever another user, or nobody, left on disk. The session provider
+/// wipes it (files and key) whenever the signed-in session goes away, and the
+/// auth controller clears what is left when nobody is signed in. Tests override
+/// this with `MemoryChatStore`.
 final chatStoreProvider = Provider<ChatStore>((ref) {
   // Rebuilt (and the old one closed) when the signed-in user changes.
-  ref.watch(
+  final userId = ref.watch(
     authControllerProvider.select(
       (auth) => auth.status == AuthStatus.signedIn ? auth.user?.id : null,
     ),
   );
+  // Nobody signed in: nothing may be written, and nothing uses this.
+  if (userId == null) return MemoryChatStore();
   final store = EncryptedChatStore(
+    userId: userId,
     directory: ref.watch(chatStoreDirectoryProvider),
     keys: ref.watch(secureKeyValueStoreProvider),
   );

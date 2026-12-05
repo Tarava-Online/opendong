@@ -38,6 +38,8 @@ dependencies:
   # TEMPORARY pin: Flutter 3.44.6 pins meta 1.18.0, which blocks sqlite3 >=3.6.
   # Lift it when the SDK allows (see third_party/README.md).
   sqlite3: ">=3.0.0 <3.6.0"
+  # SHA-256 of the user id: names the per-user database file and key.
+  crypto: ^3.0.0
 
 # `source: source` compiles the pinned amalgamation in third_party/ (no binary
 # download, F-Droid safe). Path is relative to this pubspec.

@@ -18,23 +18,31 @@ class TempDir {
   File file(String name) => File('${dir.path}${Platform.pathSeparator}$name');
 }
 
+/// The user most tests sign in as.
+const testUser = 'user-a';
+final testKeyName = EncryptedChatStore.keyNameFor(testUser);
+
 EncryptedChatStore makeStore(
   TempDir tmp,
   MemoryKeyValueStore keys, {
+  String userId = testUser,
   List<ChatStoreMigration>? migrations,
   List<String>? events,
+  void Function(File file)? deleteFile,
   Duration checkpointRetry = const Duration(seconds: 5),
 }) =>
     EncryptedChatStore(
+      userId: userId,
       directory: () async => tmp.dir,
       keys: keys,
       migrations: migrations,
       onEvent: events?.add,
+      deleteFile: deleteFile,
       checkpointRetry: checkpointRetry,
     );
 
-File dbFile(TempDir t, [String suffix = '']) =>
-    t.file('${EncryptedChatStore.fileName}$suffix');
+File dbFile(TempDir t, [String suffix = '', String userId = testUser]) =>
+    t.file('${EncryptedChatStore.fileNameFor(userId)}$suffix');
 
 /// Opens [path] with the raw hex [key] (the way the store does).
 Database openKeyed(String path, String key) {

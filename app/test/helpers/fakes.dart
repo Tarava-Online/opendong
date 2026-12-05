@@ -29,6 +29,9 @@ class MemoryKeyValueStore implements SecureKeyValueStore {
 
   @override
   Future<void> delete(String key) async => data.remove(key);
+
+  @override
+  Future<Set<String>> keyNames() async => data.keys.toSet();
 }
 
 /// One request as seen by the fake HTTP adapter.

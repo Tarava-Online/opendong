@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dongino/api/api_error.dart';
@@ -258,9 +259,11 @@ void main() {
 
     testWidgets('an expired session unregisters', (tester) async {
       final push = await _open(tester, _subscribed());
-      containerOf(tester)
-          .read(authControllerProvider.notifier)
-          .sessionExpired();
+      unawaited(
+        containerOf(tester)
+            .read(authControllerProvider.notifier)
+            .sessionExpired(),
+      );
       await tester.pumpAndSettle();
       expect(push.distributor.unregistrations, greaterThan(0));
     });

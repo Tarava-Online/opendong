@@ -132,7 +132,7 @@ void main() {
               syncedRev: 3,
               pin: ChatPin(message: target, pinnedAt: DateTime.utc(2026))));
 
-    final key = keys.data['chat_db_key']!;
+    final key = keys.data[testKeyName]!;
     // Positive control with the PRODUCTION file: the scan sees all the text.
     var image = await decryptedImage(tmp, key);
     for (final m in [markKeep, markDeleted, markHidden]) {
@@ -187,7 +187,7 @@ void main() {
               clientMsgId: 'o',
               body: '$markHidden ${filler(100)}',
               createdAt: DateTime.utc(2026))));
-    final k = keys.data['chat_db_key']!;
+    final k = keys.data[testKeyName]!;
     expect(containsBytes(await decryptedImage(tmp, k), markDeleted), isTrue);
     await store.reset(ref);
     await store.outbox(ref); // runs the pending checkpoint
@@ -199,5 +199,162 @@ void main() {
     await store.outbox(ref);
     image = await decryptedImage(tmp, k);
     expect(containsBytes(image, markHidden), isFalse);
+  });
+
+  test('an edit erases the pre-edit body from the db and the WAL', () async {
+    final keys = MemoryKeyValueStore();
+    final store = makeStore(tmp, keys);
+    addTearDown(store.close);
+    await store.apply(
+        ref,
+        ChatStoreBatch()
+          ..putMessages.add(msg('e', 1, '${filler(100)} $markDeleted ${filler(100)}')));
+    final k = keys.data[testKeyName]!;
+    expect(containsBytes(await decryptedImage(tmp, k), markDeleted), isTrue,
+        reason: 'control: the pre-edit body is on disk before the edit');
+
+    final edited = ChatMessage(
+      id: 'e',
+      seq: 1,
+      rev: 2,
+      clientMsgId: 'c-e',
+      sender: const ChatSender(userId: 'u1', name: 'Sara'),
+      body: 'edited $markKeep',
+      createdAt: DateTime.utc(2026, 12, 4, 10, 1),
+      editedAt: DateTime.utc(2026, 12, 4, 10, 5),
+    );
+    await store.apply(ref, ChatStoreBatch()..putMessages.add(edited));
+    await store.messages(ref, limit: 5); // runs the pending checkpoint
+    expect(dbFile(tmp, '-wal').lengthSync(), 0);
+    final image = await decryptedImage(tmp, k);
+    expect(containsBytes(image, markKeep), isTrue);
+    expect(containsBytes(image, markDeleted), isFalse,
+        reason: 'the old frame of the row must not stay in the log');
+  });
+
+  test('a reply preview update erases the old excerpt', () async {
+    final keys = MemoryKeyValueStore();
+    final store = makeStore(tmp, keys);
+    addTearDown(store.close);
+    const old = 'MARK-OLD-EXCERPT-31ab77';
+    await store.apply(
+        ref,
+        ChatStoreBatch()
+          ..putMessages.add(msg('t', 1, 'target'))
+          ..putMessages.add(msg('r', 2, 'reply',
+              replyTo: const ReplyPreview(
+                  messageId: 't',
+                  seq: 1,
+                  state: ReplyState.visible,
+                  sender: ChatSender(userId: 'u1', name: 'Sara'),
+                  excerpt: old))));
+    final k = keys.data[testKeyName]!;
+    expect(containsBytes(await decryptedImage(tmp, k), old), isTrue);
+    await store.apply(
+        ref,
+        ChatStoreBatch()
+          ..replyPreviewUpdates['t'] = const ReplyPreview(
+              messageId: 't',
+              seq: 1,
+              state: ReplyState.visible,
+              sender: ChatSender(userId: 'u1', name: 'Sara'),
+              excerpt: 'edited excerpt'));
+    await store.messages(ref, limit: 5);
+    expect(dbFile(tmp, '-wal').lengthSync(), 0);
+    expect(containsBytes(await decryptedImage(tmp, k), old), isFalse);
+    final r = (await store.messages(ref, limit: 5)).firstWhere((m) => m.id == 'r');
+    expect(r.replyTo!.excerpt, 'edited excerpt');
+  });
+
+  test('a delete that arrives only as an id erases the cached text', () async {
+    final keys = MemoryKeyValueStore();
+    final store = makeStore(tmp, keys);
+    addTearDown(store.close);
+    final target = msg('del', 1, '${filler(200)} $markDeleted ${filler(200)}');
+    await store.apply(
+        ref,
+        ChatStoreBatch()
+          ..putMessages.add(target)
+          ..putMessages.add(msg('r', 2, 'reply',
+              replyTo: ReplyPreview(
+                  messageId: 'del',
+                  seq: 1,
+                  state: ReplyState.visible,
+                  sender: target.sender,
+                  excerpt: '$markDeleted excerpt')))
+          ..putMessages.add(msg('keep', 3, 'kept $markKeep')));
+    final k = keys.data[testKeyName]!;
+    expect(containsBytes(await decryptedImage(tmp, k), markDeleted), isTrue);
+
+    // No tombstone message in the batch: only the id.
+    await store.apply(ref, ChatStoreBatch()..addTombstoneIds.add('del'));
+    await store.messages(ref, limit: 10);
+    expect(dbFile(tmp, '-wal').lengthSync(), 0);
+    final image = await decryptedImage(tmp, k);
+    expect(containsBytes(image, markDeleted), isFalse);
+    expect(containsBytes(image, markKeep), isTrue);
+    final msgs = await store.messages(ref, limit: 10);
+    expect(msgs.map((m) => m.id), ['r', 'keep']);
+    expect(msgs.first.replyTo!.state, ReplyState.deleted);
+    expect(await store.tombstoneIds(ref), {'del'});
+  });
+
+  test('a deleted account loses its name from messages, previews, members and '
+      'the pin', () async {
+    final keys = MemoryKeyValueStore();
+    final store = makeStore(tmp, keys);
+    addTearDown(store.close);
+    const markName = 'MARK-NAME-9d41c7aa';
+    const gone = ChatSender(userId: 'gone', name: markName);
+    final theirs = ChatMessage(
+      id: 'm1',
+      seq: 1,
+      rev: 1,
+      clientMsgId: 'c-m1',
+      sender: gone,
+      body: 'their message',
+      createdAt: DateTime.utc(2026, 12, 4, 10, 1),
+    );
+    await store.apply(
+        ref,
+        ChatStoreBatch()
+          ..putMessages.add(theirs)
+          ..putMessages.add(msg('m2', 2, 'a reply',
+              replyTo: const ReplyPreview(
+                  messageId: 'm1',
+                  seq: 1,
+                  state: ReplyState.visible,
+                  sender: gone,
+                  excerpt: 'their message')))
+          ..meta = ConversationMeta(
+              syncedRev: 1,
+              pin: ChatPin(
+                  message: theirs,
+                  pinnedAt: DateTime.utc(2026),
+                  pinnedByUserId: 'gone'),
+              members: const [
+                ChatMember(userId: 'gone', name: markName),
+                ChatMember(userId: 'u1', name: 'Sara'),
+              ]));
+    final k = keys.data[testKeyName]!;
+    expect(containsBytes(await decryptedImage(tmp, k), markName), isTrue);
+
+    await store.apply(
+        ref,
+        ChatStoreBatch()
+          ..deletedAccounts
+              .add(const DeletedAccountRewrite('gone', 'Deleted account')));
+    await store.messages(ref, limit: 10);
+    expect(dbFile(tmp, '-wal').lengthSync(), 0);
+    expect(containsBytes(await decryptedImage(tmp, k), markName), isFalse,
+        reason: 'the name is in no row, no free page and no log frame');
+    final msgs = await store.messages(ref, limit: 10);
+    expect(msgs.first.sender.deleted, isTrue);
+    expect(msgs.first.sender.name, 'Deleted account');
+    expect(msgs.last.replyTo!.sender!.name, 'Deleted account');
+    final meta = (await store.meta(ref))!;
+    expect(meta.members.map((m) => m.userId), ['u1']);
+    expect(meta.pin!.message.sender.name, 'Deleted account');
+    expect(meta.pin!.pinnedByUserId, isNull);
   });
 }

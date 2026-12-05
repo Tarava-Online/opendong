@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:chat_kit/chat_kit.dart';
+import 'package:crypto/crypto.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../../auth/session_store.dart';
@@ -69,7 +70,19 @@ CREATE TABLE outbox(
 ''');
 }
 
-final List<ChatStoreMigration> _migrations = [_migrateToV1];
+/// Version 2: who owns the file. One row, the SHA-256 of the user id. A file
+/// whose owner is missing (it predates this table) or is another user is never
+/// read: it is deleted and recreated.
+void _migrateToV2(Database db) {
+  db.execute('''
+CREATE TABLE owner(
+  id INTEGER NOT NULL PRIMARY KEY CHECK(id = 1),
+  user TEXT NOT NULL
+);
+''');
+}
+
+final List<ChatStoreMigration> _migrations = [_migrateToV1, _migrateToV2];
 
 /// Encrypted, erasing [ChatStore] over `package:sqlite3` built as SQLite3
 /// Multiple Ciphers (ADR-0010, "Local store and erasure").
@@ -78,6 +91,10 @@ final List<ChatStoreMigration> _migrations = [_migrateToV1];
 ///   secure storage (Android Keystore). There is never a plaintext fallback:
 ///   if the library has no cipher, or any open step fails, [ChatStoreException]
 ///   is thrown.
+/// - The store belongs to one user. The file name and the key name come from a
+///   hash of the user id, so two users never share either, and an `owner` row
+///   inside the file is checked at open (a mismatch deletes the file).
+///   [wipeLeftovers] removes whatever another user, or nobody, left behind.
 /// - `secure_delete` is ON (read back), the journal is WAL, and a purge is
 ///   followed by `wal_checkpoint(TRUNCATE)` so old pages do not stay in the
 ///   log. No full text index and no virtual table exists.
@@ -87,23 +104,55 @@ final List<ChatStoreMigration> _migrations = [_migrateToV1];
 /// - Nothing here logs; errors carry a code only.
 class EncryptedChatStore implements ChatStore {
   EncryptedChatStore({
+    required this.userId,
     required this.directory,
     required this.keys,
-    this.keyName = defaultKeyName,
     List<ChatStoreMigration>? migrations,
     this.onEvent,
     this.random,
+    this.deleteFile,
     this.checkpointRetry = const Duration(seconds: 5),
   }) : _migrationList = migrations ?? _migrations;
 
-  static const defaultKeyName = 'chat_db_key';
-  static const fileName = 'chat.db';
+  /// SHA-256 of [userId], hex. What the `owner` row holds.
+  static String ownerHash(String userId) =>
+      sha256.convert(utf8.encode(userId)).toString();
+
+  /// First 16 hex characters of [ownerHash]: the part of the file and key name
+  /// that tells users apart.
+  static String tagFor(String userId) => ownerHash(userId).substring(0, 16);
+
+  static String fileNameFor(String userId) => 'chat-${tagFor(userId)}.db';
+  static String keyNameFor(String userId) => 'chat_db_key_${tagFor(userId)}';
+
+  static const _suffixes = ['', '-wal', '-shm', '-journal'];
+
+  /// Names from builds before the per-user binding; their owner is unknown.
+  static const _legacyTag = 'legacy';
+  static final _dbFilePattern =
+      RegExp(r'^chat(?:-([0-9a-f]{16}))?\.db(?:-wal|-shm|-journal)?$');
+  static final _keyPattern = RegExp(r'^chat_db_key(?:_([0-9a-f]{16}))?$');
+  static final _tagPattern = RegExp(r'^(?:[0-9a-f]{16}|legacy)$');
+
+  /// "A wipe did not finish": the tags (not the ids) of the users whose files
+  /// or key may still exist. Kept in a file next to the databases AND in the
+  /// secure storage, so one of them failing does not lose it.
+  static const _pendingFileName = 'chat-wipe-pending';
+  static const _pendingKeyName = 'chat_wipe_pending';
+
+  /// The signed-in user this store belongs to.
+  final String userId;
 
   /// Where the database lives: the app-private (not backed up) directory.
   final Future<Directory> Function() directory;
   final SecureKeyValueStore keys;
-  final String keyName;
   final Duration checkpointRetry;
+
+  /// For tests: how a file is deleted (default: `File.deleteSync`).
+  final void Function(File file)? deleteFile;
+
+  String get fileName => fileNameFor(userId);
+  String get keyName => keyNameFor(userId);
 
   /// Receives a short code for notable events (key missing, unreadable file,
   /// busy checkpoint): never content.
@@ -162,15 +211,142 @@ class EncryptedChatStore implements ChatStore {
     return File('${dir.path}${Platform.pathSeparator}$fileName$suffix');
   }
 
+  /// Deletes [f]; true when it is gone afterwards (also if it never existed).
+  static bool _remove(File f, void Function(File)? del) {
+    if (!f.existsSync()) return true;
+    try {
+      (del ?? (File x) => x.deleteSync())(f);
+      return true;
+    } on FileSystemException {
+      return !f.existsSync(); // somebody else removed it meanwhile
+    }
+  }
+
+  /// Tries every file of this store, then reports. Throws after the last one.
   Future<void> _deleteFiles() async {
-    for (final s in const ['', '-wal', '-shm', '-journal']) {
-      final f = await _file(s);
+    var failed = false;
+    for (final s in _suffixes) {
+      if (!_remove(await _file(s), deleteFile)) failed = true;
+    }
+    if (failed) throw const ChatStoreException('delete_failed');
+  }
+
+  // ---- leftovers and the "wipe pending" marker ----
+
+  static Future<void> _leftoverQueue = Future<void>.value();
+
+  /// Removes every chat database (with its `-wal`, `-shm` and `-journal`) and
+  /// every chat key that does not belong to [keepUserId] (all of them when it
+  /// is null: nobody is signed in), plus whatever a failed [wipeAll] marked as
+  /// pending, even for [keepUserId]. Other secure storage entries are never
+  /// touched. Every item is attempted; if any could not be removed the marker
+  /// is (re)written and [ChatStoreException] `wipe_incomplete` is thrown after
+  /// the last one. Calls run one at a time.
+  static Future<void> wipeLeftovers(
+    Directory dir,
+    SecureKeyValueStore keyStorage, {
+    String? keepUserId,
+    void Function(File file)? deleteFile,
+  }) {
+    final run = _leftoverQueue
+        .then((_) => _wipeLeftovers(dir, keyStorage, keepUserId, deleteFile));
+    _leftoverQueue = run.then<void>((_) {}, onError: (Object _) {});
+    return run;
+  }
+
+  static Future<void> _wipeLeftovers(Directory dir, SecureKeyValueStore ks,
+      String? keepUserId, void Function(File)? del) async {
+    final keep = keepUserId == null ? null : tagFor(keepUserId);
+    final pending = await _readPending(dir, ks);
+    bool doomed(String tag) => tag != keep || pending.contains(tag);
+    final failed = <String>{};
+    var incomplete = false;
+
+    try {
+      if (dir.existsSync()) {
+        for (final e in dir.listSync(followLinks: false)) {
+          if (e is! File) continue;
+          final m = _dbFilePattern.firstMatch(e.uri.pathSegments.last);
+          if (m == null) continue;
+          final tag = m.group(1) ?? _legacyTag;
+          if (doomed(tag) && !_remove(e, del)) failed.add(tag);
+        }
+      }
+    } on FileSystemException {
+      incomplete = true; // the directory could not be listed
+    }
+
+    Set<String> names = const {};
+    try {
+      names = await ks.keyNames();
+    } catch (_) {
+      incomplete = true;
+    }
+    for (final name in names) {
+      final m = _keyPattern.firstMatch(name);
+      if (m == null) continue;
+      final tag = m.group(1) ?? _legacyTag;
+      if (!doomed(tag)) continue;
       try {
-        if (f.existsSync()) f.deleteSync();
-      } on FileSystemException {
-        throw const ChatStoreException('delete_failed');
+        await ks.delete(name);
+      } catch (_) {
+        failed.add(tag);
       }
     }
+
+    if (failed.isEmpty && !incomplete) {
+      if (pending.isNotEmpty) await _clearPending(dir, ks);
+      return;
+    }
+    if (failed.isNotEmpty) await _writePending(dir, ks, failed);
+    throw const ChatStoreException('wipe_incomplete');
+  }
+
+  static String _pendingPath(Directory dir) =>
+      '${dir.path}${Platform.pathSeparator}$_pendingFileName';
+
+  static Set<String> _parseTags(String text) => {
+        for (final t in text.split(','))
+          if (_tagPattern.hasMatch(t.trim())) t.trim()
+      };
+
+  static Future<Set<String>> _readPending(
+      Directory dir, SecureKeyValueStore ks) async {
+    final out = <String>{};
+    try {
+      final f = File(_pendingPath(dir));
+      if (f.existsSync()) out.addAll(_parseTags(f.readAsStringSync()));
+    } catch (_) {}
+    try {
+      final v = await ks.read(_pendingKeyName);
+      if (v != null) out.addAll(_parseTags(v));
+    } catch (_) {}
+    return out;
+  }
+
+  /// Best effort, each place on its own: a marker that cannot be written
+  /// anywhere cannot be helped.
+  static Future<void> _writePending(
+      Directory dir, SecureKeyValueStore ks, Set<String> tags) async {
+    final text = tags.join(',');
+    try {
+      dir.createSync(recursive: true);
+      File(_pendingPath(dir)).writeAsStringSync(text, flush: true);
+    } catch (_) {}
+    try {
+      await ks.write(_pendingKeyName, text);
+    } catch (_) {}
+  }
+
+  static Future<void> _clearPending(
+      Directory dir, SecureKeyValueStore ks) async {
+    try {
+      final f = File(_pendingPath(dir));
+      if (f.existsSync()) f.deleteSync();
+    } catch (_) {}
+    try {
+      await ks.delete(_pendingKeyName);
+    } catch (_) {}
   }
 
   static final _hexKey = RegExp(r'^[0-9a-f]{64}$');
@@ -178,6 +354,15 @@ class EncryptedChatStore implements ChatStore {
   Future<Database> _open() async {
     final dir = await directory();
     dir.createSync(recursive: true);
+    // Before anything of this user is opened (and awaited): what another user,
+    // or nobody, left behind goes first. A failure only stops the open when
+    // this user's own files were meant to be erased and could not be.
+    try {
+      await wipeLeftovers(dir, keys, keepUserId: userId, deleteFile: deleteFile);
+    } on ChatStoreException {
+      if ((await _readPending(dir, keys)).contains(tagFor(userId))) rethrow;
+      _event('leftover_wipe_failed');
+    }
     final path = (await _file('')).path;
 
     var key = await keys.read(keyName);
@@ -194,11 +379,12 @@ class EncryptedChatStore implements ChatStore {
       try {
         _prepare(db, key);
         return db;
-      } on _Unreadable {
+      } on _Unreadable catch (u) {
         db.close();
         if (attempt > 0) throw const ChatStoreException('unreadable_twice');
-        // Wrong key, plaintext or damaged or newer file: a cache, start empty.
-        _event('unreadable_reset');
+        // Wrong key, plaintext, damaged, newer or foreign file: a cache, start
+        // empty.
+        _event(u.code);
         await _deleteFiles();
       } catch (_) {
         db.close();
@@ -254,6 +440,19 @@ class EncryptedChatStore implements ChatStore {
         if (!db.autocommit) db.execute('ROLLBACK');
         rethrow;
       }
+    }
+
+    // The file must be this user's. Empty and unowned: claim it. Anything else
+    // (data but no owner, another owner) is never read.
+    final me = ownerHash(userId);
+    final owner = db.select('SELECT user FROM owner');
+    if (owner.isEmpty) {
+      if (db.select('SELECT 1 FROM conv LIMIT 1').isNotEmpty) {
+        throw _Unreadable('owner_missing_reset');
+      }
+      db.execute('INSERT INTO owner(id, user) VALUES (1, ?)', [me]);
+    } else if (owner.first['user'] != me) {
+      throw _Unreadable('owner_mismatch_reset');
     }
   }
 
@@ -428,6 +627,8 @@ class EncryptedChatStore implements ChatStore {
     // already known as tombstone or hidden is stored without the excerpt.
     for (final m in b.putMessages) {
       if (hidden.contains(m.id) || b.addHiddenIds.contains(m.id)) continue;
+      // A live copy of an id known as tombstone is stale: never stored again.
+      if (tombs.contains(m.id) && !m.isTombstone) continue;
       final old = db.select(
           'SELECT rev FROM msg WHERE conv = ? AND id = ?', [key, m.id]);
       if (old.isNotEmpty && m.rev <= (old.first['rev'] as num).toInt()) continue;
@@ -442,6 +643,8 @@ class EncryptedChatStore implements ChatStore {
         }
       }
       _putMsg(db, key, msg);
+      // An edit overwrites the old row: its text lives on in the log.
+      if (old.isNotEmpty) purged = true;
       if (msg.isTombstone && tombs.add(msg.id)) {
         newTombs.add(msg.id);
         db.execute('INSERT OR IGNORE INTO tomb(conv, id) VALUES (?, ?)',
@@ -490,7 +693,11 @@ class EncryptedChatStore implements ChatStore {
           [key, e.key]);
       for (final r in rows) {
         final m = _decodeMsg(r['json']);
-        if (m != null) _putMsg(db, key, m.copyWith(replyTo: e.value));
+        if (m == null) continue;
+        final next = m.copyWith(replyTo: e.value);
+        if (jsonEncode(next.toJson()) == r['json']) continue;
+        _putMsg(db, key, next);
+        purged = true; // the old excerpt lives on in the log
       }
     }
 
@@ -650,9 +857,35 @@ class EncryptedChatStore implements ChatStore {
   @override
   Future<void> wipeAll() => _run(() async {
         _closeDb();
-        await _deleteFiles();
-        await keys.delete(keyName);
         _checkpointDue = false;
+        // The key goes first: without it whatever file survives is noise. Then
+        // every file is attempted even if one fails; the failure is reported
+        // at the end and remembered for the next start.
+        var failed = false;
+        try {
+          await keys.delete(keyName);
+        } catch (_) {
+          failed = true;
+        }
+        Directory? dir;
+        try {
+          dir = await directory();
+          for (final s in _suffixes) {
+            if (!_remove(await _file(s), deleteFile)) failed = true;
+          }
+        } catch (_) {
+          failed = true;
+        }
+        if (failed) {
+          if (dir != null) {
+            await _writePending(dir, keys, {tagFor(userId)});
+          } else {
+            try {
+              await keys.write(_pendingKeyName, tagFor(userId));
+            } catch (_) {}
+          }
+          throw const ChatStoreException('wipe_incomplete');
+        }
       });
 
   void _closeDb() {
@@ -670,4 +903,7 @@ class EncryptedChatStore implements ChatStore {
       });
 }
 
-class _Unreadable implements Exception {}
+class _Unreadable implements Exception {
+  _Unreadable([this.code = 'unreadable_reset']);
+  final String code;
+}
