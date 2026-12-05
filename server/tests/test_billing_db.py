@@ -20,7 +20,7 @@ from tests.events_helpers import FixedClock, World, make_world
 from tests.groups_helpers import Users
 
 Sm = async_sessionmaker[AsyncSession]
-TABLES = ("billing_intents", "billing_purchases", "entitlement_grants")
+TABLES = ("billing_intents", "billing_purchases", "billing_purchase_tokens", "entitlement_grants")
 APP_FUNCTIONS = {
     "entitlement_active": "uuid, text",
     "billing_intent_create": "uuid, text, bytea",
@@ -34,6 +34,7 @@ NOT_FOR_APP = {"billing_assert_caller": "uuid", "billing_user_deleted": ""}
 UPDATE_COLUMN = {
     "billing_intents": "used_at",
     "billing_purchases": "checked_at",
+    "billing_purchase_tokens": "token",
     "entitlement_grants": "revoked_at",
 }
 CONFLICT = "OD409"
@@ -57,7 +58,10 @@ def later(**delta: float) -> datetime:
 async def clean_billing(db_env: DbEnv):
     """Billing rows never stay behind: the downgrade of 0019 refuses while a purchase exists."""
     yield
-    await wipe(db_env.admin_url, "TRUNCATE billing_intents, billing_purchases, entitlement_grants")
+    await wipe(
+        db_env.admin_url,
+        "TRUNCATE billing_intents, billing_purchase_tokens, billing_purchases, entitlement_grants",
+    )
 
 
 @pytest.fixture
@@ -799,7 +803,14 @@ async def test_due_lists_what_has_to_be_asked_again(
             db_env, a, "sub-over", kind="media", until=later(days=-1), linked="sub-first"
         ),
         "sub-expired": await seed(
-            db_env, a, "sub-expired", kind="media", state="expired", until=later(days=-9)
+            db_env, a, "sub-expired", kind="media", state="expired", until=later(days=-6)
+        ),
+        # Dead for more than seven days: not asked about again, active row or expired row.
+        "sub-dead": await seed(
+            db_env, a, "sub-dead", kind="media", state="expired", until=later(days=-9)
+        ),
+        "sub-dead-active": await seed(
+            db_env, a, "sub-dead-active", kind="media", until=later(days=-8)
         ),
         "sub-refunded": await seed(
             db_env, a, "sub-refunded", kind="media", state="refunded", until=later(days=-1)
@@ -808,6 +819,9 @@ async def test_due_lists_what_has_to_be_asked_again(
         "chat-new": await seed(db_env, a, "chat-new", checked=later(hours=-1)),
         "chat-refunded": await seed(
             db_env, a, "chat-refunded", state="refunded", checked=later(days=-9)
+        ),
+        "chat-expired": await seed(
+            db_env, a, "chat-expired", state="expired", checked=later(days=-9)
         ),
     }
     due = await call(sm, a, DUE, u=uid(a))
@@ -868,6 +882,130 @@ async def test_refresh_updates_one_own_row(
     )
 
 
+async def token_rows(db_env: DbEnv) -> dict[str, uuid.UUID]:
+    sql = "SELECT token, purchase_id FROM billing_purchase_tokens"
+    return dict(await admin_query(db_env.admin_url, sql))
+
+
+async def test_every_token_of_a_family_is_remembered_and_belongs_to_one_account(
+    world: World, app_sessionmaker: Sm, db_env: DbEnv
+) -> None:
+    sm, a, b = app_sessionmaker, world.alice, world.bob
+    end = later(hours=12)
+    (first,) = await media(sm, a, "fam-T0", end)
+    (renewed,) = await media(sm, a, "fam-T1", end + timedelta(days=30), linked="fam-T0")
+    assert renewed.id == first.id
+    assert await token_rows(db_env) == {"fam-T0": first.id, "fam-T1": first.id}
+    before = await admin_query(db_env.admin_url, "SELECT * FROM billing_purchases ORDER BY id")
+    # B cannot take the renewal token, alone or as the link of a newer token.
+    for token, linked in (("fam-T1", None), ("fam-T2", "fam-T1"), ("fam-T2", "fam-T0")):
+        error = await refused(
+            sm,
+            b,
+            BIND,
+            u=uid(b),
+            sku="media_30d",
+            kind="media",
+            token=token,
+            linked=linked,
+            until=end,
+            bought=None,
+        )
+        assert sqlstate(error) == CONFLICT, (token, linked)
+        assert "fam-T" not in str(error.orig)
+    assert await token_rows(db_env) == {"fam-T0": first.id, "fam-T1": first.id}
+    after = await admin_query(db_env.admin_url, "SELECT * FROM billing_purchases ORDER BY id")
+    assert after == before
+    assert await call(sm, b, LIST, u=uid(b)) == []
+    # A binds the next token linked to the renewal token: the same row.
+    (third,) = await media(sm, a, "fam-T2", end + timedelta(days=60), linked="fam-T1")
+    assert third.id == first.id
+    assert await token_rows(db_env) == dict.fromkeys(("fam-T0", "fam-T1", "fam-T2"), first.id)
+    # A renewal token alone, with no link, is still the same row and no new one.
+    (alone,) = await media(sm, a, "fam-T1", end)
+    assert alone.id == first.id and alone.valid_until == third.valid_until
+    assert await count(db_env, "billing_purchases") == 1
+    # The first token is what Bazaar is asked about, whatever the renewal tokens are.
+    await admin_query(
+        db_env.admin_url, "UPDATE billing_purchases SET valid_until = now() + interval '6 hours'"
+    )
+    (due,) = await call(sm, a, DUE, u=uid(a))
+    assert (due.id, due.token) == (first.id, "fam-T0")
+    # Another account's session reads none of it.
+    error = await refused(sm, b, "SELECT * FROM billing_purchase_tokens")
+    assert "permission denied" in str(error)
+
+
+async def test_a_refunded_family_gives_a_new_token_a_row_of_its_own(
+    world: World, app_sessionmaker: Sm, db_env: DbEnv
+) -> None:
+    sm, a = app_sessionmaker, world.alice
+    end = later(days=30)
+    (old,) = await media(sm, a, "ref-T0", end)
+    await admin_query(
+        db_env.admin_url, "UPDATE billing_purchases SET state = 'refunded' WHERE id = :i", i=old.id
+    )
+    # The refunded row is final: its own tokens keep finding it.
+    (stays,) = await media(sm, a, "ref-T0", end + timedelta(days=30))
+    assert stays.id == old.id and stays.state == "refunded"
+    # A token that is new, linked to the refunded family, starts a new row.
+    (fresh,) = await media(sm, a, "ref-T5", end, linked="ref-T0")
+    assert fresh.id != old.id and fresh.state == "active"
+    assert await count(db_env, "billing_purchases") == 2
+    assert await token_rows(db_env) == {"ref-T0": old.id, "ref-T5": fresh.id}
+    assert await active(sm, a, a, "media") is True
+    # The next token of the new row finds the new row, not the refunded one.
+    (next_one,) = await media(sm, a, "ref-T6", end + timedelta(days=30), linked="ref-T5")
+    assert next_one.id == fresh.id
+    (also,) = await media(sm, a, "ref-T7", end + timedelta(days=60), linked="ref-T0")
+    assert also.id == fresh.id
+    assert await count(db_env, "billing_purchases") == 2
+    ((state,),) = await admin_query(
+        db_env.admin_url, "SELECT state FROM billing_purchases WHERE id = :i", i=old.id
+    )
+    assert state == "refunded"
+
+
+async def test_a_bind_in_flight_holds_the_account_against_its_deletion(
+    users: Users, app_sessionmaker: Sm, db_env: DbEnv
+) -> None:
+    import asyncio
+
+    leaver = await users.new("Leaver")
+    delete = (
+        "UPDATE users SET deleted_at = now(), phone_e164 = NULL, password_hash = NULL, "
+        "display_name = NULL WHERE id = :i"
+    )
+    task: asyncio.Task | None = None
+    try:
+        async with user_session(uid(leaver), sessionmaker=app_sessionmaker) as s:
+            await s.execute(
+                text(BIND),
+                {
+                    "u": uid(leaver),
+                    "sku": "media_30d",
+                    "kind": "media",
+                    "token": "tok-race",
+                    "linked": "tok-race-first",
+                    "until": later(days=30),
+                    "bought": None,
+                },
+            )
+            # The deletion, on a second connection, waits for the transaction of the bind.
+            task = asyncio.create_task(admin_query(db_env.admin_url, delete, i=uid(leaver)))
+            await asyncio.sleep(1.0)
+            assert not task.done()
+        # The bind committed; the deletion goes through and its trigger removes the purchase.
+        await asyncio.wait_for(task, timeout=15)
+    finally:
+        if task is not None:
+            await asyncio.wait_for(task, timeout=15)
+    where = f"user_id = '{uid(leaver)}'"
+    assert await count(db_env, "billing_purchases", where) == 0
+    assert await count(db_env, "billing_purchase_tokens", where) == 0
+    assert await count(db_env, "users", f"id = '{uid(leaver)}' AND deleted_at IS NOT NULL") == 1
+
+
 # ---------------------------------------------------------------- deleted accounts
 async def test_deleting_an_account_erases_its_billing_rows_and_frees_the_token(
     world: World, users: Users, app_sessionmaker: Sm, db_env: DbEnv
@@ -884,17 +1022,17 @@ async def test_deleting_an_account_erases_its_billing_rows_and_frees_the_token(
     await grant(db_env, user=keeper)
     group_grant = await grant(db_env, group=world.group["id"], kind="media")
     where = f"user_id = '{uid(leaver)}'"
-    assert [await count(db_env, t, where) for t in TABLES] == [1, 2, 1]
+    assert [await count(db_env, t, where) for t in TABLES] == [1, 2, 3, 1]
     # Before: the token is taken.
     assert sqlstate(await refused_bind(sm, keeper, "tok-leaver")) == CONFLICT
 
     r = await leaver.delete_account()
     assert r.status_code in (200, 204), r.text
 
-    assert [await count(db_env, t, where) for t in TABLES] == [0, 0, 0]
+    assert [await count(db_env, t, where) for t in TABLES] == [0, 0, 0, 0]
     # Other accounts and the group grant are untouched.
     keeper_where = f"user_id = '{uid(keeper)}'"
-    assert [await count(db_env, t, keeper_where) for t in TABLES] == [1, 1, 1]
+    assert [await count(db_env, t, keeper_where) for t in TABLES] == [1, 1, 1, 1]
     assert await count(db_env, "entitlement_grants", f"id = '{group_grant}'") == 1
     # The same Bazaar tokens bind to a new account, the linked one too.
     again = await users.new("Again")

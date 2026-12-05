@@ -80,7 +80,8 @@ async def _setup_roles(admin_url: str, owner_pw: str, app_pw: str) -> None:
 RESET_STATEMENTS = [
     # 0019_billing; the trigger on users goes with its function.
     "DROP FUNCTION IF EXISTS billing_user_deleted() CASCADE",
-    "DROP TABLE IF EXISTS billing_intents, billing_purchases, entitlement_grants CASCADE",
+    "DROP TABLE IF EXISTS billing_intents, billing_purchase_tokens, billing_purchases, "
+    "entitlement_grants CASCADE",
     "DROP FUNCTION IF EXISTS entitlement_active(uuid, text)",
     "DROP FUNCTION IF EXISTS billing_intent_create(uuid, text, bytea)",
     "DROP FUNCTION IF EXISTS billing_intent_consume(uuid, text, bytea)",
@@ -334,7 +335,8 @@ def no_receipts(db_env: DbEnv) -> None:
             db_env.admin_url,
             "TRUNCATE expense_receipts, event_guest_dues, ledger_lines, ledger_entries, "
             "ledger_transfers, fund_custodian_offers, ledger_debts, transfer_receipts, "
-            "event_covers, billing_intents, billing_purchases, entitlement_grants, "
+            "event_covers, billing_intents, billing_purchase_tokens, billing_purchases, "
+            "entitlement_grants, "
             "chat_former_senders, chat_reads, chat_hidden, chat_reactions, "
             "chat_mentions, chat_messages, chat_conversations",
         )

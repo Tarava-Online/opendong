@@ -40,7 +40,15 @@ Users are soft-deleted. An AFTER UPDATE OF deleted_at trigger on ``users`` remov
 account's purchases, intents and user grants in the same transaction, so the person can create a
 new account and bind the same Bazaar token again.
 
-The downgrade drops the objects and refuses (and changes nothing) while a purchase exists.
+``billing_purchase_tokens`` holds every token of a subscription family (the first one, each
+renewal, each restored one): ``billing_purchase_bind`` stores them and checks the conflict
+against them, so a renewal token of account A cannot be bound by account B, with or without a
+linked token. ``billing_purchase_due`` still returns the first token of the row, the only one
+the Bazaar status API answers for. Like the other tables it has forced RLS, the owner policy
+and no privilege for the application role.
+
+The downgrade drops the objects and refuses (and changes nothing) while a purchase exists or a
+grant is neither revoked nor expired.
 
 Revision ID: 0019_billing
 Revises: 0018_chat
@@ -55,7 +63,7 @@ down_revision = "0018_chat"
 branch_labels = None
 depends_on = None
 
-TABLES = ("billing_intents", "billing_purchases", "entitlement_grants")
+TABLES = ("billing_intents", "billing_purchases", "billing_purchase_tokens", "entitlement_grants")
 
 # (signature, executable by the application)
 FUNCTIONS = (
@@ -124,6 +132,16 @@ def _create_tables() -> None:
         "CREATE INDEX billing_purchases_linked ON billing_purchases (linked_token) "
         "WHERE linked_token IS NOT NULL"
     )
+    # Every token of a subscription family (the first one, each renewal, each restored one),
+    # so the account that owns the family is the only one that can bind any of them.
+    _run(
+        "CREATE TABLE billing_purchase_tokens ("
+        "token text PRIMARY KEY CHECK (char_length(token) BETWEEN 1 AND 2048), "
+        "purchase_id uuid NOT NULL REFERENCES billing_purchases (id) ON DELETE CASCADE, "
+        "user_id uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE)"
+    )
+    _run("CREATE INDEX billing_purchase_tokens_purchase ON billing_purchase_tokens (purchase_id)")
+    _run("CREATE INDEX billing_purchase_tokens_user ON billing_purchase_tokens (user_id)")
     _run(
         "CREATE TABLE entitlement_grants ("
         "id uuid PRIMARY KEY DEFAULT gen_random_uuid(), "
@@ -172,7 +190,11 @@ BEGIN
   IF p_user IS NULL OR v_me IS NULL OR p_user <> v_me THEN
     RAISE EXCEPTION 'billing: not the signed-in account' USING ERRCODE = 'insufficient_privilege';
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM public.users u WHERE u.id = v_me AND u.deleted_at IS NULL) THEN
+  -- The lock is held to the end of the transaction: the deletion of the account (an UPDATE of
+  -- users) waits for a bind in flight, and its trigger then removes what the bind wrote. A
+  -- bind that starts after the deletion committed finds no live row.
+  PERFORM 1 FROM public.users u WHERE u.id = v_me AND u.deleted_at IS NULL FOR SHARE;
+  IF NOT FOUND THEN
     RAISE EXCEPTION 'billing: the account is deleted' USING ERRCODE = 'insufficient_privilege';
   END IF;
 END"""
@@ -241,18 +263,29 @@ BEGIN
     PERFORM pg_catalog.pg_advisory_xact_lock(
       pg_catalog.hashtextextended('billing:' || v_key, 0));
   END LOOP;
-  IF EXISTS (SELECT 1 FROM public.billing_purchases b
-    WHERE b.user_id <> p_user
-      AND (b.purchase_token IN (p_token, v_linked) OR b.linked_token IN (p_token, v_linked))) THEN
+  -- Every token of a family is in billing_purchase_tokens, so a renewal token that another
+  -- account stored conflicts whether it comes as the token or as the linked token.
+  IF EXISTS (SELECT 1 FROM public.billing_purchase_tokens t
+      WHERE t.user_id <> p_user AND t.token IN (p_token, v_linked))
+     OR EXISTS (SELECT 1 FROM public.billing_purchases b
+      WHERE b.user_id <> p_user AND b.purchase_token IN (p_token, v_linked)) THEN
     RAISE EXCEPTION 'billing_token_conflict' USING ERRCODE = 'OD409';
   END IF;
-  -- The same token of this account: idempotent.
+  -- A token this account already stored (the first one or a later one): idempotent. A refunded
+  -- row is final and is still the row of its own tokens.
   SELECT b.id INTO v_id FROM public.billing_purchases b
-    WHERE b.user_id = p_user AND b.purchase_token = p_token FOR UPDATE;
-  -- A renewal or a restored token of a subscription this account already has.
+    WHERE b.user_id = p_user AND (b.purchase_token = p_token OR EXISTS (
+      SELECT 1 FROM public.billing_purchase_tokens t
+        WHERE t.purchase_id = b.id AND t.token = p_token))
+    FOR UPDATE;
+  -- A renewal or a restored token of a subscription this account already has. A refunded
+  -- family does not take a new token: that one is a new purchase and gets a row of its own.
   IF v_id IS NULL AND v_linked IS NOT NULL THEN
     SELECT b.id INTO v_id FROM public.billing_purchases b
-      WHERE b.user_id = p_user AND (b.linked_token = v_linked OR b.purchase_token = v_linked)
+      WHERE b.user_id = p_user AND b.state <> 'refunded'
+        AND (b.linked_token = v_linked OR b.purchase_token = v_linked OR EXISTS (
+          SELECT 1 FROM public.billing_purchase_tokens t
+            WHERE t.purchase_id = b.id AND t.token = v_linked))
       ORDER BY b.valid_until DESC NULLS LAST, b.created_at, b.id LIMIT 1 FOR UPDATE;
   END IF;
   IF v_id IS NULL THEN
@@ -279,6 +312,13 @@ BEGIN
       checked_at = now()
       WHERE b.id = v_id;
   END IF;
+  -- Remember every token of this call, and the first token of the row. A token that is stored
+  -- already is kept as it is (it is this account's: the conflict check ran under the locks).
+  INSERT INTO public.billing_purchase_tokens (token, purchase_id, user_id)
+    SELECT k, v_id, p_user FROM unnest(ARRAY[p_token, v_linked, (
+      SELECT x.purchase_token FROM public.billing_purchases x WHERE x.id = v_id)]) AS k
+    WHERE k IS NOT NULL
+    ON CONFLICT (token) DO NOTHING;
   RETURN QUERY SELECT {_PURCHASE_SELECT} FROM public.billing_purchases b WHERE b.id = v_id;
 END"""
 
@@ -291,15 +331,20 @@ END"""
 
 # The only function that returns a token. A subscription is due when its period has ended or
 # ends within a day (an expired one too: a renewal may have happened), a one-time purchase when
-# it was last checked more than a day ago (refund detection). A refund is final.
+# it was last checked more than a day ago (refund detection). A refund is final. A subscription
+# that ended more than seven days ago is dead and is not asked about again (a restore binds it
+# anew). The token returned is the first one of the row: the Bazaar status API answers for that
+# one only.
 _PURCHASE_DUE = """
 BEGIN
   PERFORM public.billing_assert_caller(p_user);
   RETURN QUERY SELECT b.id, b.sku, b.kind, b.purchase_token, b.linked_token
     FROM public.billing_purchases b
     WHERE b.user_id = p_user AND b.state <> 'refunded'
-      AND ((b.valid_until IS NOT NULL AND b.valid_until <= now() + interval '1 day')
-        OR (b.valid_until IS NULL AND b.checked_at < now() - interval '24 hours'))
+      AND ((b.valid_until IS NOT NULL AND b.valid_until <= now() + interval '1 day'
+            AND b.valid_until > now() - interval '7 days')
+        OR (b.valid_until IS NULL AND b.state = 'active'
+            AND b.checked_at < now() - interval '24 hours'))
     ORDER BY b.created_at, b.id;
 END"""
 
@@ -325,6 +370,7 @@ END"""
 # The personal data is erased with the account, so the person can bind the token again.
 _USER_DELETED = """
 BEGIN
+  DELETE FROM public.billing_purchase_tokens WHERE user_id = NEW.id;
   DELETE FROM public.billing_purchases WHERE user_id = NEW.id;
   DELETE FROM public.billing_intents WHERE user_id = NEW.id;
   DELETE FROM public.entitlement_grants WHERE user_id = NEW.id;
@@ -402,12 +448,17 @@ BEGIN
     RAISE EXCEPTION 'cannot downgrade 0019_billing: billing_purchases is not empty. '
       'The purchases would be lost. Nothing was changed.';
   END IF;
+  IF EXISTS (SELECT 1 FROM public.entitlement_grants g
+      WHERE g.revoked_at IS NULL AND (g.valid_until IS NULL OR g.valid_until > now())) THEN
+    RAISE EXCEPTION 'cannot downgrade 0019_billing: entitlement_grants has a grant that is '
+      'neither revoked nor expired. The free entitlements would be lost. Nothing was changed.';
+  END IF;
 END $$"""
 
 
 def downgrade() -> None:
-    # No purchase may appear between the check and the end of the transaction.
-    _run("LOCK TABLE billing_purchases IN ACCESS EXCLUSIVE MODE")
+    # No purchase or grant may appear between the check and the end of the transaction.
+    _run("LOCK TABLE billing_purchases, entitlement_grants IN ACCESS EXCLUSIVE MODE")
     _run(_REFUSE_WITH_PURCHASES)
     _run("DROP TRIGGER users_billing_deleted ON public.users")
     # With the tables go their keys, policies and indexes.
