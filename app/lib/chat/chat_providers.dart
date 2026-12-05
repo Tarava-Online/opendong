@@ -1,20 +1,46 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:chat_kit/chat_kit.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../auth/auth_providers.dart';
 import '../config/app_config.dart';
 import 'chat_auth.dart';
 import 'chat_socket.dart';
 import 'chat_transport.dart';
+import 'store/encrypted_chat_store.dart';
 
-/// THE seam for the local cache and outbox. Phase 1 keeps everything in memory
-/// (nothing is written to disk and nothing survives a restart); E8-5c replaces
-/// this one provider with the encrypted store. The session provider wipes it
-/// whenever the signed-in session goes away.
-final chatStoreProvider = Provider<ChatStore>((ref) => MemoryChatStore());
+/// Where the encrypted chat database lives: the app-private support directory
+/// (not backed up: see `data_extraction_rules.xml` and `allowBackup=false`).
+final chatStoreDirectoryProvider = Provider<Future<Directory> Function()>(
+  (ref) => () async {
+    final base = await getApplicationSupportDirectory();
+    return Directory('${base.path}${Platform.pathSeparator}chat');
+  },
+);
+
+/// THE seam for the local cache and outbox: the encrypted SQLite store (ADR-0010,
+/// "Local store and erasure"). One instance per signed-in user, opened lazily on
+/// first use, closed when the user changes or signs out. The session provider
+/// wipes it (files and key) whenever the signed-in session goes away. Tests
+/// override this with `MemoryChatStore`.
+final chatStoreProvider = Provider<ChatStore>((ref) {
+  // Rebuilt (and the old one closed) when the signed-in user changes.
+  ref.watch(
+    authControllerProvider.select(
+      (auth) => auth.status == AuthStatus.signedIn ? auth.user?.id : null,
+    ),
+  );
+  final store = EncryptedChatStore(
+    directory: ref.watch(chatStoreDirectoryProvider),
+    keys: ref.watch(secureKeyValueStoreProvider),
+  );
+  ref.onDispose(() => unawaited(store.close().catchError((Object _) {})));
+  return store;
+});
 
 /// Called when a tombstone or a hide removes a message (images, phase 2).
 final chatCacheEvictorProvider = Provider<ChatCacheEvictor>(
@@ -80,13 +106,18 @@ final chatSessionProvider = Provider<ChatSession?>((ref) {
   WidgetsBinding.instance.addObserver(lifecycle);
   sockets.setForeground(lifecycle.isForeground);
 
+  // Resume the queued sends of the last run (the outbox survives a restart).
+  final resume = _OutboxResumer(ref.container, store);
+  unawaited(resume.start());
+
   ref.onDispose(() {
     WidgetsBinding.instance.removeObserver(lifecycle);
+    resume.dispose();
     // Controllers listen to this and wipe; the store is wiped here as well so
     // that nothing depends on a screen being open.
     auth.end();
     sockets.dispose();
-    unawaited(store.wipeAll());
+    unawaited(store.wipeAll().catchError((Object _) {}));
   });
 
   return ChatSession(
@@ -98,6 +129,68 @@ final chatSessionProvider = Provider<ChatSession?>((ref) {
     evictor: ref.watch(chatCacheEvictorProvider),
   );
 });
+
+/// After sign-in, opens the controller of every conversation that still has
+/// queued sends, so they go out without the user opening that chat. It uses the
+/// same autoDispose provider as the screens (one controller per conversation,
+/// so nothing is sent twice) and lets go of a controller once its outbox is
+/// empty, or the conversation is lost or over.
+class _OutboxResumer {
+  _OutboxResumer(this._container, this._store);
+
+  final ProviderContainer _container;
+  final ChatStore _store;
+  final List<void Function()> _releases = [];
+  bool _disposed = false;
+
+  Future<void> start() async {
+    final List<ConversationRef> pending;
+    try {
+      pending = await _store.conversationsWithOutbox();
+    } catch (_) {
+      return; // no store, no resume; the chat itself reports its own errors
+    }
+    if (_disposed) return;
+    for (final conversation in pending) {
+      final sub = _container.listen<ChatController?>(
+        chatControllerProvider(conversation),
+        (_, _) {},
+      );
+      final controller = sub.read();
+      if (controller == null) {
+        sub.close();
+        continue;
+      }
+      late void Function() release;
+      var released = false;
+      void check() {
+        final done =
+            controller.phase == ChatPhase.lostAccess ||
+            controller.phase == ChatPhase.ended ||
+            (controller.phase == ChatPhase.ready && controller.outbox.isEmpty);
+        if (done) release();
+      }
+
+      release = () {
+        if (released) return;
+        released = true;
+        controller.removeListener(check);
+        _releases.remove(release);
+        sub.close();
+      };
+      _releases.add(release);
+      controller.addListener(check);
+      check();
+    }
+  }
+
+  void dispose() {
+    _disposed = true;
+    for (final release in [..._releases]) {
+      release();
+    }
+  }
+}
 
 /// The socket is open only while the app is in the foreground.
 class _Foreground with WidgetsBindingObserver {

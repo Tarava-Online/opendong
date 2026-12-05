@@ -138,6 +138,8 @@ Future<void> _open(
       ...fakeBackendOverrides(adapter),
       authControllerProvider.overrideWith(SignedInAuthController.new),
       chatSocketFactoryProvider.overrideWithValue(_NoSocket()),
+      // Widget tests run without real I/O: the encrypted store has its own tests.
+      chatStoreProvider.overrideWithValue(MemoryChatStore()),
     ],
   );
   await tester.pump(const Duration(milliseconds: 100));

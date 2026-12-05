@@ -60,6 +60,8 @@ void main() {
         // Before the event starts, as in the other event screen tests.
         todayProvider.overrideWithValue(() => DateTime.utc(2026, 11, 25)),
         chatSocketFactoryProvider.overrideWithValue(_NoSocket()),
+        // Widget tests run without real I/O: the encrypted store has its own tests.
+        chatStoreProvider.overrideWithValue(MemoryChatStore()),
       ],
     );
     await tapVisible(tester, find.byKey(const Key('event-e1')));
