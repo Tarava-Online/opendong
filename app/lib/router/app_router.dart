@@ -9,6 +9,7 @@ import '../features/auth/profile_gate_screen.dart';
 import '../features/auth/recover_confirm_screen.dart';
 import '../features/auth/recover_request_screen.dart';
 import '../features/auth/signup_screen.dart';
+import '../features/chat/event_chat_screen.dart';
 import '../features/events/event_form_screen.dart';
 import '../features/events/event_hub_screen.dart';
 import '../features/events/events_screen.dart';
@@ -53,6 +54,7 @@ abstract final class AppRoutes {
   static const pendingInvites = '/groups/invites';
   static const eventNew = '/events/new';
   static String event(String id) => '/events/${Uri.encodeComponent(id)}';
+  static String eventChat(String id) => '${event(id)}/chat';
 
   static const _signedOutRoutes = {login, signup, recover, recoverConfirm};
 
@@ -169,6 +171,15 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         redirect: needsGroup,
         builder: (context, state) =>
             EventHubScreen(eventId: state.pathParameters['eventId']!),
+      ),
+      GoRoute(
+        path: '${AppRoutes.events}/:eventId/chat',
+        redirect: needsGroup,
+        builder: (context, state) => EventChatScreen(
+          eventId: state.pathParameters['eventId']!,
+          // The event's name, passed by the hub; absent after a deep link.
+          title: state.extra is String ? state.extra! as String : null,
+        ),
       ),
       GoRoute(
         path: AppRoutes.splash,

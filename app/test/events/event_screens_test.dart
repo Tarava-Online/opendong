@@ -307,8 +307,8 @@ void main() {
       expect(find.text('ضریب ۰٫۵ • پرداخت با علی'), findsOneWidget);
       await tester.tapAt(const Offset(10, 10));
       await tester.pumpAndSettle();
-      // Chat and gallery; expenses are there.
-      expect(find.text('به‌زودی'), findsNWidgets(2));
+      // Only the gallery is still to come: chat is a tab now.
+      expect(find.text('به‌زودی'), findsOneWidget);
       expect(find.text('۰ تومان'), findsWidgets);
 
       await tapVisible(tester, find.byKey(const Key('open-maps')));

@@ -9,6 +9,8 @@ import '../api/api_error.dart';
 import '../api/api_models.dart';
 import '../api/auth_api.dart';
 import '../api/auth_interceptor.dart';
+import '../chat/store/chat_store_directory.dart';
+import '../chat/store/encrypted_chat_store.dart';
 import '../config/app_config.dart';
 import '../events/map_cache.dart';
 import '../push/push_registration.dart';
@@ -61,7 +63,7 @@ final authApiProvider = Provider<AuthApi>((ref) {
       refresh: (refreshToken, deviceId) =>
           api.refresh(refreshToken: refreshToken, deviceId: deviceId),
       onSessionExpired: () {
-        ref.read(authControllerProvider.notifier).sessionExpired();
+        unawaited(ref.read(authControllerProvider.notifier).sessionExpired());
       },
     ),
   );
@@ -126,6 +128,9 @@ class AuthController extends Notifier<AuthState> {
       // A logout cut short may have left the distributor registered.
       unawaited(_releasePush());
       state = const AuthState.signedOut();
+      // Nobody is signed in: no chat file or key may exist (a crash, a kill or
+      // a failed wipe can leave them). Awaited, so it is done when this ends.
+      await _wipeChatLeftovers();
       return;
     }
     state = const AuthState.signedIn();
@@ -277,7 +282,7 @@ class AuthController extends Notifier<AuthState> {
     );
     if (generation != session.generation) return;
     await session.clearSession();
-    _endSession();
+    await _endSession();
   }
 
   /// Revokes the session on the server (best effort) and clears it locally.
@@ -296,18 +301,34 @@ class AuthController extends Notifier<AuthState> {
       // The local session is cleared either way.
     }
     await session.clearSession();
-    _endSession();
+    await _endSession();
   }
 
   /// The signed-in session is over: drops what it left on disk outside the
-  /// session store.
-  void _endSession() {
+  /// session store, chat database and key included.
+  Future<void> _endSession() async {
     if (!ref.mounted) return;
     unawaited(ref.read(mapTileCacheProvider).clear());
     // Expiry and account deletion: the server drops the subscription with the
     // session (or the sender does), only the phone is left to do.
     unawaited(_releasePush());
     state = const AuthState.signedOut();
+    // The chat session wipes its own store when it is torn down, but a session
+    // that never got a profile (a cold start whose token was rejected) never
+    // had one, and a wipe can fail: so everything is cleared here too, awaited.
+    await _wipeChatLeftovers();
+  }
+
+  /// Removes every chat database and key (nobody is signed in). A failure
+  /// leaves a marker that the next start retries; it never blocks signing out.
+  Future<void> _wipeChatLeftovers() async {
+    try {
+      final locate = ref.read(chatStoreDirectoryProvider);
+      final storage = ref.read(secureKeyValueStoreProvider);
+      await EncryptedChatStore.wipeLeftovers(await locate(), storage);
+    } catch (_) {
+      // Nothing to report here: the marker (or the next start) covers it.
+    }
   }
 
   Future<void> _releasePush() async {
@@ -317,7 +338,5 @@ class AuthController extends Notifier<AuthState> {
   }
 
   /// Called by the interceptor when the refresh token was rejected.
-  void sessionExpired() {
-    _endSession();
-  }
+  Future<void> sessionExpired() => _endSession();
 }

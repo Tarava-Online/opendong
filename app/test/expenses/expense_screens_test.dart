@@ -832,9 +832,11 @@ void main() {
       );
     });
 
-    expenseContainer(tester)
-        .read(authControllerProvider.notifier)
-        .sessionExpired();
+    unawaited(
+      expenseContainer(tester)
+          .read(authControllerProvider.notifier)
+          .sessionExpired(),
+    );
     await tester.pumpAndSettle();
 
     expect(filled, isTrue);
@@ -853,9 +855,11 @@ void main() {
     final cache = PaintingBinding.instance.imageCache;
     expect(cache.currentSize + cache.liveImageCount, greaterThan(0));
 
-    expenseContainer(tester)
-        .read(authControllerProvider.notifier)
-        .sessionExpired();
+    unawaited(
+      expenseContainer(tester)
+          .read(authControllerProvider.notifier)
+          .sessionExpired(),
+    );
     await tester.pumpAndSettle();
 
     expect(cache.currentSize, 0);

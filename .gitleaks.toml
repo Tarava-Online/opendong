@@ -3,11 +3,10 @@ title = "Open Dong gitleaks configuration"
 [extend]
 useDefault = true
 
-# Findings that are not secrets. Keep this list short and explain each entry.
 [[allowlists]]
-description = "Vendored SQLite3 Multiple Ciphers sources (public upstream code with hex constants)"
-paths = ['''app/third_party/sqlite3mc/''']
+description = "Vendored SQLite3 Multiple Ciphers C sources: API names such as sqlite3_..._key match the generic key rule"
+paths = ['''^app/third_party/sqlite3mc/''']
 
 [[allowlists]]
-description = "Fixed fake key used as a test vector for the chat store erasure test"
-paths = ['''app/test/chat/store/erasure_test\.dart''']
+description = "Fixed throwaway test key of the erasure test, not a credential"
+regexes = ['''00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff''']
