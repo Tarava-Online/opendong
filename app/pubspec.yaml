@@ -33,6 +33,52 @@ dependencies:
   # Reusable chat client (ADR-0010).
   chat_kit:
     path: packages/chat_kit
+  # Encrypted local chat store: package:sqlite3 over the vendored SQLite3
+  # Multiple Ciphers amalgamation, built from source (see hooks below).
+  # TEMPORARY pin: Flutter 3.44.6 pins meta 1.18.0, which blocks sqlite3 >=3.6.
+  # Lift it when the SDK allows (see third_party/README.md).
+  sqlite3: ">=3.0.0 <3.6.0"
+
+# `source: source` compiles the pinned amalgamation in third_party/ (no binary
+# download, F-Droid safe). Path is relative to this pubspec.
+# default_options is off because sqlite3 3.5.2's default list contains
+# SQLITE_ENABLE_BATCH_ATOMIC_WRITE, which SQLite3 Multiple Ciphers rejects
+# (#error). The list below is the 3.5.2 default list (hook/description.dart,
+# _defaultDefines) minus that one define; additional_flags cannot undefine it
+# because the hook passes flags before the -D defines.
+hooks:
+  user_defines:
+    sqlite3:
+      source: source
+      path: third_party/sqlite3mc/sqlite3mc_amalgamation.c
+      defines:
+        default_options: false
+        defines:
+          - SQLITE_ENABLE_DBSTAT_VTAB
+          - SQLITE_ENABLE_FTS5
+          - SQLITE_ENABLE_RTREE
+          - SQLITE_ENABLE_MATH_FUNCTIONS
+          - SQLITE_DQS=0
+          - SQLITE_DEFAULT_MEMSTATUS=0
+          - SQLITE_TEMP_STORE=2
+          - SQLITE_MAX_EXPR_DEPTH=0
+          - SQLITE_STRICT_SUBTYPE=1
+          - SQLITE_OMIT_AUTHORIZATION
+          - SQLITE_OMIT_DECLTYPE
+          - SQLITE_OMIT_DEPRECATED
+          - SQLITE_OMIT_PROGRESS_CALLBACK
+          - SQLITE_OMIT_SHARED_CACHE
+          - SQLITE_OMIT_TCL_VARIABLE
+          - SQLITE_OMIT_TRACE
+          - SQLITE_USE_ALLOCA
+          - SQLITE_ENABLE_SESSION
+          - SQLITE_ENABLE_PREUPDATE_HOOK
+          - SQLITE_UNTESTABLE
+          - SQLITE_HAVE_ISNAN
+          - SQLITE_HAVE_LOCALTIME_R
+          - SQLITE_HAVE_LOCALTIME_S
+          - SQLITE_HAVE_MALLOC_USABLE_SIZE
+          - SQLITE_HAVE_STRCHRNUL
 
 dev_dependencies:
   flutter_test:
