@@ -100,8 +100,12 @@ ADR-0010 `can_read` and `can_post` stay as they are, plus two conditions when en
 - `can_post` also needs the sender to hold an active `chat` entitlement (own purchase or grant).
   The organizer holds one by definition. Without it the member is a reader (`chat_read_only`
   with reason `not_paid`).
-- There is no exception class in this version: a participant without an entitlement is a
-  reader (open question 1).
+- One exception, decided by the owner on 2026-12-05: an **event guest**, an account that was
+  invited to this one event without joining the group, may read and post in that event's chat
+  without an entitlement, as long as the conversation is unlocked. The guest has nothing in any
+  other event. Event guests do not exist yet; their model is the work of DONG-113 and a
+  separate ADR (it amends ADR-0004, 0005 and 0010). Until then the exception has no effect and
+  everyone else is a reader.
 
 A locked conversation answers like a read-only one with reason `locked`. The app tells the
 organizer how to unlock it and tells the others that the organizer has not unlocked the chat.
@@ -112,6 +116,9 @@ Uploading a shared file (ADR-0009) or a chat image needs an active `media` entit
 uploader. This amends ADR-0009, which says upload opens at publication and never closes: it now
 also needs the entitlement. Avatars, event covers and receipt photos stay free. When the
 entitlement ends:
+
+An event guest may upload to the shared files of the event they were invited to without an own
+`media` entitlement (owner decision 2026-12-05); see open question 6 for who carries the cost.
 
 1. Day 0: no new uploads. Files stay visible to the event as before and the owner of the files
    can download all of them.
@@ -176,8 +183,10 @@ not post. That is acceptable: the pilot is the only server with enforcement on.
 
 | # | Question | Recommended answer |
 | --- | --- | --- |
-| 1 | The owner asked that "guests" may post without paying. In ADR-0005 a guest is an event-only participant without an account, so a guest cannot use the chat at all; a bearer is a group member who pays for someone and must not be exempt. | No exception now. An event-only guest account is a separate later item; decided by the owner |
+| 1 | May an invited event guest (an account, not in the group) chat and use the gallery in that one event without paying? | Decided by the owner 2026-12-05: yes, in that event only; the model is DONG-113 |
 | 2 | May a member buy chat when the organizer has not, to unlock the conversation for the group? | No: only the organizer's purchase (or grant) unlocks |
 | 3 | Does the day 15 deletion include chat images the person sent, or only shared files? | Decided as recommended, the owner may overturn it: both are media the person uploaded; chat text stays |
 | 4 | Bazaar API: the new per-app token method or the old OAuth method; the endpoint that validates a one-time purchase; whether the original token shows renewals. | New token method if it covers both; checked with a real call and the 5 minute test subscription in DONG-105 |
 | 5 | Product price ceiling of the Bazaar panel for the 919,000 toman plan. | Ask Bazaar to raise it if the panel refuses |
+| 6 | Who carries a guest's media? | Guest uploads count as the organizer's: they are allowed only while the organizer (or a group grant) holds an active `media` entitlement, and they are deleted with the organizer's files at the day 15 deletion. Otherwise free accounts could use guest invitations to avoid paying |
+| 7 | Cap on guests per event, and may a person be a guest of many events? | A cap per event (number to set in the guest ADR); a guest is free only inside the event they were invited to, and pays for chat anywhere else |
