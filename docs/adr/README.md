@@ -13,6 +13,7 @@ We use the format described by Michael Nygard: one short file per decision.
 | [0007](0007-ledger-fund-settlement.md) | Ledger, fund, dong engine and settlement | Accepted | 2026-11-28 |
 | [0008](0008-push-notifications.md) | Push notifications over UnifiedPush | Accepted | 2026-12-02 |
 | [0010](0010-chat-module.md) | Chat as a reusable module | Accepted | 2026-12-04 |
+| [0011](0011-paid-modules-bazaar.md) | Paid modules on Cafe Bazaar: purchases and entitlements | Proposed | 2026-12-05 |
 
 ## Adding an ADR
 

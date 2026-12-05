@@ -2,9 +2,8 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- Push notifications; asked only when the user turns them on. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
-    <!-- "My location" on the map picker, only while it is open. Never in the background. -->
+    <!-- "My location" on the map picker (approximate only), while it is open. Never in the background. -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
     <!-- The app works without any of it: do not filter devices on the store. -->
     <uses-feature android:name="android.hardware.location" android:required="false"/>
     <uses-feature android:name="android.hardware.location.gps" android:required="false"/>
