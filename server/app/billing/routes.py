@@ -53,19 +53,20 @@ async def intent_create(body: IntentIn, svc: Service, ctx: Auth) -> dict:
 async def purchase_bind(body: PurchaseIn, svc: Service, ctx: Auth, ip: Ip) -> dict:
     """Bind a Bazaar purchase to the signed-in account and answer its entitlements.
 
-    The payload must be one this account issued for this SKU (used or expired is fine: a restore
-    after a reinstall sends an old one); otherwise 403 ``unknown_intent``. Consequence of that
-    rule (ADR-0011, decided): an account that was deleted and created again has no intents, as
-    the deletion removes them, so its restore of a chat purchase is refused with 403 and the
-    operator gives the entitlement with ``python -m app.billing.cli grant``. That is true for
-    chat only: a re-created account can restore media with a fresh intent, because a
-    subscription answer carries no developerPayload and the token binding is the real
-    protection. There is deliberately no path that binds a token only because Bazaar says it is
-    paid and nobody holds it.
+    ``payload`` is optional. A payload this account issued for this SKU (used or expired is
+    fine) is the normal path: a one-time purchase must carry it as its developer payload. With
+    no payload, or one this account did not issue, this is an automatic restore (owner decision
+    2026-12-05, ADR-0011): a paid purchase that is bound to no account is bound to the account
+    that asks. Bazaar must confirm it is paid (a one-time purchase in a normal state, never a
+    refunded one: 422 ``purchase_not_valid``; a subscription whose end is in the future), for
+    this SKU, and no other account may hold the token (409). That is also how an account that
+    was deleted and created again gets its purchase back. Two accounts that share one Bazaar
+    account can claim each other's purchase while it is unbound; the operator's ``grant``
+    command settles disputes.
 
-    No database transaction is open while Bazaar is called. The same token sent again by the
-    same account answers 200 and changes nothing; a token of another account answers 409.
-    20 per hour per account and 60 per hour per address (429).
+    The rate limits (20 per hour per account, 60 per hour per address, 429) come first, before
+    any Bazaar call, on both paths. No database transaction is open while Bazaar is called. The
+    same token sent again by the same account answers 200 and changes nothing.
     """
     return await svc.purchase(ctx, body, ip)
 

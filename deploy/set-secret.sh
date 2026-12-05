@@ -5,8 +5,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 name="${1:-}"
 case "$name" in
-  smtp_password | s3_access_key | s3_secret_key) ;;
-  *) echo "usage: $0 smtp_password|s3_access_key|s3_secret_key" >&2; exit 2 ;;
+  smtp_password | s3_access_key | s3_secret_key | bazaar_api_token) ;;
+  *) echo "usage: $0 smtp_password|s3_access_key|s3_secret_key|bazaar_api_token" >&2; exit 2 ;;
 esac
 umask 077
 mkdir -p secrets

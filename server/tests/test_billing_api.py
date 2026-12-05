@@ -133,7 +133,8 @@ async def test_unknown_sku_is_422_and_bazaar_is_not_asked(shop: Shop) -> None:
         {"sku": "chat_unlock", "purchase_token": "", "payload": "p"},
         {"sku": "chat_unlock", "purchase_token": "t" * 2049, "payload": "p"},
         {"sku": "chat_unlock", "purchase_token": "t", "payload": ""},
-        {"sku": "chat_unlock", "purchase_token": "t"},
+        {"sku": "chat_unlock", "purchase_token": "t", "payload": "p" * 257},
+        {"sku": "chat_unlock", "payload": "p"},
         {"sku": "chat_unlock", "purchase_token": "t", "payload": "p", "kind": "media"},
         {"sku": "", "purchase_token": "t", "payload": "p"},
     ],
@@ -230,25 +231,37 @@ async def test_a_purchase_that_is_not_a_normal_one_is_refused(shop: Shop) -> Non
     assert await count(shop, "billing_purchases") == 0
 
 
-async def test_an_intent_of_another_sku_or_account_is_403_before_bazaar_is_asked(
+async def test_a_payload_that_is_not_an_intent_of_this_account_is_a_restore_not_a_403(
     shop: Shop,
 ) -> None:
+    """Owner decision 2026-12-05: a paid purchase bound to no account is bound to the account
+    that asks. A payload of another sku, of another account or made up is no intent of this
+    account: the request is a restore, and Bazaar's answer decides."""
     alice, bob = await shop.user(), await shop.user()
     media_payload = await shop.intent(alice, "media_30d")
     shop.bazaar.chat("t1", media_payload)
-    # Another SKU.
-    assert error(await shop.buy(alice, "chat_unlock", "t1", media_payload)) == (
-        403,
-        "unknown_intent",
-    )
-    # Another account's payload.
+    # Another SKU's payload; the purchase is paid and unbound: bound to Alice.
+    r = await shop.buy(alice, "chat_unlock", "t1", media_payload)
+    assert r.status_code == 200, r.text
+    assert r.json()["chat"] == {"active": True, "source": "purchase"}
+    # Another account's payload: Bob restores a different, unbound purchase.
     chat_payload = await shop.intent(alice, "chat_unlock")
     shop.bazaar.chat("t2", chat_payload)
-    assert error(await shop.buy(bob, "chat_unlock", "t2", chat_payload)) == (403, "unknown_intent")
-    # A payload nobody issued.
-    assert error(await shop.buy(alice, "chat_unlock", "t2", "made-up")) == (403, "unknown_intent")
-    assert shop.bazaar.calls == []
-    assert await count(shop, "billing_purchases") == 0
+    r = await shop.buy(bob, "chat_unlock", "t2", chat_payload)
+    assert r.status_code == 200, r.text
+    assert r.json()["chat"] == {"active": True, "source": "purchase"}
+    # A payload nobody issued, and no payload at all: the same.
+    shop.bazaar.chat("t3", None)
+    assert (await shop.buy(alice, "chat_unlock", "t3", "made-up")).status_code == 200
+    shop.bazaar.chat("t4", None)
+    assert (await shop.buy(bob, "chat_unlock", "t4")).status_code == 200
+    assert await count(shop, "billing_purchases") == 4
+    # Nothing is paid, nothing is bound.
+    assert error(await shop.buy(bob, "chat_unlock", "unknown", "made-up")) == (
+        422,
+        "purchase_not_valid",
+    )
+    assert await count(shop, "billing_purchases") == 4
 
 
 async def test_a_restore_with_a_used_and_expired_intent_works(shop: Shop) -> None:
@@ -288,10 +301,44 @@ async def test_purchases_are_limited_to_twenty_an_hour_per_account_before_bazaar
     assert error(r) == (429, "rate_limited")
     assert int(r.headers["Retry-After"]) >= 1
     assert shop.bazaar.attempts == asked  # Bazaar was not asked
-    # Per account; the limit also guards a payload this account did not issue only after the
-    # intent check, so a wrong payload is still 403 (and is not counted).
-    assert error(await shop.buy(bob, "chat_unlock", "t2", payload)) == (403, "unknown_intent")
+    # Per account: another account is not affected.
     assert (await shop.pay_chat(bob, "t3")).status_code == 200
+
+
+async def test_the_limits_come_before_the_intent_so_a_restore_costs_the_same(shop: Shop) -> None:
+    """No payload, or a payload that is no intent of the account, must not cost an unlimited
+    number of Bazaar calls: the limit is the same on both paths, and counted before any call."""
+    alice, bob = await shop.user(), await shop.user()
+    for number in range(20):
+        shop.bazaar.chat(f"r{number}", None)
+        payload = "made-up" if number % 2 else None  # a restore either way
+        assert (await shop.buy(alice, "chat_unlock", f"r{number}", payload)).status_code == 200
+    asked = shop.bazaar.attempts
+    assert asked == 20
+    for payload in (None, "made-up", await shop.intent(alice)):  # even a real intent
+        shop.bazaar.chat("r-next", None)
+        r = await shop.buy(alice, "chat_unlock", "r-next", payload)
+        assert error(r) == (429, "rate_limited")
+        assert int(r.headers["Retry-After"]) >= 1
+    assert shop.bazaar.attempts == asked  # Bazaar was not called for the rejected calls
+    assert await count(shop, "billing_purchases") == 20
+    # Per account; Bob restores at once.
+    shop.bazaar.chat("b1", None)
+    assert (await shop.buy(bob, "chat_unlock", "b1")).status_code == 200
+
+
+async def test_a_restore_is_limited_to_sixty_an_hour_per_address(shop: Shop) -> None:
+    users = [await shop.user() for _ in range(4)]
+    for user in users[:3]:
+        for number in range(20):
+            token = f"ip-{user.id}-{number}"
+            shop.bazaar.chat(token, None)
+            assert (await shop.buy(user, "chat_unlock", token)).status_code == 200
+    asked = shop.bazaar.attempts
+    shop.bazaar.chat("ip-last", None)
+    r = await shop.buy(users[3], "chat_unlock", "ip-last")
+    assert error(r) == (429, "rate_limited")
+    assert shop.bazaar.attempts == asked
 
 
 async def test_purchases_are_limited_to_sixty_an_hour_per_address(shop: Shop) -> None:
@@ -382,6 +429,159 @@ async def test_a_refunded_purchase_is_refused(shop: Shop) -> None:
     shop.bazaar.chat("t1", payload, state=1)
     assert error(await shop.buy(alice, "chat_unlock", "t1", payload)) == (422, "purchase_not_valid")
     expect_inactive(await shop.entitlements(alice))
+
+
+# ---------------------------------------------------------------- automatic restore
+async def test_a_paid_unbound_chat_purchase_is_bound_to_the_account_that_asks(shop: Shop) -> None:
+    alice = await shop.user()
+    # Bazaar's developer payload is whatever it was when the purchase was made (here: another
+    # account's old intent): the restore does not compare it.
+    shop.bazaar.chat(SECRET_TOKEN, "payload-of-a-deleted-account")
+    r = await shop.buy(alice, "chat_unlock", SECRET_TOKEN)
+    assert r.status_code == 200, r.text
+    assert r.json()["chat"] == {"active": True, "source": "purchase"}
+    assert SECRET_TOKEN not in r.text
+    assert shop.bazaar.calls == [("validate_inapp", SECRET_TOKEN)]
+    ((sku, kind, token, state),) = await shop.sql(
+        "SELECT sku, kind, purchase_token, state FROM billing_purchases"
+    )
+    assert (sku, kind, token, state) == ("chat_unlock", "chat", SECRET_TOKEN, "active")
+    # Sent again, with a null payload: 200, nothing changes.
+    r = await alice.post(
+        "/v1/billing/purchases",
+        {"sku": "chat_unlock", "purchase_token": SECRET_TOKEN, "payload": None},
+    )
+    assert r.status_code == 200
+    assert await count(shop, "billing_purchases") == 1
+    # No intent was needed and none was created or consumed.
+    assert await count(shop, "billing_intents") == 0
+
+
+async def test_a_refunded_chat_purchase_is_not_restored(shop: Shop) -> None:
+    """The deletion trigger erased the old refund record, so Bazaar's answer is the only
+    protection: state 1 (and any other state, and an unknown token) is 422."""
+    alice = await shop.user()
+    for state, token in ((1, "refunded"), (7, "odd")):
+        shop.bazaar.chat(token, "whatever", state=state)
+        for payload in (None, "made-up"):
+            r = await shop.buy(alice, "chat_unlock", token, payload)
+            assert error(r) == (422, "purchase_not_valid")
+    assert error(await shop.buy(alice, "chat_unlock", "unknown")) == (422, "purchase_not_valid")
+    assert await count(shop, "billing_purchases") == 0
+    expect_inactive(await shop.entitlements(alice))
+
+
+async def test_a_token_bound_to_another_account_is_409_on_the_restore_path(shop: Shop) -> None:
+    alice, bob = await shop.user(), await shop.user()
+    assert (await shop.pay_chat(alice, "t1")).status_code == 200
+    assert (await shop.pay_media(alice, "m1", linked="m0")).status_code == 200
+    for payload in (None, "made-up"):
+        r = await shop.buy(bob, "chat_unlock", "t1", payload)
+        assert error(r) == (409, "purchase_bound_to_another_account")
+        assert "t1" not in r.text
+    # A subscription token of the family, the renewal or the first one.
+    shop.bazaar.sub("media_30d", "m0", later(days=30))
+    shop.bazaar.sub("media_30d", "m1", later(days=30), linked="m0")
+    for token in ("m0", "m1"):
+        r = await shop.buy(bob, "media_30d", token)
+        assert error(r) == (409, "purchase_bound_to_another_account"), token
+    expect_inactive(await shop.entitlements(bob))
+    assert await count(shop, "billing_purchases") == 2
+
+
+async def test_a_restore_must_name_the_sku_bazaar_knows_the_token_for(shop: Shop) -> None:
+    alice = await shop.user()
+    shop.bazaar.chat("t1", None)  # a chat_unlock purchase
+    shop.bazaar.sub("media_90d", "s1", later(days=60))
+    # A one-time token sent under a subscription sku, and the other way round.
+    assert error(await shop.buy(alice, "media_30d", "t1")) == (422, "purchase_not_found")
+    assert error(await shop.buy(alice, "chat_unlock", "s1")) == (422, "purchase_not_valid")
+    # A subscription of another period.
+    assert error(await shop.buy(alice, "media_30d", "s1")) == (422, "purchase_not_found")
+    assert await count(shop, "billing_purchases") == 0
+    assert shop.bazaar.calls == [
+        ("get_subscription", "t1"),
+        ("validate_inapp", "s1"),
+        ("get_subscription", "s1"),
+    ]
+    # The right sku works.
+    assert (await shop.buy(alice, "media_90d", "s1")).status_code == 200
+    assert (await shop.buy(alice, "chat_unlock", "t1")).status_code == 200
+
+
+async def test_a_media_subscription_is_restored_with_its_first_token(shop: Shop) -> None:
+    alice = await shop.user()
+    until = later(days=20)
+    shop.bazaar.sub("media_30d", "first", until, linked=None)
+    r = await shop.buy(alice, "media_30d", "first")
+    assert r.status_code == 200, r.text
+    media = r.json()["media"]
+    assert (media["active"], media["source"], media["ends_in_days"]) == (True, "purchase", 20)
+    assert abs(datetime.fromisoformat(media["valid_until"]) - until) < timedelta(seconds=1)
+    assert shop.bazaar.calls == [("get_subscription", "first")]
+    ((token, valid_until),) = await shop.sql(
+        "SELECT purchase_token, valid_until FROM billing_purchases"
+    )
+    assert token == "first"
+    assert abs(valid_until - until) < timedelta(seconds=1)
+
+
+async def test_a_subscription_that_has_ended_is_not_restored(shop: Shop) -> None:
+    alice = await shop.user()
+    shop.bazaar.sub("media_30d", "over", later(days=-1))
+    for payload in (None, "made-up"):
+        assert error(await shop.buy(alice, "media_30d", "over", payload)) == (
+            422,
+            "purchase_not_valid",
+        )
+    assert await count(shop, "billing_purchases") == 0
+    # The normal path, with an intent this account issued, still binds it (it gives nothing).
+    payload = await shop.intent(alice, "media_30d")
+    assert (await shop.buy(alice, "media_30d", "over", payload)).status_code == 200
+    assert (await shop.entitlements(alice))["media"]["active"] is False
+
+
+async def test_a_restore_with_only_a_renewal_token_is_422_while_the_flag_is_off(
+    shop: Shop,
+) -> None:
+    alice = await shop.user()
+    shop.bazaar.active_for("renewal", "media_30d", later(days=30), linked="first")
+    for payload in (None, "made-up"):
+        assert error(await shop.buy(alice, "media_30d", "renewal", payload)) == (
+            422,
+            "purchase_not_found",
+        )
+    assert shop.bazaar.count("get_active_subscriptions") == 0
+    assert await count(shop, "billing_purchases") == 0
+
+
+async def test_the_restore_with_a_renewal_token_behind_the_flag_needs_a_live_subscription(
+    make_shop,
+) -> None:
+    shop = await make_shop(bazaar_use_active_subscriptions=True)
+    alice = await shop.user()
+    shop.bazaar.active_for("old", "media_30d", later(days=-2), linked="first")
+    assert error(await shop.buy(alice, "media_30d", "old")) == (422, "purchase_not_valid")
+    shop.bazaar.active_for("other", "media_90d", later(days=30))
+    assert error(await shop.buy(alice, "media_30d", "other")) == (422, "purchase_not_found")
+    shop.bazaar.active_for("renewal", "media_30d", later(days=30), linked="first")
+    r = await shop.buy(alice, "media_30d", "renewal")
+    assert r.status_code == 200, r.text
+    assert r.json()["media"]["ends_in_days"] == 30
+    ((linked,),) = await shop.sql("SELECT linked_token FROM billing_purchases")
+    assert linked == "first"
+
+
+async def test_a_restore_while_bazaar_is_down_stores_nothing_and_works_later(shop: Shop) -> None:
+    alice = await shop.user()
+    shop.bazaar.chat("t1", None)
+    shop.bazaar.down = True
+    r = await shop.buy(alice, "chat_unlock", "t1")
+    assert error(r) == (503, "billing_unavailable")
+    assert r.headers["Retry-After"] == "60"
+    assert await count(shop, "billing_purchases") == 0
+    shop.bazaar.down = False
+    assert (await shop.buy(alice, "chat_unlock", "t1")).status_code == 200
 
 
 # ---------------------------------------------------------------- Bazaar failures
@@ -563,6 +763,27 @@ async def test_no_database_transaction_is_open_while_purchases_calls_bazaar(shop
     assert (await shop.pay_media(alice, "m1")).status_code == 200
     assert len(seen) == 2
     assert seen == [0, 0]
+
+
+async def test_no_database_transaction_is_open_while_a_restore_calls_bazaar(shop: Shop) -> None:
+    alice = await shop.user()
+    seen: list[int] = []
+
+    async def probe() -> None:
+        seen.append(await open_transactions(shop))
+
+    shop.bazaar.before = probe
+    shop.bazaar.chat("t1", None)
+    shop.bazaar.chat("t2", None)
+    shop.bazaar.sub("media_30d", "m1", later(days=30))
+    shop.bazaar.sub("media_30d", "m2", later(days=30))
+    # No payload; a payload that is no intent of the account (looked up in its own transaction
+    # before Bazaar is asked); a media restore of both kinds.
+    assert (await shop.buy(alice, "chat_unlock", "t1")).status_code == 200
+    assert (await shop.buy(alice, "chat_unlock", "t2", "made-up")).status_code == 200
+    assert (await shop.buy(alice, "media_30d", "m1")).status_code == 200
+    assert (await shop.buy(alice, "media_30d", "m2", "made-up")).status_code == 200
+    assert seen == [0, 0, 0, 0]
 
 
 async def test_no_database_transaction_is_open_while_refresh_calls_bazaar(shop: Shop) -> None:
@@ -904,12 +1125,17 @@ async def test_one_account_never_sees_or_acts_on_the_purchases_of_another(shop: 
     assert r.status_code == 200
     assert shop.bazaar.calls == []
     assert await shop.sql("SELECT id, valid_until, checked_at FROM billing_purchases") == before
-    # Bob cannot use Alice's intent, nor her tokens.
+    # Bob cannot use Alice's tokens, with Alice's payload (which is no intent of Bob: a restore
+    # that finds the token bound) or with none.
     payload = await shop.intent(alice, "chat_unlock")
     shop.bazaar.chat("alice-chat", payload)
     assert error(await shop.buy(bob, "chat_unlock", "alice-chat", payload)) == (
-        403,
-        "unknown_intent",
+        409,
+        "purchase_bound_to_another_account",
+    )
+    assert error(await shop.buy(bob, "chat_unlock", "alice-chat")) == (
+        409,
+        "purchase_bound_to_another_account",
     )
     own = await shop.intent(bob, "media_30d")
     assert error(await shop.buy(bob, "media_30d", "alice-media", own)) == (
@@ -920,10 +1146,10 @@ async def test_one_account_never_sees_or_acts_on_the_purchases_of_another(shop: 
     assert await count(shop, "billing_purchases", f"user_id = '{bob.id}'") == 0
 
 
-async def test_a_deleted_and_created_again_account_gets_403_and_no_bypass(shop: Shop) -> None:
-    """ADR-0011, decided: the deletion removes the intents, so the restore of the new account
-    is refused with 403 even though Bazaar says the token is paid and nobody holds it. The
-    operator fixes it with a CLI grant."""
+async def test_a_deleted_and_created_again_account_gets_its_purchase_back(shop: Shop) -> None:
+    """ADR-0011, owner decision 2026-12-05: the deletion removes the purchases and the intents,
+    and the token is bound to no account any more. Bazaar says it is paid, so the new account
+    that asks (with the old payload, which is no intent of it, or with none) gets it."""
     alice = await shop.user()
     payload = await shop.intent(alice)
     shop.bazaar.chat("t1", payload)
@@ -933,9 +1159,13 @@ async def test_a_deleted_and_created_again_account_gets_403_and_no_bypass(shop: 
     assert await count(shop, "billing_intents") == 0
     again = await shop.users.new(phone=alice.phone)
     r = await shop.buy(again, "chat_unlock", "t1", payload)
-    assert error(r) == (403, "unknown_intent")
-    assert await count(shop, "billing_purchases") == 0
-    expect_inactive(await shop.entitlements(again))
+    assert r.status_code == 200, r.text
+    assert r.json()["chat"] == {"active": True, "source": "purchase"}
+    assert (await shop.entitlements(again))["chat"]["active"] is True
+    ((owner,),) = await shop.sql("SELECT user_id FROM billing_purchases")
+    assert str(owner) == again.id
+    # The old payload is not an intent of the new account: nothing was consumed.
+    assert await count(shop, "billing_intents") == 0
 
 
 # ---------------------------------------------------------------- secrets
@@ -956,7 +1186,7 @@ async def test_no_secret_reaches_a_log_a_response_or_the_database_in_the_clear(
                 await shop.buy(alice, "chat_unlock", tokens[0], payload),  # 200
                 await shop.buy(alice, "chat_unlock", tokens[0], payload),  # 200 again
                 await shop.buy(alice, "chat_unlock", tokens[3], payload),  # 422: not valid
-                await shop.buy(alice, "chat_unlock", tokens[0], "made-up"),  # 403
+                await shop.buy(alice, "chat_unlock", tokens[0], "made-up"),  # 200: a restore
                 await shop.pay_media(alice, tokens[1], linked=tokens[2]),  # 200
                 await shop.pay_media(bob, tokens[1], linked=tokens[2]),  # 409
                 await alice.post("/v1/billing/refresh"),

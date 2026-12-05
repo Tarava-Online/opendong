@@ -23,8 +23,12 @@ FUNCTIONS = [
     ("billing_intent_create",),
     ("billing_purchase_bind",),
     ("billing_purchase_due",),
+    ("billing_purchase_is_due",),
     ("billing_purchase_list",),
     ("billing_purchase_refresh",),
+    ("billing_refresh_apply",),
+    ("billing_sweep_due",),
+    ("billing_sweep_refresh",),
     ("billing_user_deleted",),
     ("entitlement_active",),
 ]

@@ -5,6 +5,7 @@ It runs as ``opendong_owner`` against the test database. What a grant gives is r
 
 import asyncio
 import io
+import logging
 import os
 import sys
 import uuid
@@ -15,9 +16,11 @@ import pytest
 from sqlalchemy import text
 
 from app.billing import cli
-from app.db import user_session
+from app.db import make_engine, user_session
+from tests.billing_helpers import API_TOKEN, FakeBazaar, later
 from tests.conftest import DbEnv, admin_query, wipe
 from tests.groups_helpers import User, Users
+from tests.test_billing_db import due_table, seed
 
 SERVER_DIR = Path(__file__).resolve().parent.parent
 
@@ -337,3 +340,554 @@ async def test_it_runs_as_a_module_with_the_variable_of_alembic(
     assert len(await grants(db_env)) == 1
     by = (await grants(db_env))[0][5]
     assert by.startswith("cli:") and len(by) > len("cli:")
+
+
+# ---------------------------------------------------------------- sweep (the refund check)
+OWNER_TRANSACTIONS = (
+    "SELECT count(*) FROM pg_stat_activity WHERE usename = 'opendong_owner' "
+    "AND datname = current_database() AND xact_start IS NOT NULL AND pid <> pg_backend_pid()"
+)
+SECRET = "SECRET-sweep-token-9d41"
+
+
+@pytest.fixture(autouse=True)
+def no_pause(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The pause of 0.2 s between two Bazaar calls is checked once, by its own test."""
+    monkeypatch.setattr(cli, "SWEEP_PAUSE_SECONDS", 0)
+
+
+@pytest.fixture
+def bazaar() -> FakeBazaar:
+    return FakeBazaar()
+
+
+async def sweep(
+    db_env: DbEnv, bazaar: FakeBazaar, *argv: str, url: str | None = None
+) -> tuple[int, str, str]:
+    out, err = io.StringIO(), io.StringIO()
+    code = await cli.execute(
+        ["sweep", *argv], url or db_env.owner_url, out=out, err=err, bazaar=bazaar.client()
+    )
+    return code, out.getvalue(), err.getvalue()
+
+
+async def stored(db_env: DbEnv, token: str) -> tuple:
+    """(state, valid_until, checked_at) of the row with this token."""
+    (found,) = await admin_query(
+        db_env.admin_url,
+        "SELECT state, valid_until, checked_at FROM billing_purchases WHERE purchase_token = :t",
+        t=token,
+    )
+    return found
+
+
+def checked_now(checked: datetime) -> bool:
+    return datetime.now(UTC) - checked < timedelta(minutes=1)
+
+
+async def test_a_refunded_one_time_purchase_becomes_refunded(
+    users: Users, db_env: DbEnv, app_sessionmaker, bazaar: FakeBazaar
+) -> None:
+    alice = await users.new()
+    await seed(db_env, alice, "t1", checked=later(hours=-25))
+    assert await active(db_env, app_sessionmaker, alice) is True
+    bazaar.chat("t1", None, state=1)
+    code, out, err = await sweep(db_env, bazaar)
+    assert (code, err) == (0, "")
+    assert out == "sweep: due=1 checked=1 refunded=1 failed=0\n"
+    state, until, checked = await stored(db_env, "t1")
+    assert (state, until) == ("refunded", None)
+    assert checked_now(checked)
+    assert await active(db_env, app_sessionmaker, alice) is False
+    # Final: not asked about again, whatever Bazaar says later.
+    bazaar.chat("t1", None, state=0)
+    bazaar.calls.clear()
+    code, out, _ = await sweep(db_env, bazaar)
+    assert (code, out) == (0, "sweep: due=0 checked=0 refunded=0 failed=0\n")
+    assert bazaar.calls == []
+    assert (await stored(db_env, "t1"))[0] == "refunded"
+
+
+async def test_a_normal_one_time_purchase_only_moves_its_check_time(
+    users: Users, db_env: DbEnv, bazaar: FakeBazaar
+) -> None:
+    alice = await users.new()
+    await seed(db_env, alice, "t1", checked=later(hours=-25))
+    bazaar.chat("t1", None)
+    code, out, _ = await sweep(db_env, bazaar)
+    assert (code, out) == (0, "sweep: due=1 checked=1 refunded=0 failed=0\n")
+    state, _, checked = await stored(db_env, "t1")
+    assert state == "active"
+    assert checked_now(checked)
+    assert (await sweep(db_env, bazaar))[1] == "sweep: due=0 checked=0 refunded=0 failed=0\n"
+
+
+async def test_a_subscription_end_is_what_bazaar_says_asked_with_the_first_token(
+    users: Users, db_env: DbEnv, bazaar: FakeBazaar
+) -> None:
+    alice = await users.new()
+    await seed(  # a renewal row, last checked 8 days ago, ends in 3 days
+        db_env, alice, "renewal", kind="media", until=later(days=3), linked="first",
+        checked=later(days=-8),
+    )  # fmt: skip
+    await seed(db_env, alice, "longer", kind="media", until=later(days=2), checked=later(days=-8))
+    await seed(db_env, alice, "over", kind="media", until=later(hours=-1), checked=later(hours=-2))
+    await seed(  # expired and renewed
+        db_env, alice, "again", kind="media", state="expired", until=later(hours=-1),
+        checked=later(hours=-2),
+    )  # fmt: skip
+    bazaar.sub("media_30d", "first", later(days=1))  # shortened
+    bazaar.sub("media_30d", "longer", later(days=40))  # extended
+    bazaar.sub("media_30d", "over", later(hours=-1))  # ended: nothing changes
+    bazaar.sub("media_30d", "again", later(days=30))  # active again
+    code, out, err = await sweep(db_env, bazaar)
+    assert (code, err) == (0, "")
+    assert out == "sweep: due=4 checked=4 refunded=0 failed=0\n"
+    # Never the renewal token: Bazaar answers for the first one only.
+    assert {token for _, token in bazaar.calls} == {"first", "longer", "over", "again"}
+    state, until, _ = await stored(db_env, "renewal")
+    assert state == "active"
+    assert abs(until - later(days=1)) < timedelta(seconds=5)  # shorter than the stored end
+    state, until, _ = await stored(db_env, "longer")
+    assert abs(until - later(days=40)) < timedelta(seconds=5)
+    state, until, _ = await stored(db_env, "over")
+    assert (state, until < datetime.now(UTC)) == ("active", True)  # never "active" again by it
+    state, until, _ = await stored(db_env, "again")
+    assert state == "active"
+    assert abs(until - later(days=30)) < timedelta(seconds=5)
+
+
+async def test_an_ended_subscription_is_not_made_active_by_the_sweep(
+    users: Users, db_env: DbEnv, bazaar: FakeBazaar
+) -> None:
+    alice = await users.new()
+    await seed(
+        db_env, alice, "gone", kind="media", state="expired", until=later(hours=-3),
+        checked=later(hours=-5),
+    )  # fmt: skip
+    bazaar.sub("media_30d", "gone", later(hours=-2))
+    code, out, _ = await sweep(db_env, bazaar)
+    assert (code, out) == (0, "sweep: due=1 checked=1 refunded=0 failed=0\n")
+    state, until, _ = await stored(db_env, "gone")
+    assert state == "expired"  # the end is not in the future
+    assert abs(until - later(hours=-2)) < timedelta(seconds=5)
+
+
+async def test_what_is_due_is_what_the_apps_refresh_would_ask_and_the_horizon_is_30_days(
+    users: Users, db_env: DbEnv, bazaar: FakeBazaar
+) -> None:
+    """The same table of cases as the database tests of ``billing_purchase_due``."""
+    alice, bob = await users.new(), await users.new()
+    table = due_table()
+    first: dict[str, str] = {}
+    for number, (name, (_, args)) in enumerate(table.items()):
+        args = {"kind": "media"} | args
+        await seed(db_env, alice if number % 2 else bob, name, **args)
+        first[name] = args.get("linked") or name
+        if args["kind"] == "chat":
+            bazaar.chat(name, None)
+        else:
+            bazaar.sub("media_30d", first[name], later(days=30))
+    wanted = {first[name] for name, (is_due, _) in table.items() if is_due}
+    code, out, _ = await sweep(db_env, bazaar, "--limit", "1000")
+    assert code == 0
+    assert out == f"sweep: due={len(wanted)} checked={len(wanted)} refunded=0 failed=0\n"
+    assert {token for _, token in bazaar.calls} == wanted
+    # The horizon, spelled out: a purchase of 29 days is asked daily, one of 31 days monthly.
+    assert "chat-d29-25h" in wanted
+    assert "chat-d31-25h" not in wanted
+    assert "chat-d31-31d" in wanted
+    assert "chat-d400-31d" in wanted
+
+
+async def test_limit_bounds_a_run_and_the_oldest_checks_come_first(
+    users: Users, db_env: DbEnv, bazaar: FakeBazaar
+) -> None:
+    alice = await users.new()
+    for number in range(5):
+        await seed(db_env, alice, f"t{number}", checked=later(days=-5 - number))
+        bazaar.chat(f"t{number}", None)
+    code, out, _ = await sweep(db_env, bazaar, "--limit", "2")
+    assert (code, out) == (0, "sweep: due=2 checked=2 refunded=0 failed=0\n")
+    assert [token for _, token in bazaar.calls] == ["t4", "t3"]
+    assert not checked_now((await stored(db_env, "t2"))[2])
+    # The next run takes the next two (the default limit is 200).
+    bazaar.calls.clear()
+    assert (await sweep(db_env, bazaar, "--limit", "2"))[1].startswith("sweep: due=2 ")
+    assert [token for _, token in bazaar.calls] == ["t2", "t1"]
+    bazaar.calls.clear()
+    assert (await sweep(db_env, bazaar))[1] == "sweep: due=1 checked=1 refunded=0 failed=0\n"
+
+
+async def test_the_default_limit_is_200_rows(
+    users: Users, db_env: DbEnv, bazaar: FakeBazaar
+) -> None:
+    alice = await users.new()
+    await admin_query(
+        db_env.admin_url,
+        "INSERT INTO billing_purchases (user_id, sku, kind, purchase_token, checked_at) "
+        "SELECT :u, 'chat_unlock', 'chat', 'bulk-' || n, now() - interval '3 days' "
+        "FROM generate_series(1, 230) n",
+        u=uuid.UUID(alice.id),
+    )
+    for n in range(1, 231):
+        bazaar.chat(f"bulk-{n}", None)
+    code, out, _ = await sweep(db_env, bazaar)
+    assert (code, out) == (0, "sweep: due=200 checked=200 refunded=0 failed=0\n")
+    assert bazaar.attempts == 200
+
+
+@pytest.mark.parametrize("limit", ["0", "-3", "1001", "many", "1.5"])
+async def test_a_bad_limit_exits_2_and_asks_nobody(
+    users: Users, db_env: DbEnv, bazaar: FakeBazaar, limit: str
+) -> None:
+    alice = await users.new()
+    await seed(db_env, alice, "t1", checked=later(hours=-25))
+    bazaar.chat("t1", None)
+    code, out, err = await sweep(db_env, bazaar, "--limit", limit)
+    assert code == 2
+    assert out == ""
+    assert bazaar.attempts == 0
+    assert not checked_now((await stored(db_env, "t1"))[2])
+
+
+async def test_a_dry_run_asks_bazaar_and_writes_nothing(
+    users: Users, db_env: DbEnv, app_sessionmaker, bazaar: FakeBazaar
+) -> None:
+    alice = await users.new()
+    await seed(db_env, alice, "t1", checked=later(hours=-25))
+    await seed(db_env, alice, "m1", kind="media", until=later(days=3), checked=later(days=-8))
+    bazaar.chat("t1", None, state=1)
+    bazaar.sub("media_30d", "m1", later(days=1))
+    before = await admin_query(
+        db_env.admin_url, "SELECT * FROM billing_purchases ORDER BY purchase_token"
+    )
+    code, out, err = await sweep(db_env, bazaar, "--dry-run")
+    assert (code, err) == (0, "")
+    assert out == "sweep (dry run): due=2 checked=2 refunded=1 failed=0\n"
+    assert bazaar.attempts == 2
+    assert (
+        await admin_query(
+            db_env.admin_url, "SELECT * FROM billing_purchases ORDER BY purchase_token"
+        )
+        == before
+    )
+    assert await active(db_env, app_sessionmaker, alice) is True
+
+
+async def test_the_run_stops_at_the_first_outage_and_leaves_the_rest(
+    users: Users, db_env: DbEnv, bazaar: FakeBazaar
+) -> None:
+    alice = await users.new()
+    for number in range(3):
+        await seed(db_env, alice, f"t{number}", checked=later(days=-5 - number))
+        bazaar.chat(f"t{number}", None, state=1)
+    bazaar.down = True
+    code, out, err = await sweep(db_env, bazaar)
+    assert code == 1
+    assert out == "sweep: due=3 checked=0 refunded=0 failed=3 stopped=unavailable\n"
+    assert err == ""
+    assert bazaar.attempts == 1  # one timeout, not three
+    for number in range(3):
+        state, _, checked = await stored(db_env, f"t{number}")
+        assert state == "active"
+        assert not checked_now(checked)
+
+
+@pytest.mark.parametrize("status", [500, 429, 408])
+async def test_bazaar_errors_that_may_pass_stop_the_run_too(
+    users: Users, db_env: DbEnv, bazaar: FakeBazaar, status: int
+) -> None:
+    alice = await users.new()
+    for number in range(2):
+        await seed(db_env, alice, f"t{number}", checked=later(days=-5 - number))
+    bazaar.status = status
+    code, out, _ = await sweep(db_env, bazaar)
+    assert (code, out) == (1, "sweep: due=2 checked=0 refunded=0 failed=2 stopped=unavailable\n")
+    assert bazaar.attempts == 1
+
+
+async def test_an_outage_after_some_answers_keeps_what_was_written(
+    users: Users, db_env: DbEnv, bazaar: FakeBazaar
+) -> None:
+    alice = await users.new()
+    for number in range(3):
+        await seed(db_env, alice, f"t{number}", checked=later(days=-5 - number))
+        bazaar.chat(f"t{number}", None, state=1)
+
+    async def down_after_the_first() -> None:
+        if bazaar.attempts > 1:
+            bazaar.down = True
+
+    bazaar.before = down_after_the_first
+    code, out, _ = await sweep(db_env, bazaar)
+    assert (code, out) == (1, "sweep: due=3 checked=1 refunded=1 failed=2 stopped=unavailable\n")
+    assert bazaar.attempts == 2
+    # The oldest was written; the one that failed and the one after it are as they were.
+    assert (await stored(db_env, "t2"))[0] == "refunded"
+    assert (await stored(db_env, "t1"))[0] == "active"
+    assert (await stored(db_env, "t0"))[0] == "active"
+
+
+@pytest.mark.parametrize("status", [401, 403])
+async def test_our_own_bad_api_token_stops_the_run_and_marks_nothing(
+    users: Users,
+    db_env: DbEnv,
+    bazaar: FakeBazaar,
+    caplog: pytest.LogCaptureFixture,
+    status: int,
+) -> None:
+    alice = await users.new()
+    for number in range(3):
+        await seed(db_env, alice, f"t{number}", checked=later(days=-5 - number))
+    before = await admin_query(
+        db_env.admin_url, "SELECT id, state, checked_at FROM billing_purchases ORDER BY id"
+    )
+    bazaar.status = status
+    with caplog.at_level(logging.DEBUG):
+        code, out, err = await sweep(db_env, bazaar)
+    assert code == 1
+    assert out == "sweep: due=3 checked=0 refunded=0 failed=3 stopped=refused\n"
+    assert err == ""
+    assert bazaar.attempts == 1
+    after = await admin_query(
+        db_env.admin_url, "SELECT id, state, checked_at FROM billing_purchases ORDER BY id"
+    )
+    assert after == before  # not even the check time moved
+    assert API_TOKEN not in caplog.text
+
+
+async def test_rows_bazaar_does_not_know_or_that_are_retired_only_move_their_check_time(
+    users: Users, db_env: DbEnv, app_sessionmaker, bazaar: FakeBazaar
+) -> None:
+    alice = await users.new()
+    until = later(days=3)
+    await seed(db_env, alice, "chat-unknown", checked=later(days=-5))
+    await seed(db_env, alice, "sub-unknown", kind="media", until=until, checked=later(days=-9))
+    await seed(db_env, alice, "chat-odd", checked=later(days=-4))
+    await seed(db_env, alice, "retired", kind="media", until=until, checked=later(days=-8))
+    await admin_query(
+        db_env.admin_url,
+        "UPDATE billing_purchases SET sku = 'media_gone' WHERE purchase_token = 'retired'",
+    )
+    await seed(db_env, alice, "chat-ok", checked=later(days=-3))
+    bazaar.chat("chat-odd", None, state=7)  # neither normal nor refunded
+    bazaar.chat("chat-ok", None, state=1)
+    code, out, err = await sweep(db_env, bazaar)
+    assert (code, err) == (0, "")
+    assert out == "sweep: due=5 checked=5 refunded=1 failed=0\n"
+    assert "retired" not in {token for _, token in bazaar.calls}  # no call for a retired sku
+    for token in ("chat-unknown", "sub-unknown", "chat-odd", "retired"):
+        state, valid_until, checked = await stored(db_env, token)
+        assert state == "active", token
+        assert checked_now(checked), token
+        assert valid_until is None or abs(valid_until - until) < timedelta(seconds=5), token
+    assert (await stored(db_env, "chat-ok"))[0] == "refunded"
+    assert await active(db_env, app_sessionmaker, alice, "media") is True  # nothing was lost
+
+
+async def test_a_token_of_the_greatest_length_is_asked_about_and_touched(
+    users: Users, db_env: DbEnv, bazaar: FakeBazaar
+) -> None:
+    alice = await users.new()
+    await admin_query(
+        db_env.admin_url,
+        "INSERT INTO billing_purchases (user_id, sku, kind, purchase_token, checked_at) "
+        "VALUES (:u, 'chat_unlock', 'chat', repeat('x', 2048), now() - interval '2 days')",
+        u=uuid.UUID(alice.id),
+    )
+    # The table allows no longer token; this one is at the limit and Bazaar does not know it.
+    code, out, _ = await sweep(db_env, bazaar)
+    assert (code, out) == (0, "sweep: due=1 checked=1 refunded=0 failed=0\n")
+
+
+async def test_each_account_gets_its_own_answer(
+    users: Users, db_env: DbEnv, app_sessionmaker, bazaar: FakeBazaar
+) -> None:
+    alice, bob = await users.new(), await users.new()
+    await seed(db_env, alice, "a-chat", checked=later(hours=-30))
+    await seed(db_env, bob, "b-chat", checked=later(hours=-30))
+    bazaar.chat("a-chat", None, state=1)
+    bazaar.chat("b-chat", None, state=0)
+    code, out, _ = await sweep(db_env, bazaar)
+    assert (code, out) == (0, "sweep: due=2 checked=2 refunded=1 failed=0\n")
+    assert await active(db_env, app_sessionmaker, alice) is False
+    assert await active(db_env, app_sessionmaker, bob) is True
+
+
+async def test_no_transaction_is_open_while_bazaar_is_called(
+    users: Users, db_env: DbEnv, bazaar: FakeBazaar
+) -> None:
+    alice = await users.new()
+    for number in range(3):
+        await seed(db_env, alice, f"t{number}", checked=later(days=-5 - number))
+        bazaar.chat(f"t{number}", None)
+    seen: list[int] = []
+
+    async def probe() -> None:
+        ((n,),) = await admin_query(db_env.admin_url, OWNER_TRANSACTIONS)
+        seen.append(n)
+
+    # The probe is not blind: an open owner transaction is counted.
+    engine = make_engine(db_env.owner_url, pooled=False)
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(text("SELECT 1"))
+            await probe()
+    finally:
+        await engine.dispose()
+    assert seen == [1]
+    seen.clear()
+    bazaar.before = probe
+    code, _, _ = await sweep(db_env, bazaar)
+    assert code == 0
+    assert seen == [0, 0, 0]
+
+
+async def test_the_pause_between_calls_is_a_fifth_of_a_second(
+    users: Users, db_env: DbEnv, bazaar: FakeBazaar, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    alice = await users.new()
+    for number in range(3):
+        await seed(db_env, alice, f"t{number}", checked=later(days=-5 - number))
+        bazaar.chat(f"t{number}", None)
+    monkeypatch.setattr(cli, "SWEEP_PAUSE_SECONDS", 0.2)
+    pauses: list[float] = []
+    real_sleep = asyncio.sleep
+
+    async def sleep(seconds: float, *args: object) -> None:
+        pauses.append(seconds)
+        await real_sleep(0)
+
+    monkeypatch.setattr(cli.asyncio, "sleep", sleep)
+    assert (await sweep(db_env, bazaar))[0] == 0
+    assert pauses.count(0.2) == 2  # between three calls, not before the first or after the last
+
+
+async def test_nothing_secret_is_printed_or_logged(
+    users: Users, db_env: DbEnv, bazaar: FakeBazaar, caplog: pytest.LogCaptureFixture
+) -> None:
+    alice = await users.new()
+    await seed(db_env, alice, SECRET, checked=later(days=-5))
+    await seed(db_env, alice, SECRET + "-linked", kind="media", until=later(days=2),
+               linked=SECRET + "-first", checked=later(days=-8))  # fmt: skip
+    await seed(db_env, alice, SECRET + "-unknown", checked=later(days=-4))
+    bazaar.chat(SECRET, None, state=1)
+    bazaar.sub("media_30d", SECRET + "-first", later(days=9))
+    seen = ""
+    with caplog.at_level(logging.DEBUG):
+        for mode in ("normal", "down", "denied"):
+            bazaar.down = mode == "down"
+            bazaar.status = 401 if mode == "denied" else None
+            await admin_query(
+                db_env.admin_url,
+                "UPDATE billing_purchases SET checked_at = now() - interval '10 days' "
+                "WHERE state <> 'refunded'",
+            )
+            _, out, err = await sweep(db_env, bazaar, *(["--dry-run"] if mode == "denied" else []))
+            seen += out + err
+        # The same in the other commands' error path: a wrong database URL.
+        _, out, err = await sweep(db_env, bazaar, url=db_env.app_url)
+        seen += out + err
+    assert caplog.records
+    for secret in (SECRET, API_TOKEN, db_env.owner_url, db_env.app_url):
+        assert secret not in seen
+        assert secret not in caplog.text
+    assert "SECRET" not in seen + caplog.text
+
+
+async def test_the_application_role_cannot_run_the_sweep(
+    users: Users, db_env: DbEnv, bazaar: FakeBazaar
+) -> None:
+    """The sweep functions are for the owner alone: as the application role they are denied, so
+    the command answers a database failure and asks Bazaar about nothing."""
+    alice = await users.new()
+    await seed(db_env, alice, "t1", checked=later(hours=-25))
+    bazaar.chat("t1", None, state=1)
+    code, out, err = await sweep(db_env, bazaar, url=db_env.app_url)
+    assert code == 1
+    assert out == ""
+    assert err.startswith("error: the database failed (")
+    assert db_env.app_url not in err
+    assert bazaar.attempts == 0
+    assert (await stored(db_env, "t1"))[0] == "active"
+
+
+async def test_a_database_failure_while_writing_stops_the_run(
+    users: Users, db_env: DbEnv, bazaar: FakeBazaar, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    alice = await users.new()
+    await seed(db_env, alice, "t1", checked=later(days=-5))
+    await seed(db_env, alice, "t2", checked=later(days=-4))
+    bazaar.chat("t1", None)
+    bazaar.chat("t2", None)
+    monkeypatch.setattr(
+        cli,
+        "_SWEEP_REFRESH",
+        text("SELECT id FROM billing_sweep_refresh(:u, :id, 'nonsense', :state, NULL)"),
+    )
+    code, out, err = await sweep(db_env, bazaar)
+    assert (code, err) == (1, "")
+    assert out == "sweep: due=2 checked=0 refunded=0 failed=2 stopped=database\n"
+    assert bazaar.attempts == 1
+
+
+async def test_without_the_token_file_the_sweep_exits_2(
+    users: Users, db_env: DbEnv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    alice = await users.new()
+    await seed(db_env, alice, "t1", checked=later(hours=-25))
+    empty = tmp_path / "empty"
+    empty.write_text("")
+    for value in (None, str(tmp_path / "missing"), str(empty)):
+        if value is None:
+            monkeypatch.delenv("OPENDONG_BAZAAR_API_TOKEN_FILE", raising=False)
+        else:
+            monkeypatch.setenv("OPENDONG_BAZAAR_API_TOKEN_FILE", value)
+        out, err = io.StringIO(), io.StringIO()
+        code = await cli.execute(["sweep"], db_env.owner_url, out=out, err=err)
+        assert code == 2, value
+        assert out.getvalue() == ""
+        assert err.getvalue() == (
+            "error: billing is not configured: OPENDONG_BAZAAR_API_TOKEN_FILE must name a "
+            "non-empty file\n"
+        )
+    assert not checked_now((await stored(db_env, "t1"))[2])
+
+
+async def test_an_unusable_token_file_exits_2_without_echoing_it(
+    db_env: DbEnv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bad = tmp_path / "token"
+    bad.write_text("tokén with spaces")
+    monkeypatch.setenv("OPENDONG_BAZAAR_API_TOKEN_FILE", str(bad))
+    out, err = io.StringIO(), io.StringIO()
+    code = await cli.execute(["sweep"], db_env.owner_url, out=out, err=err)
+    assert code == 2
+    assert "spaces" not in out.getvalue() + err.getvalue()
+    assert err.getvalue().startswith("error: ")
+
+
+async def test_the_client_comes_from_the_settings_and_the_module_runs_with_secret_files(
+    users: Users, db_env: DbEnv, tmp_path: Path
+) -> None:
+    """Both URL variables work the way the other settings do (a ``_FILE`` secret, as the compose
+    file mounts it). Nothing is due, so no call leaves the machine."""
+    token = tmp_path / "bazaar-token"
+    token.write_text(API_TOKEN)
+    url = tmp_path / "owner-url"
+    url.write_text(db_env.owner_url + "\n")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("OPENDONG_")}
+    env |= {
+        f"{cli.URL_VARIABLE}_FILE": str(url),
+        "OPENDONG_BAZAAR_API_TOKEN_FILE": str(token),
+    }
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable, "-m", "app.billing.cli", "sweep", "--limit", "5",
+        cwd=SERVER_DIR, env=env,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+    )  # fmt: skip
+    out, err = await proc.communicate()
+    assert (proc.returncode, err.decode()) == (0, "")
+    assert out.decode() == "sweep: due=0 checked=0 refunded=0 failed=0\n"
+    assert API_TOKEN not in out.decode()

@@ -57,17 +57,34 @@ points at our Bazaar products.
 1. The app asks `POST /v1/billing/intents {sku}`. The server returns a random single-use
    `payload` bound to the account and the SKU, valid 15 minutes.
 2. The app starts the Bazaar purchase with that string as the developer payload.
-3. On success the app sends `POST /v1/billing/purchases {sku, purchase_token, payload}`.
-4. The server asks the Bazaar API whether the token is a real purchase of that SKU, and for a
-   subscription reads `valid_until` and `linkedSubscriptionToken`. The payload must be one this
-   account issued for this SKU. It may be expired or restored after a reinstall: a paid purchase
-   is never lost because the intent timed out. A payload this account did not issue is refused.
+3. On success the app sends `POST /v1/billing/purchases {sku, purchase_token, payload}`. The
+   `payload` is optional: a restore (a new device, a reinstall) sends only the token.
+4. The server limits the calls (20 per hour per account, 60 per hour per address), **before** it
+   looks at the payload and before any Bazaar call, so a missing intent cannot cost an unlimited
+   number of Bazaar calls. Then it asks the Bazaar API whether the token is a real purchase of
+   that SKU, and for a subscription reads `valid_until` and `linkedSubscriptionToken`.
+   - If the payload is one this account issued for this SKU (it may be expired or used: a paid
+     purchase is never lost because the intent timed out), a one-time purchase must also carry
+     it as Bazaar's developer payload (constant-time compare).
+   - If the payload is missing, or is **not** one this account issued, it is **not refused**
+     (owner decision 2026-12-05: "a paid purchase that is bound to no account is bound to the
+     account that asks"). This is the **restore path**: Bazaar's answer alone decides. A
+     one-time purchase must be in the normal state (a refunded one, state 1, is refused with
+     422 `purchase_not_valid`: the deletion trigger erased our own refund record, so Bazaar is
+     the only protection). A subscription's `valid_until` must be in the future. The SKU in the
+     Bazaar path is the SKU sent, so a token Bazaar knows for another SKU is refused. For a
+     subscription Bazaar answers only for the first token; a renewal token alone is refused
+     with 422 `purchase_not_found` unless the unverified active-subscriptions endpoint is on.
 5. The server binds the token to the account. Sending a token that is already bound to the same
    account answers 200 and changes nothing (idempotent). A token (or linked subscription token)
-   bound to another account is refused with 409. Then the entitlement exists.
+   bound to another account is refused with 409, on both paths. Then the entitlement exists.
+   The first account that submits an unbound, paid token gets it; this is also how an account
+   that was deleted and created again gets its purchase back (the deletion unbinds the token),
+   with no operator step.
 
 The intent payload only proves that the purchase was started by this account; the proof that it
-was paid is the Bazaar answer.
+was paid is the Bazaar answer. No database transaction is open while Bazaar is called, on either
+path.
 
 How the server calls Bazaar is **not settled** (open question 4): the documented subscription
 endpoint (`pardakht.cafebazaar.ir/devapi/v2/...`) needs an OAuth `access_token` (the old
@@ -81,11 +98,33 @@ returned by any route and never logged.
 
 ### Keeping state fresh without timers
 
-No per-user timer. `POST /v1/billing/refresh` (called when the app starts and when the purchase
-screen opens; rate limited per account) revalidates a subscription whose `valid_until` has passed or is within a day, and a
-one-time purchase not checked for 24 hours (refund detection). Every result is cached with its
-time. A failing Bazaar call never removes an entitlement by itself: the last known state stays
-until the next successful answer, but a subscription never extends past its `valid_until`.
+No per-user timer. Two things revalidate purchases, by one set of rules:
+
+- `POST /v1/billing/refresh` (called when the app starts and when the purchase screen opens;
+  rate limited per account) revalidates, at most 5 rows per call, a subscription whose
+  `valid_until` has passed or is within a day (or that was not checked for 7 days, and at most
+  once an hour), and a one-time purchase that is due.
+- A server-side **refund sweep**, `python -m app.billing.cli sweep`, run hourly from cron
+  (owner decision 2026-12-05). A refund used to be noticed only when the app called `/refresh`,
+  and a patched app never calls it. The sweep runs as `opendong_owner`, not as the application
+  role: the application role stays user-scoped and has no function that returns tokens across
+  users. It reads the due rows of all accounts in one short transaction
+  (`billing_sweep_due`), closes it, asks Bazaar about each row in turn (0.2 s pause, at most
+  200 rows per run, `--limit`), stops at the first Bazaar outage or refusal of our API token,
+  and writes each answer in a new short transaction (`billing_sweep_refresh`). It never holds a
+  transaction across a Bazaar call. Both sweep functions and the internal rules function are
+  executable by `opendong_owner` only.
+
+The rules are written once, in SQL. **Due:** a one-time purchase is due daily for the first 30
+days after it was bought and then every 30 days (a refund is final and is never asked about
+again); a subscription keeps its rules (7 day recheck, within one day of its end, dead 7 days
+after its end). `/refresh` and the sweep use the same helper, so they agree. **Applied:** one
+internal function holds what an answer does (a refund is final, a subscription's end is exactly
+what Bazaar answered, `active` is written only while that end is in the future); both
+`billing_purchase_refresh` (app) and `billing_sweep_refresh` (owner) call it. The sweep is a
+bounded scheduled check, not continuous polling. Every result is cached with its time. A
+failing Bazaar call never removes an entitlement by itself: the last known state stays until
+the next successful answer, and a subscription never extends past its `valid_until`.
 
 ### Chat rules
 
@@ -167,7 +206,16 @@ not post. That is acceptable: the pilot is the only server with enforcement on.
 - Revenue (at 15 % Bazaar share and 10 % VAT, about 77 % of the price) is known only after the
   settlement in the Bazaar panel; the 15 % rate applies to the first 10 billion rial a year per
   app, then 30 %.
-- A Bazaar outage never locks a paying user out, but a refund is noticed up to a day late.
+- A Bazaar outage never locks a paying user out. A refund is noticed by the hourly owner sweep
+  (bounded, not continuous: a one-time purchase is asked about daily for its first 30 days and
+  then monthly) as well as by `/refresh`, independent of the client, so it is noticed up to a
+  day late for a purchase younger than 30 days and up to 30 days late after that.
+- A purchase that is bound to no account is bound to the account that asks (owner decision
+  2026-12-05). So two Dongino accounts that share one Bazaar account can claim each other's
+  purchase while it is unbound, including a purchase still in flight after a network failure
+  (the app paid, but the bind call never arrived). The owner accepted this trade-off. Once a
+  token is bound it stays with its account (409 for any other). The CLI grant remains the
+  remedy for disputes.
 - The deletion at day 15 is the one irreversible part, and is off until confirmed.
 - The Bazaar API token is a new production secret (intake on the pilot, rotation by the owner).
 
@@ -178,7 +226,12 @@ not post. That is acceptable: the pilot is the only server with enforcement on.
 - **A 100 percent discount code through Bazaar.** Every redemption is still a Bazaar sale with an
   invoice; a server grant is simpler.
 - **Polling every subscriber on a timer.** More load and more failure points than checking when
-  the user acts.
+  the user acts. The refund sweep is the bounded exception the owner asked for (2026-12-05): it
+  asks only about purchases that are due by the rules above, at most 200 per run, once an hour.
+- **An app-role function for the sweep.** It would return tokens across users to the role the
+  API runs as; the sweep is an owner-only command instead.
+- **Refusing a payload this account did not issue** (the first version of the purchase flow).
+  It made a re-created account depend on an operator grant; replaced by the automatic restore.
 - **Everyone must pay for chat.** Conflicts with the Bazaar rule against forcing purchases for
   features and with the owner's wish that an organizer can open a chat for the group.
 

@@ -305,21 +305,43 @@ Design: [ADR-0011](../docs/adr/0011-paid-modules-bazaar.md); migration `0019_bil
   off; fallback for a restore with a renewal token, unverified, see the ADR). The API token is
   never logged or returned.
 - No database transaction is open while Bazaar is called: the writing functions lock the user's
-  row. A purchase is bound in three steps (consume the intent, ask Bazaar, bind), a refresh in
+  row. A purchase is bound in three steps (look up the payload, ask Bazaar, bind), a refresh in
   three (read what is due, ask Bazaar for at most 5 rows, write).
-- A payload this account did not issue is refused with 403 `unknown_intent`. An account that was
-  deleted and created again has no intents, so its restore of a one-time (chat) purchase is
-  refused the same way: give it the entitlement with the command below. A media subscription
-  can be restored with a fresh intent: a subscription answer carries no developerPayload, and
-  the token binding is the real protection.
+- `payload` of `POST /v1/billing/purchases` is optional. A payload this account issued is the
+  normal path. With none, or one this account did not issue, the purchase is restored
+  automatically: a paid purchase that is bound to no account is bound to the account that asks
+  (owner decision 2026-12-05). Bazaar must confirm it is paid (a refunded one-time purchase is
+  422 `purchase_not_valid`; a subscription must end in the future), for the SKU sent, and no
+  other account may hold the token (409). So a deleted and re-created account gets its purchase
+  back without a grant. Two accounts that share one Bazaar account can claim each other's
+  unbound purchase; the grant command below settles disputes.
 - `POST /v1/billing/purchases` is limited to 20 per hour per account and 60 per hour per
-  address. A refund is noticed when the app refreshes (a subscription not asked about for 7
-  days, or ending within a day, is asked again; at most once an hour).
+  address, counted before any Bazaar call on both paths. A refund is noticed when the app
+  refreshes and by the hourly sweep below.
+
+### Refund sweep (operator command, run hourly)
+
+```sh
+python -m app.billing.cli sweep [--limit N] [--dry-run]
+```
+
+A bounded scheduled check, not continuous polling. It runs as the owner (same connection as the
+grant command) and needs the Bazaar token file (`OPENDONG_BAZAAR_API_TOKEN_FILE`). It reads the
+purchases that are due, of every account, in one short transaction (a one-time purchase daily for
+its first 30 days and then every 30 days; a subscription by the rules of `/refresh`; at most
+`--limit` rows, default 200, at most 1000), then asks Bazaar about each one in turn (0.2 s
+apart, no transaction open) and writes each answer in its own short transaction. It stops at the
+first Bazaar outage or refusal of our API token. `--dry-run` asks Bazaar and writes nothing. The
+output is one line, `sweep: due=N checked=N refunded=N failed=N` (plus `stopped=<reason>` when it
+ended early); never a token. Exit codes: `0` done, `1` the database failed or Bazaar was
+unavailable or refused our token, `2` bad input or no token file. `deploy/README.md` has the
+compose service and the cron line.
 
 ### Grants (operator command)
 
 Run on the server, with the owner connection (`OPENDONG_MIGRATION_DATABASE_URL`, the variable
-that Alembic uses). There is no HTTP route for it.
+that Alembic uses; or `OPENDONG_MIGRATION_DATABASE_URL_FILE` with a secret file). There is no
+HTTP route for it.
 
 ```sh
 python -m app.billing.cli grant --kind chat|media (--phone <number> | --group-id <uuid>) \

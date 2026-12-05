@@ -59,4 +59,6 @@ class PurchaseIn(Strict):
     sku: str = Field(min_length=1, max_length=64)
     # Never in a repr (a log line or a traceback of a validation error shows the model).
     purchase_token: str = Field(min_length=1, max_length=MAX_TOKEN_LENGTH, repr=False)
-    payload: str = Field(min_length=1, max_length=256, repr=False)
+    # Optional: without one, or with one this account did not issue, the purchase is restored
+    # (ADR-0011, "Purchase flow"). Null is the same as missing.
+    payload: str | None = Field(default=None, min_length=1, max_length=256, repr=False)

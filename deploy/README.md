@@ -180,6 +180,38 @@ print(f"restored {count} objects")
 The automated tests run this Python code against a fake store. It has not been tried against a
 real Garage, so rehearse a restore on a spare server before you depend on it.
 
+## Refund sweep (paid modules)
+
+Only for a server that sells the paid modules on Cafe Bazaar (ADR-0011) and has the Bazaar API
+token. A refund used to be noticed only when the app asked the server to refresh, and a patched
+app never does. The `billing-sweep` service, in the `billing` profile, asks Bazaar about the
+purchases that are due and records the refunds, whatever the app does.
+
+It is a **bounded scheduled check, not continuous polling**: a one-time purchase is asked about
+once a day for its first 30 days and then once every 30 days, a subscription by the rules of the
+app's refresh, at most 200 purchases per run (`--limit`), 0.2 s apart. The run stops at the first
+Bazaar outage or refusal of the API token, and writes nothing for the purchase that failed. It
+runs as the schema owner (the same secret as `migrate`); the API itself never gets a function
+that returns the purchase tokens of every account.
+
+```sh
+./set-secret.sh bazaar_api_token       # once; the per-app token from the Bazaar panel
+docker compose --profile billing run --rm billing-sweep               # one run, prints one line
+docker compose --profile billing run --rm billing-sweep \
+    python -m app.billing.cli sweep --dry-run --limit 5               # asks Bazaar, writes nothing
+```
+
+The output is one line, `sweep: due=N checked=N refunded=N failed=N` (plus `stopped=<reason>`
+when it ended early), never a token. Exit `0` done, `1` the database failed or Bazaar was
+unavailable or refused the token, `2` no token file or a bad option. Run it hourly from cron:
+
+```cron
+17 * * * * root cd /opt/opendong/repo/deploy && docker compose --profile billing run --rm billing-sweep >> /var/log/opendong-billing-sweep.log 2>&1
+```
+
+A run with nothing due makes no Bazaar call. Run `migrate` first: the sweep functions are part of
+migration `0019_billing`.
+
 ## Secrets
 
 `deploy/secrets/` is mode 0700. The files inside are 0644 so the containers, which run as

@@ -3,16 +3,34 @@
     grant --kind chat|media (--phone <number> | --group-id <uuid>) --reason <text> [--until DATE]
     revoke <grant-id>
     list [--all]
+    sweep [--limit N] [--dry-run]
 
 It connects as ``opendong_owner`` with ``OPENDONG_MIGRATION_DATABASE_URL`` (the variable that
-Alembic uses), never over HTTP: there is no remote admin surface. The owner passes the policy of
-``entitlement_grants`` and reads ``users`` and ``groups`` directly. A group grant covers every
-active member of the group, those who join later too (the rule is in ``entitlement_active``).
+Alembic uses; ``OPENDONG_MIGRATION_DATABASE_URL_FILE`` names a secret file with it), never over
+HTTP: there is no remote admin surface. The owner passes the policy of ``entitlement_grants`` and
+reads ``users`` and ``groups`` directly. A group grant covers every active member of the group,
+those who join later too (the rule is in ``entitlement_active``).
+
+**sweep** is the server-side refund check (ADR-0011, "Keeping state fresh"): run it hourly from
+cron. It is a bounded scheduled check, not continuous polling. It reads the purchases that are
+due, of every account, in one short transaction (``billing_sweep_due``: a one-time purchase daily
+for its first 30 days and then every 30 days, a subscription by the rules of ``/refresh``; at
+most ``--limit`` rows, default 200), closes it, asks Bazaar about each one in turn with a pause
+of 0.2 s between calls, and writes each answer in a new short transaction
+(``billing_sweep_refresh``, which holds the same rules as ``/refresh``). **No transaction is open
+while Bazaar is called.** The run stops at the first Bazaar outage (network, 5xx, 408, 429) or
+refusal of our own API token (401, 403); a row that was not asked is left as it is. ``--dry-run``
+asks Bazaar but writes nothing. It needs the Bazaar token file (``OPENDONG_BAZAAR_API_TOKEN_FILE``).
+The output is one summary line, ``sweep: due=N checked=N refunded=N failed=N``, plus
+``stopped=<reason>`` when the run ended early; ``checked`` counts the rows whose answer was
+written (a row Bazaar does not know, or whose product is retired, is only touched and counts too),
+``failed`` is ``due - checked``.
 
 Exit codes: 0 done, 2 the input or the configuration is wrong (unknown phone or group, bad date,
-no such grant, no database URL or one that cannot be parsed), 1 the database failed. The output
-holds ids, kinds and the reason text; the connection URL is never printed, and there is no token
-to print.
+no such grant, a bad ``--limit``, no database URL or one that cannot be parsed, no Bazaar token
+file for ``sweep``), 1 the database failed or, for ``sweep``, Bazaar was unavailable or refused
+our token. The output holds ids, kinds, counts and the reason text; the connection URL is never
+printed, and no purchase token or API token is ever printed or logged.
 """
 
 import argparse
@@ -21,20 +39,30 @@ import getpass
 import os
 import sys
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from typing import TextIO
 
+from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.ext.asyncio import AsyncConnection
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from app.auth.phone import normalise_phone
+from app.billing.bazaar import BazaarClient
+from app.billing.refresh import RefreshHalted, ask_bazaar
 from app.billing.skus import EntitlementKind
 from app.db import make_engine
+from app.settings import Settings
 
 URL_VARIABLE = "OPENDONG_MIGRATION_DATABASE_URL"
 MAX_REASON = 500
 EXIT_OK, EXIT_FAILED, EXIT_INPUT = 0, 1, 2
+SWEEP_DEFAULT_LIMIT = 200
+SWEEP_MAX_LIMIT = 1000
+# The pause between two Bazaar calls of one sweep run (read when the run starts).
+SWEEP_PAUSE_SECONDS = 0.2
 
 
 class CliError(Exception):
@@ -69,6 +97,15 @@ def _parser() -> argparse.ArgumentParser:
     revoke.add_argument("grant_id")
     show = commands.add_parser("list", help="show the grants that are in force")
     show.add_argument("--all", action="store_true", help="also revoked and expired ones")
+    sweep = commands.add_parser(
+        "sweep", help="ask Bazaar about the purchases that are due (refund check, run hourly)"
+    )
+    sweep.add_argument(
+        "--limit", type=int, default=SWEEP_DEFAULT_LIMIT, help="most rows per run (default 200)"
+    )
+    sweep.add_argument(
+        "--dry-run", action="store_true", help="ask Bazaar but write nothing to the database"
+    )
     return parser
 
 
@@ -194,16 +231,118 @@ async def _list(conn: AsyncConnection, args: argparse.Namespace, out: TextIO) ->
 
 _COMMANDS = {"grant": _grant, "revoke": _revoke, "list": _list}
 
+_SWEEP_DUE = text("SELECT id, user_id, sku, kind, token FROM billing_sweep_due(:limit)")
+_SWEEP_REFRESH = text(
+    "SELECT id FROM billing_sweep_refresh(:u, :id, CAST(:valid_until AS timestamptz), "
+    "CAST(:state AS text), NULL)"
+)
+
+
+@dataclass
+class SweepResult:
+    due: int = 0
+    checked: int = 0
+    refunded: int = 0
+    stopped: str | None = None  # why the run ended early: unavailable, refused or database
+
+    def line(self, *, dry_run: bool) -> str:
+        text_ = (
+            f"sweep{' (dry run)' if dry_run else ''}: due={self.due} checked={self.checked} "
+            f"refunded={self.refunded} failed={self.due - self.checked}"
+        )
+        return text_ + (f" stopped={self.stopped}" if self.stopped else "")
+
+
+def _bazaar_from_settings(url: str) -> BazaarClient:
+    """The Bazaar client of the server settings; ``CliError`` when billing is not set up. The
+    database URL is only there because ``Settings`` needs one; it is not used."""
+    try:
+        settings = Settings(database_url=SecretStr(url))
+    except ValueError:  # pydantic's message can quote a value
+        raise CliError("the server settings are not valid (OPENDONG_* variables)") from None
+    if not settings.billing_configured:
+        raise CliError(
+            "billing is not configured: OPENDONG_BAZAAR_API_TOKEN_FILE must name a non-empty file"
+        )
+    if not (settings.debug or settings.bazaar_base_url.startswith("https://")):
+        raise CliError("OPENDONG_BAZAAR_BASE_URL must be an https URL")
+    try:
+        return BazaarClient.from_settings(settings)
+    except (OSError, ValueError):  # never echo: the file content is the secret
+        raise CliError("the Bazaar API token file is unreadable or not a valid token") from None
+
+
+async def _sweep(
+    engine: AsyncEngine, args: argparse.Namespace, out: TextIO, client: BazaarClient
+) -> int:
+    """The refund sweep (see the module docstring). Never holds a transaction across a Bazaar
+    call: the due rows are read in one short transaction, each answer is written in its own."""
+    result = SweepResult()
+    try:
+        async with engine.begin() as conn:
+            due = list((await conn.execute(_SWEEP_DUE, {"limit": args.limit})).mappings().all())
+        result.due = len(due)
+        for number, row in enumerate(due):
+            if number:
+                await asyncio.sleep(SWEEP_PAUSE_SECONDS)
+            try:
+                answer = await ask_bazaar(client, row["sku"], row["token"])
+            except RefreshHalted as halt:  # the rest would fail the same way: row left as it is
+                result.stopped = halt.reason
+                break
+            if not args.dry_run:
+                try:
+                    async with engine.begin() as conn:
+                        await conn.execute(
+                            _SWEEP_REFRESH,
+                            {
+                                "u": row["user_id"],
+                                "id": row["id"],
+                                "valid_until": answer.valid_until,
+                                "state": answer.state,
+                            },
+                        )
+                except SQLAlchemyError:
+                    result.stopped = "database"
+                    break
+            result.checked += 1
+            result.refunded += answer.refunded
+    finally:
+        await client.aclose()
+    print(result.line(dry_run=args.dry_run), file=out)
+    return EXIT_OK if result.stopped is None else EXIT_FAILED
+
+
+def _database_url() -> str | None:
+    """The URL of the environment: the variable, or the secret file the ``_FILE`` variable names
+    (as every other setting; the compose file mounts the owner URL as a secret)."""
+    value = os.environ.get(URL_VARIABLE)
+    if value:
+        return value
+    path = os.environ.get(f"{URL_VARIABLE}_FILE")
+    if path:
+        try:
+            return Path(path).read_text(encoding="utf-8").strip() or None
+        except OSError:
+            return None
+    return None
+
 
 async def execute(
-    argv: list[str], database_url: str | None, *, out: TextIO = sys.stdout, err: TextIO = sys.stderr
+    argv: list[str],
+    database_url: str | None,
+    *,
+    out: TextIO = sys.stdout,
+    err: TextIO = sys.stderr,
+    bazaar: BazaarClient | None = None,
 ) -> int:
-    """Run one command; returns the exit code. ``database_url`` None reads the environment."""
+    """Run one command; returns the exit code. ``database_url`` None reads the environment.
+    ``bazaar`` is a test injection point for ``sweep``; None builds the client from the settings."""
     try:
         args = _parser().parse_args(argv)
     except SystemExit as exc:  # argparse printed its message to stderr
         return int(exc.code or 0)
-    url = database_url or os.environ.get(URL_VARIABLE)
+    url = database_url or _database_url()
     if not url:
         print(f"error: {URL_VARIABLE} is not set", file=err)
         return EXIT_INPUT
@@ -217,6 +356,11 @@ async def execute(
         )
         return EXIT_INPUT
     try:
+        if args.command == "sweep":
+            if not 1 <= args.limit <= SWEEP_MAX_LIMIT:
+                raise CliError(f"--limit must be 1 to {SWEEP_MAX_LIMIT}")
+            client = bazaar or _bazaar_from_settings(url)
+            return await _sweep(engine, args, out, client)
         # One transaction per command: it commits on a clean end and rolls back on an error.
         async with engine.begin() as conn:
             await _COMMANDS[args.command](conn, args, out)

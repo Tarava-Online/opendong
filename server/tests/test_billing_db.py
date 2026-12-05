@@ -31,7 +31,17 @@ APP_FUNCTIONS = {
     "billing_purchase_due": "uuid",
     "billing_purchase_refresh": "uuid, uuid, timestamptz, text, timestamptz",
 }
-NOT_FOR_APP = {"billing_assert_caller": "uuid, boolean", "billing_user_deleted": ""}
+NOT_FOR_APP = {
+    "billing_assert_caller": "uuid, boolean",
+    "billing_user_deleted": "",
+    # The owner's refund sweep, its rules function and the due helper (migration 0019).
+    "billing_purchase_is_due": "text, text, timestamptz, timestamptz, timestamptz",
+    "billing_refresh_apply": "uuid, uuid, timestamptz, text, timestamptz",
+    "billing_sweep_due": "integer",
+    "billing_sweep_refresh": "uuid, uuid, timestamptz, text, timestamptz",
+}
+# The functions that return a purchase token: the application one (own account) and the sweep one.
+RETURNS_TOKEN = {"billing_purchase_due", "billing_sweep_due"}
 UPDATE_COLUMN = {
     "billing_intents": "used_at",
     "billing_purchases": "checked_at",
@@ -136,12 +146,13 @@ async def seed(
     until: datetime | None = None,
     checked: datetime | None = None,
     linked: str | None = None,
+    bought: datetime | None = None,
 ) -> uuid.UUID:
     ((row_id,),) = await admin_query(
         db_env.admin_url,
         "INSERT INTO billing_purchases (user_id, sku, kind, purchase_token, linked_token, "
-        "valid_until, state, checked_at) VALUES (:u, :sku, :kind, :token, :linked, :until, "
-        ":state, COALESCE(:checked, now())) RETURNING id",
+        "valid_until, state, checked_at, purchased_at) VALUES (:u, :sku, :kind, :token, :linked, "
+        ":until, :state, COALESCE(:checked, now()), COALESCE(:bought, now())) RETURNING id",
         u=uid(user),
         sku="chat_unlock" if kind == "chat" else "media_30d",
         kind=kind,
@@ -150,6 +161,7 @@ async def seed(
         until=until,
         state=state,
         checked=checked,
+        bought=bought,
     )
     return row_id
 
@@ -268,8 +280,9 @@ async def test_function_privileges_and_search_path(db_env: DbEnv) -> None:
         assert config == ["search_path=pg_catalog, public, pg_temp"], name
         assert not public_may, name
         assert app_may is (name in APP_FUNCTIONS), name
-        # The plain token leaves the database through billing_purchase_due and nothing else.
-        assert ("token" in result) is (name == "billing_purchase_due"), (name, result)
+        # The plain token leaves the database through these two functions and nothing else; the
+        # application can call only the first, which answers for its own account.
+        assert ("token" in result) is (name in RETURNS_TOKEN), (name, result)
     for name, args in signatures.items():
         ((found,),) = await admin_query(
             db_env.admin_url, f"SELECT to_regprocedure('public.{name}({args})') IS NOT NULL"
@@ -801,15 +814,15 @@ async def test_list_is_the_callers_own_in_order(world: World, app_sessionmaker: 
     assert [r.id for r in await call(sm, a, LIST, u=uid(a))] == [one.id, two.id]
 
 
-async def test_due_lists_what_has_to_be_asked_again(
-    world: World, app_sessionmaker: Sm, db_env: DbEnv
-) -> None:
-    sm, a = app_sessionmaker, world.alice
+def due_table() -> dict[str, tuple[bool, dict]]:
+    """name -> (is it due, seed arguments), for both the app's ``billing_purchase_due`` and the
+    owner's ``billing_sweep_due``: they share one rule (``billing_purchase_is_due``).
+
+    A subscription is due when it ends within a day or has ended less than seven days ago, or
+    when it was not checked for seven days; always only when the last check is over an hour old.
+    A one-time purchase is due after 24 hours for its first 30 days, then after 30 days."""
     two_hours = later(hours=-2)
-    # name -> (is it due, seed arguments). A subscription is due when it ends within a day or has
-    # ended less than seven days ago, or when it was not checked for seven days; always only
-    # when the last check is over an hour old. A one-time purchase is due after 24 hours.
-    table: dict[str, tuple[bool, dict]] = {
+    return {
         "sub-far-fresh": (False, {"until": later(days=3), "checked": two_hours}),
         "sub-far-6d": (False, {"until": later(days=3), "checked": later(days=-6)}),
         "sub-far-8d": (True, {"until": later(days=3), "checked": later(days=-8)}),
@@ -849,7 +862,48 @@ async def test_due_lists_what_has_to_be_asked_again(
         "chat-new": (False, {"kind": "chat", "checked": later(hours=-1)}),
         "chat-refunded": (False, {"kind": "chat", "state": "refunded", "checked": later(days=-9)}),
         "chat-expired": (False, {"kind": "chat", "state": "expired", "checked": later(days=-9)}),
+        # The 30 day horizon: daily while the purchase is younger than 30 days, then monthly.
+        "chat-d29-25h": (
+            True,
+            {"kind": "chat", "bought": later(days=-29), "checked": later(hours=-25)},
+        ),
+        "chat-d29-23h": (
+            False,
+            {"kind": "chat", "bought": later(days=-29), "checked": later(hours=-23)},
+        ),
+        "chat-d31-25h": (
+            False,
+            {"kind": "chat", "bought": later(days=-31), "checked": later(hours=-25)},
+        ),
+        "chat-d31-29d": (
+            False,
+            {"kind": "chat", "bought": later(days=-31), "checked": later(days=-29)},
+        ),
+        "chat-d31-31d": (
+            True,
+            {"kind": "chat", "bought": later(days=-31), "checked": later(days=-31)},
+        ),
+        "chat-d400-31d": (
+            True,
+            {"kind": "chat", "bought": later(days=-400), "checked": later(days=-31)},
+        ),
+        "chat-d400-refunded": (
+            False,
+            {
+                "kind": "chat",
+                "bought": later(days=-400),
+                "state": "refunded",
+                "checked": later(days=-90),
+            },
+        ),
     }
+
+
+async def test_due_lists_what_has_to_be_asked_again(
+    world: World, app_sessionmaker: Sm, db_env: DbEnv
+) -> None:
+    sm, a = app_sessionmaker, world.alice
+    table = due_table()
     rows = {}
     for name, (_, args) in table.items():
         rows[name] = await seed(db_env, a, name, **({"kind": "media"} | args))
@@ -1225,3 +1279,199 @@ async def test_list_and_due_work_read_only_and_take_no_lock_on_the_account(
             ),
             timeout=10,
         )
+
+
+# ---------------------------------------------------------------- the owner's refund sweep
+SWEEP_DUE = "SELECT * FROM billing_sweep_due(:limit)"
+SWEEP_REFRESH = "SELECT * FROM billing_sweep_refresh(:u, :id, :until, :state, :checked)"
+
+
+async def as_owner(db_env: DbEnv, sql: str, **params: object) -> list[tuple]:
+    """Run ``sql`` as ``opendong_owner`` (the role of the sweep command), with no session user."""
+    return await admin_query(db_env.owner_url, sql, **params)
+
+
+async def test_the_sweep_functions_are_for_the_owner_alone(
+    world: World, app_sessionmaker: Sm, db_env: DbEnv
+) -> None:
+    """Postgres grants EXECUTE on a new function to PUBLIC: every one is revoked from it and from
+    the application role. The sweep functions return the tokens of every account."""
+    sm, a = app_sessionmaker, world.alice
+    row = await seed(db_env, a, "sw-1", kind="media", until=later(hours=5), checked=later(days=-2))
+    calls = {
+        "billing_sweep_due": ("SELECT * FROM billing_sweep_due(10)", {}),
+        "billing_sweep_refresh": (
+            "SELECT * FROM billing_sweep_refresh(:u, :id, NULL, NULL, NULL)",
+            {"u": uid(a), "id": row},
+        ),
+        "billing_refresh_apply": (
+            "SELECT * FROM billing_refresh_apply(:u, :id, NULL, NULL, NULL)",
+            {"u": uid(a), "id": row},
+        ),
+        "billing_purchase_is_due": (
+            "SELECT billing_purchase_is_due('media', 'active', now(), now(), now())",
+            {},
+        ),
+    }
+    for name, (sql, params) in calls.items():
+        error = await refused(sm, a, sql, **params)
+        assert sqlstate(error) == "42501", name
+        assert "permission denied for function" in str(error), name
+        # No session user either: the role is the barrier, not the setting.
+        async with sm() as s, s.begin():
+            with pytest.raises(DBAPIError) as excinfo:
+                await s.execute(text(sql), params)
+            assert "permission denied for function" in str(excinfo.value), name
+        ((app_may, owner_may, public_may),) = await admin_query(
+            db_env.admin_url,
+            "SELECT has_function_privilege('opendong_app', p.oid, 'EXECUTE'), "
+            "has_function_privilege('opendong_owner', p.oid, 'EXECUTE'), "
+            "EXISTS (SELECT 1 FROM aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) x "
+            "WHERE x.grantee = 0) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
+            "WHERE n.nspname = 'public' AND p.proname = :name",
+            name=name,
+        )
+        assert (app_may, owner_may, public_may) == (False, True, False), name
+    # The row was not touched by any refused call.
+    ((state, checked),) = await admin_query(
+        db_env.admin_url, "SELECT state, checked_at FROM billing_purchases WHERE id = :i", i=row
+    )
+    assert state == "active"
+    assert checked < later(days=-1)
+
+
+async def test_the_owner_can_call_the_sweep_functions(world: World, db_env: DbEnv) -> None:
+    row = await seed(
+        db_env, world.alice, "sw-2", kind="media", until=later(hours=5), checked=later(days=-2)
+    )
+    (due,) = await as_owner(db_env, SWEEP_DUE, limit=10)
+    assert due[0] == row
+    (touched,) = await as_owner(
+        db_env, SWEEP_REFRESH, u=uid(world.alice), id=row, until=None, state=None, checked=None
+    )
+    assert touched[0] == row
+
+
+async def test_sweep_due_follows_the_same_rule_as_the_app_due_over_all_accounts(
+    world: World, app_sessionmaker: Sm, db_env: DbEnv
+) -> None:
+    """One table of cases for both: the app's refresh and the owner's sweep always agree."""
+    sm, a, b = app_sessionmaker, world.alice, world.bob
+    table = due_table()
+    rows, owner_of = {}, {}
+    for number, (name, (_, args)) in enumerate(table.items()):
+        user = a if number % 2 == 0 else b  # the sweep reads every account
+        rows[name] = await seed(db_env, user, name, **({"kind": "media"} | args))
+        owner_of[rows[name]] = user
+    wanted = {rows[name] for name, (is_due, _) in table.items() if is_due}
+    swept = await as_owner(db_env, SWEEP_DUE, limit=1000)
+    assert {r[0] for r in swept} == wanted, sorted(
+        name for name, row in rows.items() if (row in {r[0] for r in swept}) != (row in wanted)
+    )
+    app_side = set()
+    for user in (a, b):
+        app_side |= {r.id for r in await call(sm, user, DUE, u=uid(user))}
+    assert app_side == wanted
+    by_id = {r[0]: r for r in swept}
+    for row, user in owner_of.items():
+        if row in by_id:
+            assert by_id[row][1] == uid(user)  # the account the row belongs to
+    # The first token of a subscription (the linked token of a row made from a renewal).
+    assert by_id[rows["sub-over"]][4] == "sub-first"
+    assert by_id[rows["chat-old"]][4] == "chat-old"
+    # The purchase age is the one the one-time rule uses.
+    assert by_id[rows["chat-d31-31d"]][5] > timedelta(days=30)
+    assert by_id[rows["chat-d29-25h"]][5] < timedelta(days=30)
+
+
+async def test_sweep_due_is_bounded_ordered_and_checks_its_input(
+    world: World, db_env: DbEnv
+) -> None:
+    a, b = world.alice, world.bob
+    r1 = await seed(db_env, a, "o1", kind="media", until=later(hours=5), checked=later(hours=-5))
+    r2 = await seed(db_env, b, "o2", kind="media", until=later(hours=5), checked=later(hours=-3))
+    r3 = await seed(db_env, a, "o3", checked=later(days=-9))  # one-time, oldest check
+    assert [r[0] for r in await as_owner(db_env, SWEEP_DUE, limit=100)] == [r3, r1, r2]
+    assert [r[0] for r in await as_owner(db_env, SWEEP_DUE, limit=2)] == [r3, r1]
+    assert [r[0] for r in await as_owner(db_env, SWEEP_DUE, limit=1)] == [r3]
+    for bad in (0, -1, None):
+        with pytest.raises(DBAPIError) as excinfo:
+            await as_owner(db_env, SWEEP_DUE, limit=bad)
+        assert sqlstate(excinfo.value) == "22023"
+
+
+async def test_one_rules_function_serves_the_app_and_the_sweep(
+    world: World, app_sessionmaker: Sm, db_env: DbEnv
+) -> None:
+    """``billing_purchase_refresh`` (app) and ``billing_sweep_refresh`` (owner) both end in
+    ``billing_refresh_apply``: the same inputs give the same rows. Each case is (kind, state
+    before, end before, end answered, state answered, state after, end after)."""
+    sm, a = app_sessionmaker, world.alice
+    soon, far, past = later(hours=6), later(days=30), later(days=-1)
+    cases = {
+        # a subscription ends exactly when Bazaar says: later, and also sooner
+        "extends": ("media", "active", soon, far, "active", "active", far),
+        "shortens": ("media", "active", far, soon, "active", "active", soon),
+        # ``active`` only while the end is in the future: the state stays as it was
+        "ended-active": ("media", "active", soon, past, "active", "active", past),
+        "ended-expired": ("media", "expired", soon, past, "active", "expired", past),
+        # an expired row whose renewed end is in the future is active again
+        "renewed": ("media", "expired", past, far, "active", "active", far),
+        # nothing sent: the end and the state stay, the check time moves
+        "touch-media": ("media", "active", soon, None, None, "active", soon),
+        # a refund is final, in both directions
+        "refunded": ("chat", "active", None, None, "refunded", "refunded", None),
+        "refund-stays": ("chat", "refunded", None, None, "active", "refunded", None),
+        "chat-active": ("chat", "active", None, None, "active", "active", None),
+        "chat-no-end": ("chat", "active", None, far, None, "active", None),
+    }
+
+    def close(x: datetime | None, y: datetime | None) -> bool:
+        return x is y or (x is not None and y is not None and abs(x - y) < timedelta(seconds=1))
+
+    for name, (kind, before, end, new_end, new_state, state, expect_end) in cases.items():
+        got = {}
+        for how in ("app", "sweep"):
+            row = await seed(
+                db_env, a, f"{name}-{how}", kind=kind, state=before, until=end,
+                checked=later(days=-2),
+            )  # fmt: skip
+            args = {"u": uid(a), "id": row, "until": new_end, "state": new_state, "checked": None}
+            if how == "app":
+                (result,) = await call(sm, a, REFRESH, **args)
+            else:
+                (result,) = await as_owner(db_env, SWEEP_REFRESH, **args)
+            # (id, sku, kind, valid_until, state, purchased_at, checked_at) in both
+            got[how] = tuple(result)[3:5] + (tuple(result)[6],)
+        for how, (end_after, state_after, checked_after) in got.items():
+            assert state_after == state, (name, how)
+            assert close(end_after, expect_end), (name, how)
+            # The time of the check is now, never in the future.
+            assert abs(checked_after - now()) < timedelta(seconds=10), (name, how)
+
+
+async def test_the_sweep_refresh_checks_its_input_and_the_owner_of_the_row(
+    world: World, db_env: DbEnv
+) -> None:
+    a, b = world.alice, world.bob
+    row = await seed(db_env, a, "chk", kind="media", until=later(hours=5), checked=later(days=-2))
+    with pytest.raises(DBAPIError) as excinfo:
+        await as_owner(
+            db_env, SWEEP_REFRESH, u=uid(a), id=row, until=None, state="gone", checked=None
+        )
+    assert sqlstate(excinfo.value) == "22023"
+    assert "chk" not in str(excinfo.value)
+    # The account must be the row's account; an unknown row finds nothing.
+    for user, row_id in ((b, row), (a, uuid.uuid4())):
+        found = await as_owner(
+            db_env, SWEEP_REFRESH, u=uid(user), id=row_id, until=later(days=9), state="active",
+            checked=None,
+        )  # fmt: skip
+        assert found == []
+    ((end, checked),) = await admin_query(
+        db_env.admin_url,
+        "SELECT valid_until, checked_at FROM billing_purchases WHERE id = :i",
+        i=row,
+    )
+    assert end < later(hours=6)  # nothing moved
+    assert checked < later(days=-1)

@@ -129,8 +129,13 @@ class Shop:
         assert r.status_code == 201, r.text
         return r.json()["payload"]
 
-    async def buy(self, user: User, sku: str, token: str, payload: str) -> httpx.Response:
-        body = {"sku": sku, "purchase_token": token, "payload": payload}
+    async def buy(
+        self, user: User, sku: str, token: str, payload: str | None = None
+    ) -> httpx.Response:
+        """``payload`` None leaves it out of the body: the restore path."""
+        body = {"sku": sku, "purchase_token": token}
+        if payload is not None:
+            body["payload"] = payload
         return await user.post("/v1/billing/purchases", body)
 
     async def pay_chat(self, user: User, token: str | None = None) -> httpx.Response:

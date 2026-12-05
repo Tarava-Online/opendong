@@ -16,8 +16,9 @@ as ``opendong_owner`` with no session user and reads all three tables, inserts g
   ``billing_intent_create`` deletes the account's unused intents that expired over a day ago.
 - ``billing_purchases``: one row per Bazaar token. ``purchase_token`` is the plain token, kept
   because Bazaar has to be asked again. It lives in this table only and leaves the database
-  through ``billing_purchase_due`` alone; no other function the application may call returns it,
-  and none puts it in an error message. ``valid_until`` is null for ``chat`` and set for
+  through ``billing_purchase_due`` (the caller's own rows) and the owner-only
+  ``billing_sweep_due`` (see below); no other function the application may call returns it, and
+  none puts it in an error message. ``valid_until`` is null for ``chat`` and set for
   ``media``. ``linked_token`` is the token of the first purchase of a subscription; it is not
   unique (it names a family of renewals).
 - ``entitlement_grants``: a free entitlement for one account or for a whole group, covering every
@@ -49,6 +50,18 @@ of a row created from a renewal, else the row's own token), the only one the Baz
 answers for. Like the other tables it has forced RLS, the owner policy
 and no privilege for the application role.
 
+**The refund sweep** (``python -m app.billing.cli sweep``, owner only) asks Bazaar about the
+purchases that are due, whatever the account, so a refund is noticed without the app. It uses
+functions that ``opendong_owner`` alone may execute (no PUBLIC, not ``opendong_app``):
+``billing_sweep_due(limit)`` (the only function besides ``billing_purchase_due`` that returns a
+token, and it returns the user id too), ``billing_sweep_refresh(...)`` and the internal
+``billing_refresh_apply(...)``, which holds the refresh rules once (a refund is final, a
+subscription never extends past the ``valid_until`` Bazaar returned, ``active`` only while that
+is in the future) and is called by ``billing_purchase_refresh`` (the app) and
+``billing_sweep_refresh`` alike. The due rules are in one helper, ``billing_purchase_is_due``,
+used by ``billing_purchase_due`` (the app's refresh) and ``billing_sweep_due`` alike. The
+application role has no function that returns the token of another account.
+
 The downgrade drops the objects and refuses (and changes nothing) while a purchase exists or a
 grant is neither revoked nor expired.
 
@@ -70,6 +83,8 @@ TABLES = ("billing_intents", "billing_purchases", "billing_purchase_tokens", "en
 # (signature, executable by the application)
 FUNCTIONS = (
     ("billing_assert_caller(uuid, boolean)", False),
+    ("billing_purchase_is_due(text, text, timestamptz, timestamptz, timestamptz)", False),
+    ("billing_refresh_apply(uuid, uuid, timestamptz, text, timestamptz)", False),
     ("entitlement_active(uuid, text)", True),
     ("billing_intent_create(uuid, text, bytea)", True),
     ("billing_intent_consume(uuid, text, bytea)", True),
@@ -77,6 +92,8 @@ FUNCTIONS = (
     ("billing_purchase_list(uuid)", True),
     ("billing_purchase_due(uuid)", True),
     ("billing_purchase_refresh(uuid, uuid, timestamptz, text, timestamptz)", True),
+    ("billing_sweep_due(integer)", False),
+    ("billing_sweep_refresh(uuid, uuid, timestamptz, text, timestamptz)", False),
     ("billing_user_deleted()", False),
 )
 
@@ -350,38 +367,54 @@ BEGIN
     WHERE b.user_id = p_user ORDER BY b.created_at, b.id;
 END"""
 
-# The only function that returns a token. A subscription is due when its period has ended or
-# ends within a day (an expired one too: a renewal may have happened), or when it was not asked
-# about for seven days (else the refund of a subscription far from its end would be noticed on
-# its last day); in every case only if it was last checked more than an hour ago, so a row that
-# Bazaar keeps refusing cannot hold the first places on every refresh. A one-time purchase is due
-# when it was last checked more than a day ago (refund detection). A refund is final. A
-# subscription that ended more than seven days ago is dead and is not asked about again (a
-# restore binds it anew). The oldest check comes first, so every row gets its turn. The token
-# returned is the first token of the subscription: the linked token when the row was created
-# from a renewal or restored token (a restore on a new account), else the token of the row. The
-# Bazaar status API answers for that one only.
+# The due rules, once. A subscription (``media``) is due when its period has ended or ends within
+# a day (an expired one too: a renewal may have happened), or when it was not asked about for
+# seven days (else the refund of a subscription far from its end would be noticed on its last
+# day); in every case only if it was last checked more than an hour ago, so a row that Bazaar
+# keeps refusing cannot hold the first places on every refresh. A subscription that ended more
+# than seven days ago is dead and is not asked about again (a restore binds it anew). A one-time
+# purchase (``chat``) is due once a day for the first 30 days after it was bought (the refund
+# window that matters) and then once every 30 days: a bounded check, never continuous polling.
+# A refund is final and is never asked about again. Used by ``billing_purchase_due`` (the
+# app's refresh) and ``billing_sweep_due`` (the owner's sweep), so the two always agree.
+_PURCHASE_IS_DUE = """
+  SELECT p_state <> 'refunded' AND (
+    (p_kind = 'media' AND p_valid_until IS NOT NULL
+      AND p_valid_until > now() - interval '7 days'
+      AND (p_checked_at IS NULL OR p_checked_at < now() - interval '1 hour')
+      AND (p_valid_until <= now() + interval '1 day'
+           OR p_checked_at IS NULL OR p_checked_at < now() - interval '7 days'))
+    OR (p_kind = 'chat' AND p_state = 'active'
+      AND p_checked_at < now() - CASE
+        WHEN COALESCE(p_purchased_at, now()) > now() - interval '30 days' THEN interval '24 hours'
+        ELSE interval '30 days' END))"""
+
+# The only function the application may call that returns a token. The oldest check comes
+# first, so every row gets its turn. The token returned is the first token of the subscription:
+# the linked token when the row was created from a renewal or restored token (a restore on a new
+# account), else the token of the row. The Bazaar status API answers for that one only.
 _PURCHASE_DUE = """
 BEGIN
   PERFORM public.billing_assert_caller(p_user, false);
   RETURN QUERY SELECT b.id, b.sku, b.kind, COALESCE(b.linked_token, b.purchase_token),
       b.linked_token
     FROM public.billing_purchases b
-    WHERE b.user_id = p_user AND b.state <> 'refunded'
-      AND ((b.valid_until IS NOT NULL AND b.valid_until > now() - interval '7 days'
-            AND (b.checked_at IS NULL OR b.checked_at < now() - interval '1 hour')
-            AND (b.valid_until <= now() + interval '1 day'
-                 OR b.checked_at IS NULL OR b.checked_at < now() - interval '7 days'))
-        OR (b.valid_until IS NULL AND b.state = 'active'
-            AND b.checked_at < now() - interval '24 hours'))
+    WHERE b.user_id = p_user
+      AND public.billing_purchase_is_due(b.kind, b.state, b.valid_until, b.checked_at,
+        b.purchased_at)
     ORDER BY b.checked_at NULLS FIRST, b.created_at, b.id;
 END"""
 
-# NULL leaves a value as it is. A refund is final. A chat purchase has no period. The time of
-# the check never lies in the future, so a wrong clock cannot switch the re-check off.
-_PURCHASE_REFRESH = f"""
+# The refresh rules, once, for the application (billing_purchase_refresh) and the owner's sweep
+# (billing_sweep_refresh). No caller check: only those two call it, and neither the application
+# nor PUBLIC may execute it. NULL leaves a value as it is. A refund is final. A chat purchase has
+# no period. A subscription's end is exactly what Bazaar answered last (it can shorten; when
+# Bazaar fails nothing is written, so it never extends past the last answer). The state
+# ``active`` is written only while that end is in the future; otherwise the state stays as it
+# is. The time of the check never lies in the future, so a wrong clock cannot switch the
+# re-check off.
+_REFRESH_APPLY = f"""
 BEGIN
-  PERFORM public.billing_assert_caller(p_user, true);
   IF p_state IS NOT NULL AND p_state NOT IN ('active', 'refunded', 'expired') THEN
     RAISE EXCEPTION 'billing: invalid state' USING ERRCODE = 'invalid_parameter_value';
   END IF;
@@ -389,11 +422,47 @@ BEGIN
     UPDATE public.billing_purchases b SET
       valid_until = CASE WHEN b.kind = 'chat' THEN NULL
         ELSE COALESCE(p_valid_until, b.valid_until) END,
-      state = CASE WHEN b.state = 'refunded' THEN b.state ELSE COALESCE(p_state, b.state) END,
+      state = CASE
+        WHEN b.state = 'refunded' THEN b.state
+        WHEN p_state = 'active' AND b.kind = 'media'
+          AND COALESCE(p_valid_until, b.valid_until) <= now() THEN b.state
+        ELSE COALESCE(p_state, b.state) END,
       checked_at = LEAST(COALESCE(p_checked_at, now()), now())
       WHERE b.id = p_id AND b.user_id = p_user
       RETURNING {_PURCHASE_SELECT})
     SELECT u.id, u.sku, u.kind, u.valid_until, u.state, u.purchased_at, u.checked_at FROM u;
+END"""
+
+_PURCHASE_REFRESH = """
+BEGIN
+  PERFORM public.billing_assert_caller(p_user, true);
+  RETURN QUERY SELECT a.id, a.sku, a.kind, a.valid_until, a.state, a.purchased_at, a.checked_at
+    FROM public.billing_refresh_apply(p_user, p_id, p_valid_until, p_state, p_checked_at) a;
+END"""
+
+# Owner only (no caller check: there is no signed-in account). The rows of every account that
+# are due, at most p_limit, the oldest check first, with the first token. Only the sweep command
+# calls it, as opendong_owner; the application role cannot execute it.
+_SWEEP_DUE = """
+#variable_conflict use_column
+BEGIN
+  IF p_limit IS NULL OR p_limit < 1 THEN
+    RAISE EXCEPTION 'billing: invalid limit' USING ERRCODE = 'invalid_parameter_value';
+  END IF;
+  RETURN QUERY SELECT b.id, b.user_id, b.sku, b.kind, COALESCE(b.linked_token, b.purchase_token),
+      now() - b.purchased_at
+    FROM public.billing_purchases b
+    WHERE public.billing_purchase_is_due(b.kind, b.state, b.valid_until, b.checked_at,
+      b.purchased_at)
+    ORDER BY b.checked_at NULLS FIRST, b.created_at, b.id
+    LIMIT p_limit;
+END"""
+
+# Owner only. Writes one answer of Bazaar (or only moves the check time) by the rules above.
+_SWEEP_REFRESH = """
+BEGIN
+  RETURN QUERY SELECT a.id, a.sku, a.kind, a.valid_until, a.state, a.purchased_at, a.checked_at
+    FROM public.billing_refresh_apply(p_user, p_id, p_valid_until, p_state, p_checked_at) a;
 END"""
 
 # The personal data is erased with the account, so the person can bind the token again.
@@ -410,6 +479,20 @@ END"""
 def _create_functions() -> None:
     _create_function(
         "billing_assert_caller(p_user uuid, p_lock boolean)", "void", "plpgsql", _ASSERT_CALLER
+    )
+    _create_function(
+        "billing_purchase_is_due(p_kind text, p_state text, p_valid_until timestamptz, "
+        "p_checked_at timestamptz, p_purchased_at timestamptz)",
+        "boolean",
+        "sql",
+        _PURCHASE_IS_DUE,
+    )
+    _create_function(
+        "billing_refresh_apply(p_user uuid, p_id uuid, p_valid_until timestamptz, "
+        "p_state text, p_checked_at timestamptz)",
+        f"TABLE ({_PURCHASE_COLUMNS})",
+        "plpgsql",
+        _REFRESH_APPLY,
     )
     _create_function(
         "entitlement_active(p_user uuid, p_kind text)", "boolean", "sql", _ENTITLEMENT_ACTIVE
@@ -454,6 +537,20 @@ def _create_functions() -> None:
         "plpgsql",
         _PURCHASE_REFRESH,
     )
+    _create_function(
+        "billing_sweep_due(p_limit integer)",
+        "TABLE (id uuid, user_id uuid, sku text, kind text, token text, purchase_age interval)",
+        "plpgsql",
+        _SWEEP_DUE,
+        "STABLE",
+    )
+    _create_function(
+        "billing_sweep_refresh(p_user uuid, p_id uuid, p_valid_until timestamptz, "
+        "p_state text, p_checked_at timestamptz)",
+        f"TABLE ({_PURCHASE_COLUMNS})",
+        "plpgsql",
+        _SWEEP_REFRESH,
+    )
     _create_function("billing_user_deleted()", "trigger", "plpgsql", _USER_DELETED)
     _run(
         "CREATE TRIGGER users_billing_deleted AFTER UPDATE OF deleted_at ON public.users "
@@ -465,11 +562,17 @@ def _create_functions() -> None:
 def upgrade() -> None:
     _create_tables()
     _create_functions()
-    # A trigger fires without EXECUTE.
+    # A trigger fires without EXECUTE. Postgres grants EXECUTE on a new function to PUBLIC, so
+    # every function is revoked from it; the ones the application may not call (the helpers, the
+    # rules function and the sweep functions, which return the tokens of every account) are
+    # revoked from opendong_app by name too and kept for opendong_owner alone.
     for signature, for_app in FUNCTIONS:
         _run(f"REVOKE ALL ON FUNCTION public.{signature} FROM PUBLIC")
         if for_app:
             _run(f"GRANT EXECUTE ON FUNCTION public.{signature} TO opendong_app")
+        else:
+            _run(f"REVOKE ALL ON FUNCTION public.{signature} FROM opendong_app")
+            _run(f"GRANT EXECUTE ON FUNCTION public.{signature} TO opendong_owner")
 
 
 _REFUSE_WITH_PURCHASES = """

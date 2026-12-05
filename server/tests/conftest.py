@@ -90,6 +90,11 @@ RESET_STATEMENTS = [
     "DROP FUNCTION IF EXISTS billing_purchase_list(uuid)",
     "DROP FUNCTION IF EXISTS billing_purchase_due(uuid)",
     "DROP FUNCTION IF EXISTS billing_purchase_refresh(uuid, uuid, timestamptz, text, timestamptz)",
+    "DROP FUNCTION IF EXISTS billing_sweep_due(integer)",
+    "DROP FUNCTION IF EXISTS billing_sweep_refresh(uuid, uuid, timestamptz, text, timestamptz)",
+    "DROP FUNCTION IF EXISTS billing_refresh_apply(uuid, uuid, timestamptz, text, timestamptz)",
+    "DROP FUNCTION IF EXISTS billing_purchase_is_due(text, text, timestamptz, timestamptz, "
+    "timestamptz)",
     "DROP FUNCTION IF EXISTS billing_assert_caller(uuid, boolean)",
     "DROP FUNCTION IF EXISTS billing_assert_caller(uuid)",  # the signature before the lock flag
     # 0018_chat; the trigger on users goes with its function.

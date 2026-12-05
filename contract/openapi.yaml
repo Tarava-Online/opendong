@@ -3148,25 +3148,29 @@ paths:
       tags: [billing]
       summary: Bind a Bazaar purchase to the signed-in account
       description: |
-        The server asks Bazaar whether the token is a real purchase of the SKU (a one-time
-        purchase must also carry the `payload` as its developer payload; a subscription yields
-        its end and its linked token), then binds the token to the account. Sending a token that
-        this account already holds answers 200 and changes nothing. The payload must be one this
-        account issued for this SKU; used or expired is fine (a restore after a reinstall).
-        An account that was deleted and created again has no intents (the deletion removes
-        them), so its restore of a one-time (chat) purchase answers 403 `unknown_intent` and the
-        operator gives the entitlement with the server command. It can restore a media
-        subscription with a fresh intent: a subscription answer carries no developerPayload, and
-        the token binding is the real protection. The server never binds a token only because
-        Bazaar says it is paid. Limited to 20 per hour per account and 60 per hour per address
-        (429).
+        The server asks Bazaar whether the token is a real purchase of the SKU (a subscription
+        yields its end and its linked token), then binds the token to the account. Sending a
+        token that this account already holds answers 200 and changes nothing.
 
-        Errors: `unknown_sku`, `purchase_not_valid` (not a normal purchase, or another payload)
-        and `purchase_not_found` (Bazaar does not know the token; for a subscription Bazaar
-        answers only for the first token) are 422; `unknown_intent` is 403;
-        `purchase_bound_to_another_account` is 409; `billing_unavailable` is 503 (Bazaar is not
-        reachable or the server has no working API token): nothing was stored, send the same
-        token again later.
+        `payload` is optional. If it is a payload this account issued for this SKU (used or
+        expired is fine: a restore after a reinstall), the purchase must also carry it as its
+        developer payload (one-time purchase). If it is missing, or is not a payload this
+        account issued (a restore on a new device, or an account that was deleted and created
+        again), this is an **automatic restore**: the token is bound to the account that asks
+        when, and only when, Bazaar confirms that the purchase is paid (a one-time purchase in a
+        normal state, never a refunded one; a subscription whose end is in the future), the SKU
+        is the one Bazaar knows the token for, and no other account holds the token (else 409).
+        A purchase that is bound to no account belongs to the first account that sends it.
+
+        Limited to 20 per hour per account and 60 per hour per address (429); the limit applies
+        before Bazaar is asked, with or without a payload.
+
+        Errors: `unknown_sku`, `purchase_not_valid` (not a normal purchase, refunded, a
+        subscription that has ended on a restore, or another developer payload) and
+        `purchase_not_found` (Bazaar does not know the token; for a subscription Bazaar answers
+        only for the first token) are 422; `purchase_bound_to_another_account` is 409;
+        `billing_unavailable` is 503 (Bazaar is not reachable or the server has no working API
+        token): nothing was stored, send the same token again later.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -3180,11 +3184,6 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/BillingEntitlements" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403":
-          description: "`unknown_intent`: this account did not issue the payload for this SKU."
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
         "409":
           description: "`purchase_bound_to_another_account`."
           content:
@@ -3204,11 +3203,13 @@ paths:
       summary: Revalidate the due purchases with Bazaar
       description: |
         Call it when the app starts and when the purchase screen opens. Revalidates at most 5
-        subscriptions that ended or end within a day, or were not checked for 7 days (a refund
-        is noticed here, never sooner), and one-time purchases not checked for 24 hours (refund
-        detection). A subscription is asked at most once an hour; the one checked longest ago
-        comes first. A Bazaar failure keeps the last known state and still answers 200; a
-        subscription never extends past its end. 6 per hour per account.
+        subscriptions that ended or end within a day, or were not checked for 7 days, and
+        one-time purchases that are due: once a day for the first 30 days after the purchase,
+        then once every 30 days (refund detection). A subscription is asked at most once an
+        hour; the one checked longest ago comes first. A Bazaar failure keeps the last known
+        state and still answers 200; a subscription never extends past its end. 6 per hour per
+        account. The server also checks the same due purchases on its own once an hour,
+        whether or not the app calls this (an operator command, not an HTTP route).
       security: [{ bearerAuth: [] }]
       responses:
         "200":
@@ -3356,11 +3357,15 @@ components:
     BillingPurchaseInput:
       type: object
       additionalProperties: false
-      required: [sku, purchase_token, payload]
+      required: [sku, purchase_token]
       properties:
         sku: { type: string, minLength: 1, maxLength: 64 }
         purchase_token: { type: string, minLength: 1, maxLength: 2048 }
-        payload: { type: string, minLength: 1, maxLength: 256 }
+        payload:
+          type: [string, "null"]
+          minLength: 1
+          maxLength: 256
+          description: The payload of `POST /v1/billing/intents`, when the purchase was started on this device. Leave it out (or null) to restore a purchase.
     Error:
       type: object
       required: [error]
@@ -3390,7 +3395,7 @@ components:
             chat_read_only, not_message_editor, sender_deleted, message_deleted,
             edit_window_closed, client_msg_id_conflict, already_pinned (plus not_found,
             not_admin, limit_reached, rate_limited, unavailable).
-            Billing codes (ADR-0011): unknown_sku, unknown_intent, purchase_not_valid,
+            Billing codes (ADR-0011): unknown_sku, purchase_not_valid,
             purchase_not_found, purchase_bound_to_another_account, billing_unavailable (plus
             rate_limited).
             Clients treat a code they do not know as a general failure.
