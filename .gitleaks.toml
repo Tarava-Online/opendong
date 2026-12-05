@@ -2,3 +2,11 @@ title = "Open Dong gitleaks configuration"
 
 [extend]
 useDefault = true
+
+[[allowlists]]
+description = "Vendored SQLite3 Multiple Ciphers C sources: API names such as sqlite3_..._key match the generic key rule"
+paths = ['''^app/third_party/sqlite3mc/''']
+
+[[allowlists]]
+description = "Fixed throwaway test key of the erasure test, not a credential"
+regexes = ['''00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff''']
