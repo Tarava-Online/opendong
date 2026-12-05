@@ -30,6 +30,9 @@ dependencies:
   unifiedpush: ^6.2.1
   # 23.x needs compileSdk 37.
   flutter_local_notifications: ^22.3.1
+  # Reusable chat client (ADR-0010).
+  chat_kit:
+    path: packages/chat_kit
 
 dev_dependencies:
   flutter_test:

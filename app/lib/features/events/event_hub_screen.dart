@@ -620,7 +620,15 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
         onOpenMaps: openMaps,
       ),
       SizedBox(height: tokens.spaceMd),
-      HubTabs(onMap: openMaps),
+      HubTabs(
+        onMap: openMaps,
+        // Who may read is the server's decision; the screen shows nothing
+        // for a 404.
+        onChat: () => context.push(
+          AppRoutes.eventChat(event.id),
+          extra: event.name,
+        ),
+      ),
       SizedBox(height: tokens.spaceMd),
       EventFacts(
         event: event,
