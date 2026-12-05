@@ -744,6 +744,6 @@
   "chatPrivacy6": "If you delete your account, your messages stay with the name you had, struck through. Delete the messages you do not want to leave behind before deleting the account. Text in which others mentioned you stays too.",
   "chatPrivacy7": "The organizer and group admins who see the event can delete anyone's message.",
   "chatPrivacy8": "Others can see when you are typing and that you have seen their message.",
-  "chatPrivacy9": "An encrypted copy of the messages stays on your phone until you log out.",
+  "chatPrivacy9": "An encrypted copy of the messages stays on your phone until you log out or the session ends.",
   "chatPrivacyClose": "Got it"
 }
