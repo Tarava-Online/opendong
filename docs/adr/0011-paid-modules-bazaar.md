@@ -128,6 +128,9 @@ An event guest may upload to the shared files of the event they were invited to 
    in backups follow the operator's backup retention, which the privacy text must say.
 3. A renewal at any time before the deletion restores everything and cancels the countdown.
 
+The day 15 deletion job must use `valid_until`, never `state`: `entitlement_active` and the
+entitlement view check `valid_until`, so the state `expired` is never needed and is not written.
+
 The app announces the end, the countdown and the download in the notification and on the screen.
 
 ### Grants

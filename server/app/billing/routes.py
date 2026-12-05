@@ -5,7 +5,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
 
-from app.auth.deps import current_auth
+from app.auth.deps import current_auth, request_ip
 from app.auth.service import AuthContext
 from app.billing.schemas import (
     EntitlementsOut,
@@ -25,6 +25,7 @@ def billing_service(request: Request) -> BillingService:
 
 Service = Annotated[BillingService, Depends(billing_service)]
 Auth = Annotated[AuthContext, Depends(current_auth)]
+Ip = Annotated[str, Depends(request_ip)]
 
 
 @router.get("/products", operation_id="billingProducts", response_model=ProductsOut)
@@ -49,20 +50,24 @@ async def intent_create(body: IntentIn, svc: Service, ctx: Auth) -> dict:
 
 
 @router.post("/purchases", operation_id="billingPurchaseBind", response_model=EntitlementsOut)
-async def purchase_bind(body: PurchaseIn, svc: Service, ctx: Auth) -> dict:
+async def purchase_bind(body: PurchaseIn, svc: Service, ctx: Auth, ip: Ip) -> dict:
     """Bind a Bazaar purchase to the signed-in account and answer its entitlements.
 
     The payload must be one this account issued for this SKU (used or expired is fine: a restore
     after a reinstall sends an old one); otherwise 403 ``unknown_intent``. Consequence of that
     rule (ADR-0011, decided): an account that was deleted and created again has no intents, as
-    the deletion removes them, so its restore is refused with 403 and the operator gives the
-    entitlement with ``python -m app.billing.cli grant``. There is deliberately no path that
-    binds a token only because Bazaar says it is paid and nobody holds it.
+    the deletion removes them, so its restore of a chat purchase is refused with 403 and the
+    operator gives the entitlement with ``python -m app.billing.cli grant``. That is true for
+    chat only: a re-created account can restore media with a fresh intent, because a
+    subscription answer carries no developerPayload and the token binding is the real
+    protection. There is deliberately no path that binds a token only because Bazaar says it is
+    paid and nobody holds it.
 
     No database transaction is open while Bazaar is called. The same token sent again by the
     same account answers 200 and changes nothing; a token of another account answers 409.
+    20 per hour per account and 60 per hour per address (429).
     """
-    return await svc.purchase(ctx, body)
+    return await svc.purchase(ctx, body, ip)
 
 
 @router.post("/refresh", operation_id="billingRefresh", response_model=EntitlementsOut)

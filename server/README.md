@@ -308,8 +308,13 @@ Design: [ADR-0011](../docs/adr/0011-paid-modules-bazaar.md); migration `0019_bil
   row. A purchase is bound in three steps (consume the intent, ask Bazaar, bind), a refresh in
   three (read what is due, ask Bazaar for at most 5 rows, write).
 - A payload this account did not issue is refused with 403 `unknown_intent`. An account that was
-  deleted and created again has no intents, so its restore is refused the same way: give it the
-  entitlement with the command below.
+  deleted and created again has no intents, so its restore of a one-time (chat) purchase is
+  refused the same way: give it the entitlement with the command below. A media subscription
+  can be restored with a fresh intent: a subscription answer carries no developerPayload, and
+  the token binding is the real protection.
+- `POST /v1/billing/purchases` is limited to 20 per hour per account and 60 per hour per
+  address. A refund is noticed when the app refreshes (a subscription not asked about for 7
+  days, or ending within a day, is asked again; at most once an hour).
 
 ### Grants (operator command)
 

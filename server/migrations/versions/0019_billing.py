@@ -13,6 +13,7 @@ as ``opendong_owner`` with no session user and reads all three tables, inserts g
 - ``billing_intents``: the single-use purchase payload, stored as its SHA-256 only. Valid 15
   minutes. ``billing_intent_consume`` does **not** enforce single use or the expiry: a restore
   after a reinstall re-sends a used payload, and the token binding is the real protection.
+  ``billing_intent_create`` deletes the account's unused intents that expired over a day ago.
 - ``billing_purchases``: one row per Bazaar token. ``purchase_token`` is the plain token, kept
   because Bazaar has to be asked again. It lives in this table only and leaves the database
   through ``billing_purchase_due`` alone; no other function the application may call returns it,
@@ -229,6 +230,10 @@ DECLARE
   v_expires timestamptz;
 BEGIN
   PERFORM public.billing_assert_caller(p_user, true);
+  -- Unused intents that expired over a day ago are of no use to anyone. Used ones stay: a
+  -- restore after a reinstall sends an old payload.
+  DELETE FROM public.billing_intents i
+    WHERE i.user_id = p_user AND i.used_at IS NULL AND i.expires_at < now() - interval '1 day';
   INSERT INTO public.billing_intents AS i (user_id, sku, payload_hash)
     VALUES (p_user, p_sku, p_payload_hash)
     RETURNING i.id, i.expires_at INTO v_id, v_expires;
@@ -346,12 +351,16 @@ BEGIN
 END"""
 
 # The only function that returns a token. A subscription is due when its period has ended or
-# ends within a day (an expired one too: a renewal may have happened), a one-time purchase when
-# it was last checked more than a day ago (refund detection). A refund is final. A subscription
-# that ended more than seven days ago is dead and is not asked about again (a restore binds it
-# anew). The token returned is the first token of the subscription: the linked token when the
-# row was created from a renewal or restored token (a restore on a new account), else the token
-# of the row. The Bazaar status API answers for that one only.
+# ends within a day (an expired one too: a renewal may have happened), or when it was not asked
+# about for seven days (else the refund of a subscription far from its end would be noticed on
+# its last day); in every case only if it was last checked more than an hour ago, so a row that
+# Bazaar keeps refusing cannot hold the first places on every refresh. A one-time purchase is due
+# when it was last checked more than a day ago (refund detection). A refund is final. A
+# subscription that ended more than seven days ago is dead and is not asked about again (a
+# restore binds it anew). The oldest check comes first, so every row gets its turn. The token
+# returned is the first token of the subscription: the linked token when the row was created
+# from a renewal or restored token (a restore on a new account), else the token of the row. The
+# Bazaar status API answers for that one only.
 _PURCHASE_DUE = """
 BEGIN
   PERFORM public.billing_assert_caller(p_user, false);
@@ -359,11 +368,13 @@ BEGIN
       b.linked_token
     FROM public.billing_purchases b
     WHERE b.user_id = p_user AND b.state <> 'refunded'
-      AND ((b.valid_until IS NOT NULL AND b.valid_until <= now() + interval '1 day'
-            AND b.valid_until > now() - interval '7 days')
+      AND ((b.valid_until IS NOT NULL AND b.valid_until > now() - interval '7 days'
+            AND (b.checked_at IS NULL OR b.checked_at < now() - interval '1 hour')
+            AND (b.valid_until <= now() + interval '1 day'
+                 OR b.checked_at IS NULL OR b.checked_at < now() - interval '7 days'))
         OR (b.valid_until IS NULL AND b.state = 'active'
             AND b.checked_at < now() - interval '24 hours'))
-    ORDER BY b.created_at, b.id;
+    ORDER BY b.checked_at NULLS FIRST, b.created_at, b.id;
 END"""
 
 # NULL leaves a value as it is. A refund is final. A chat purchase has no period. The time of

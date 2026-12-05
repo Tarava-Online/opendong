@@ -68,6 +68,19 @@ async def count(shop: Shop, table: str, where: str = "true") -> int:
     return n
 
 
+async def age(shop: Shop, interval: str = "2 hours") -> None:
+    """Make every purchase look as if it was last checked ``interval`` ago (a fresh bind counts
+    as a check, and a subscription is asked about at most once an hour)."""
+    await shop.sql(f"UPDATE billing_purchases SET checked_at = now() - interval '{interval}'")  # noqa: S608  # nosec B608
+
+
+async def recently_checked(shop: Shop, token: str) -> bool:
+    ((checked,),) = await shop.sql(
+        "SELECT checked_at FROM billing_purchases WHERE purchase_token = :t", t=token
+    )
+    return datetime.now(UTC) - checked < timedelta(minutes=1)
+
+
 def expect_inactive(entitlements: dict) -> None:
     assert entitlements["chat"] == {"active": False, "source": None}
     assert entitlements["media"]["active"] is False
@@ -118,7 +131,7 @@ async def test_unknown_sku_is_422_and_bazaar_is_not_asked(shop: Shop) -> None:
     "body",
     [
         {"sku": "chat_unlock", "purchase_token": "", "payload": "p"},
-        {"sku": "chat_unlock", "purchase_token": "t" * 1025, "payload": "p"},
+        {"sku": "chat_unlock", "purchase_token": "t" * 2049, "payload": "p"},
         {"sku": "chat_unlock", "purchase_token": "t", "payload": ""},
         {"sku": "chat_unlock", "purchase_token": "t"},
         {"sku": "chat_unlock", "purchase_token": "t", "payload": "p", "kind": "media"},
@@ -129,7 +142,7 @@ async def test_a_malformed_purchase_body_is_422_and_never_echoed(shop: Shop, bod
     alice = await shop.user()
     r = await alice.post("/v1/billing/purchases", body)
     assert r.status_code == 422
-    assert "t" * 1025 not in r.text
+    assert "t" * 2049 not in r.text
     assert shop.bazaar.calls == []
 
 
@@ -260,6 +273,77 @@ async def test_the_same_token_twice_by_the_same_account_is_idempotent(shop: Shop
     assert (first.status_code, second.status_code) == (200, 200)
     assert second.json() == first.json()
     assert await count(shop, "billing_purchases") == 1
+
+
+async def test_purchases_are_limited_to_twenty_an_hour_per_account_before_bazaar_is_asked(
+    shop: Shop,
+) -> None:
+    alice, bob = await shop.user(), await shop.user()
+    payload = await shop.intent(alice)
+    shop.bazaar.chat("t1", payload)
+    for _ in range(20):  # one intent, the same purchase again and again
+        assert (await shop.buy(alice, "chat_unlock", "t1", payload)).status_code == 200
+    asked = shop.bazaar.attempts
+    r = await shop.buy(alice, "chat_unlock", "t1", payload)
+    assert error(r) == (429, "rate_limited")
+    assert int(r.headers["Retry-After"]) >= 1
+    assert shop.bazaar.attempts == asked  # Bazaar was not asked
+    # Per account; the limit also guards a payload this account did not issue only after the
+    # intent check, so a wrong payload is still 403 (and is not counted).
+    assert error(await shop.buy(bob, "chat_unlock", "t2", payload)) == (403, "unknown_intent")
+    assert (await shop.pay_chat(bob, "t3")).status_code == 200
+
+
+async def test_purchases_are_limited_to_sixty_an_hour_per_address(shop: Shop) -> None:
+    users = [await shop.user() for _ in range(4)]  # every test request has the same address
+    payloads = {}
+    for user in users:
+        payloads[user.id] = await shop.intent(user)
+        shop.bazaar.chat(f"t-{user.id}", payloads[user.id])
+    for user in users[:3]:
+        for _ in range(20):
+            r = await shop.buy(user, "chat_unlock", f"t-{user.id}", payloads[user.id])
+            assert r.status_code == 200
+    asked = shop.bazaar.attempts
+    last = users[3]
+    r = await shop.buy(last, "chat_unlock", f"t-{last.id}", payloads[last.id])
+    assert error(r) == (429, "rate_limited")
+    assert shop.bazaar.attempts == asked
+
+
+async def test_a_linked_token_that_is_too_long_does_not_turn_a_paid_purchase_into_422(
+    shop: Shop, caplog: pytest.LogCaptureFixture
+) -> None:
+    alice = await shop.user()
+    long_token = "LINKED-" + "x" * 2050
+    with caplog.at_level(logging.INFO):
+        r = await shop.pay_media(alice, "m1", until=later(days=30), linked=long_token)
+    assert r.status_code == 200
+    assert r.json()["media"]["active"] is True
+    assert await shop.sql("SELECT purchase_token, linked_token FROM billing_purchases") == [
+        ("m1", None)
+    ]
+    warnings = [rec for rec in caplog.records if rec.levelno == logging.WARNING]
+    assert [rec.getMessage() for rec in warnings] == [
+        "billing: Bazaar sent a linked token that is too long, ignored"
+    ]
+    assert "LINKED-" not in caplog.text
+
+
+async def test_a_purchase_token_at_the_limit_is_accepted(shop: Shop) -> None:
+    alice = await shop.user()
+    token = "T" * 2048
+    assert (await shop.pay_chat(alice, token)).status_code == 200
+
+
+def test_no_request_model_shows_a_token_or_payload_in_its_repr() -> None:
+    from app.billing.schemas import IntentOut, PurchaseIn
+
+    body = PurchaseIn(sku="chat_unlock", purchase_token="SECRET-token-1", payload="SECRET-payload")
+    out = IntentOut(payload="SECRET-payload", expires_at=datetime.now(UTC))
+    for shown in (repr(body), str(body), repr(out), str(out)):
+        assert "SECRET" not in shown
+    assert "chat_unlock" in repr(body)
 
 
 async def test_a_token_of_another_account_is_409(shop: Shop) -> None:
@@ -504,6 +588,7 @@ async def test_refresh_updates_the_end_of_a_subscription_with_the_first_token(sh
     alice = await shop.user()
     await shop.pay_media(alice, "renewal", until=later(hours=12), linked="first")
     assert (await shop.entitlements(alice))["media"]["ends_in_days"] == 1
+    await age(shop)
     shop.bazaar.calls.clear()
     shop.bazaar.sub("media_30d", "first", later(days=30))
     r = await alice.post("/v1/billing/refresh")
@@ -556,6 +641,7 @@ async def test_refresh_with_a_bad_api_token_changes_nothing_and_stops(
     alice = await shop.user()
     for i in range(3):
         await shop.pay_media(alice, f"m{i}", until=later(hours=12))
+    await age(shop)
     shop.bazaar.status = status
     shop.bazaar.calls.clear()
     r = await alice.post("/v1/billing/refresh")
@@ -570,6 +656,7 @@ async def test_refresh_leaves_a_row_unchanged_when_bazaar_does_not_know_the_toke
     alice = await shop.user()
     await shop.pay_media(alice, "m1", until=later(hours=12))
     await shop.pay_media(alice, "m2", until=later(hours=12))
+    await age(shop)
     before = await shop.sql("SELECT purchase_token, valid_until FROM billing_purchases")
     del shop.bazaar.subs[("media_30d", "m1")]
     shop.bazaar.sub("media_30d", "m2", later(days=30))
@@ -578,6 +665,81 @@ async def test_refresh_leaves_a_row_unchanged_when_bazaar_does_not_know_the_toke
     after = dict(await shop.sql("SELECT purchase_token, valid_until FROM billing_purchases"))
     assert after["m1"] == dict(before)["m1"]
     assert after["m2"] > dict(before)["m2"] + timedelta(days=29)
+    # Only the time of the check moved (it is what keeps the row from starving the others).
+    assert dict(await shop.sql("SELECT purchase_token, state FROM billing_purchases"))["m1"] == (
+        "active"
+    )
+    assert await recently_checked(shop, "m1")
+
+
+async def test_rows_bazaar_refuses_or_that_are_retired_do_not_starve_the_others(
+    shop: Shop,
+) -> None:
+    alice = await shop.user()
+    for i in range(7):
+        await shop.pay_media(alice, f"m{i}", until=later(hours=12))
+    # A retired product: Bazaar is never asked about it.
+    await shop.sql(
+        "INSERT INTO billing_purchases (user_id, sku, kind, purchase_token, valid_until) "
+        "VALUES (:u, 'media_retired', 'media', 'old-sku-token', now() + interval '2 hours')",
+        u=uuid.UUID(alice.id),
+    )
+    await age(shop)
+    # Bazaar knows only m5 and m6; it refuses the five older rows.
+    for i in range(5):
+        del shop.bazaar.subs[("media_30d", f"m{i}")]
+    shop.bazaar.sub("media_30d", "m5", later(days=30))
+    shop.bazaar.sub("media_30d", "m6", later(days=30))
+    shop.bazaar.calls.clear()
+    assert (await alice.post("/v1/billing/refresh")).status_code == 200
+    assert {token for _, token in shop.bazaar.calls} == {f"m{i}" for i in range(5)}
+    # The refused rows moved to the back of the line: the next call reaches the rest. The retired
+    # product is not asked about at all.
+    shop.bazaar.calls.clear()
+    assert (await alice.post("/v1/billing/refresh")).status_code == 200
+    assert {token for _, token in shop.bazaar.calls} == {"m5", "m6"}
+    rows = dict(await shop.sql("SELECT purchase_token, state FROM billing_purchases"))
+    assert set(rows.values()) == {"active"}  # nothing was refunded, expired or extended by a touch
+    assert await recently_checked(shop, "old-sku-token")
+    ((until,),) = await shop.sql(
+        "SELECT valid_until FROM billing_purchases WHERE purchase_token = 'old-sku-token'"
+    )
+    assert until - datetime.now(UTC) < timedelta(hours=3)  # valid_until is as it was
+    # Nothing is due now: every row was checked a moment ago.
+    shop.bazaar.calls.clear()
+    assert (await alice.post("/v1/billing/refresh")).status_code == 200
+    assert shop.bazaar.calls == []
+
+
+async def test_a_token_the_client_cannot_send_is_touched_not_fatal(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    alice = await shop.user()
+    await shop.pay_media(alice, "m-long-token", until=later(hours=12))
+    await age(shop)
+    monkeypatch.setattr("app.billing.bazaar.MAX_TOKEN_LENGTH", 5)
+    shop.bazaar.calls.clear()
+    r = await alice.post("/v1/billing/refresh")
+    assert r.status_code == 200
+    assert shop.bazaar.calls == []
+    assert await recently_checked(shop, "m-long-token")
+
+
+async def test_a_database_error_in_the_write_step_is_translated_like_the_others(
+    shop: Shop,
+) -> None:
+    """The account is deleted while Bazaar is being asked: the write answers 401, not 500."""
+    alice = await shop.user()
+    await shop.pay_media(alice, "m1", until=later(hours=12))
+    await age(shop)
+    shop.bazaar.sub("media_30d", "m1", later(days=30))
+
+    async def delete_account() -> None:
+        await shop.sql("UPDATE users SET deleted_at = now() WHERE id = :u", u=uuid.UUID(alice.id))
+
+    shop.bazaar.before = delete_account
+    r = await alice.post("/v1/billing/refresh")
+    assert error(r) == (401, "unauthenticated")
 
 
 async def test_refresh_marks_a_refunded_one_time_purchase(shop: Shop) -> None:
@@ -611,19 +773,20 @@ async def test_refresh_asks_bazaar_about_at_most_five_rows(shop: Shop) -> None:
     alice = await shop.user()
     for i in range(7):
         assert (await shop.pay_media(alice, f"m{i}", until=later(hours=12))).status_code == 200
+    await age(shop)
     shop.bazaar.calls.clear()
     r = await alice.post("/v1/billing/refresh")
     assert r.status_code == 200
     assert len(shop.bazaar.calls) == MAX_REFRESH_ROWS == 5
-    # The five oldest are extended; the next call takes the other two.
+    # The five oldest are extended (and not due for a while); the next call takes the other two.
     for i in range(7):
         shop.bazaar.sub("media_30d", f"m{i}", later(days=30))
     shop.bazaar.calls.clear()
     await alice.post("/v1/billing/refresh")
-    assert len(shop.bazaar.calls) == 5
+    assert {token for _, token in shop.bazaar.calls} == {"m5", "m6"}
     shop.bazaar.calls.clear()
     await alice.post("/v1/billing/refresh")
-    assert {token for _, token in shop.bazaar.calls} == {"m5", "m6"}
+    assert shop.bazaar.calls == []
 
 
 async def test_refresh_is_limited_to_six_an_hour_with_the_usual_body(shop: Shop) -> None:

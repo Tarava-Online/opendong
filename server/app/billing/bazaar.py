@@ -42,6 +42,9 @@ AUTH_HEADER = "CAFEBAZAAR-PISHKHAN-API-SECRET"
 TIMEOUT_SECONDS = 10.0
 CONNECT_TIMEOUT_SECONDS = 5.0
 MAX_BODY_BYTES = 1 << 20
+# One limit for a purchase token and a linked token: the request model, this client and the
+# table checks of migration 0019 all use it.
+MAX_TOKEN_LENGTH = 2048
 
 PURCHASE_STATE_NORMAL = 0
 PURCHASE_STATE_REFUNDED = 1
@@ -115,7 +118,7 @@ def _path(value: str) -> str:
 
 
 def _purchase_token(value: str) -> str:
-    if not isinstance(value, str) or not value or len(value) > 1024:
+    if not isinstance(value, str) or not value or len(value) > MAX_TOKEN_LENGTH:
         raise ValueError("the purchase token must be a non-empty string")
     return _path(value)
 

@@ -10,8 +10,9 @@ Alembic uses), never over HTTP: there is no remote admin surface. The owner pass
 active member of the group, those who join later too (the rule is in ``entitlement_active``).
 
 Exit codes: 0 done, 2 the input or the configuration is wrong (unknown phone or group, bad date,
-no such grant, no database URL), 1 the database failed. The output holds ids, kinds and the
-reason text; the connection URL is never printed, and there is no token to print.
+no such grant, no database URL or one that cannot be parsed), 1 the database failed. The output
+holds ids, kinds and the reason text; the connection URL is never printed, and there is no token
+to print.
 """
 
 import argparse
@@ -206,7 +207,15 @@ async def execute(
     if not url:
         print(f"error: {URL_VARIABLE} is not set", file=err)
         return EXIT_INPUT
-    engine = make_engine(url, pooled=False)
+    try:
+        engine = make_engine(url, pooled=False)
+    except (SQLAlchemyError, ValueError, ImportError) as exc:
+        # A wrong URL is a wrong configuration (exit 2). The class only: the message of the
+        # parser can quote the URL, and with it the password.
+        print(
+            f"error: {URL_VARIABLE} is not a usable database URL ({type(exc).__name__})", file=err
+        )
+        return EXIT_INPUT
     try:
         # One transaction per command: it commits on a clean end and rolls back on an error.
         async with engine.begin() as conn:

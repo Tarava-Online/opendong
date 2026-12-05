@@ -6,6 +6,7 @@ owner's own path and the erasure of an account's billing rows.
 Every call of the application role goes through a session that connects as ``opendong_app``
 (the superuser would bypass RLS and prove nothing)."""
 
+import hashlib
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -179,6 +180,14 @@ async def grant(
 async def active(sm: Sm, asker: object, subject: object, kind: str = "chat") -> bool:
     ((value,),) = await call(sm, asker, ACTIVE, u=uid(subject) if subject else None, kind=kind)
     return value
+
+
+async def age_all(db_env: DbEnv, interval: str = "2 hours") -> None:
+    """A bind counts as a check, and a subscription is due at most once an hour."""
+    await admin_query(
+        db_env.admin_url,
+        f"UPDATE billing_purchases SET checked_at = now() - interval '{interval}'",  # noqa: S608  # nosec B608
+    )
 
 
 async def count(db_env: DbEnv, table: str, where: str = "true") -> int:
@@ -796,38 +805,59 @@ async def test_due_lists_what_has_to_be_asked_again(
     world: World, app_sessionmaker: Sm, db_env: DbEnv
 ) -> None:
     sm, a = app_sessionmaker, world.alice
-    rows = {
-        "sub-far": await seed(db_env, a, "sub-far", kind="media", until=later(days=3)),
-        "sub-soon": await seed(db_env, a, "sub-soon", kind="media", until=later(hours=12)),
-        "sub-over": await seed(
-            db_env, a, "sub-over", kind="media", until=later(days=-1), linked="sub-first"
+    two_hours = later(hours=-2)
+    # name -> (is it due, seed arguments). A subscription is due when it ends within a day or has
+    # ended less than seven days ago, or when it was not checked for seven days; always only
+    # when the last check is over an hour old. A one-time purchase is due after 24 hours.
+    table: dict[str, tuple[bool, dict]] = {
+        "sub-far-fresh": (False, {"until": later(days=3), "checked": two_hours}),
+        "sub-far-6d": (False, {"until": later(days=3), "checked": later(days=-6)}),
+        "sub-far-8d": (True, {"until": later(days=3), "checked": later(days=-8)}),
+        "sub-far-8d-just-checked": (
+            False,
+            {"until": later(days=3), "checked": later(minutes=-30)},
         ),
-        "sub-expired": await seed(
-            db_env, a, "sub-expired", kind="media", state="expired", until=later(days=-6)
+        "sub-far-30d-away": (False, {"until": later(days=30), "checked": later(days=-6)}),
+        "sub-far-30d-away-8d": (True, {"until": later(days=30), "checked": later(days=-8)}),
+        "sub-soon": (True, {"until": later(hours=12), "checked": two_hours}),
+        "sub-soon-just-checked": (False, {"until": later(hours=12), "checked": later(minutes=-10)}),
+        "sub-over": (
+            True,
+            {"until": later(days=-1), "linked": "sub-first", "checked": two_hours},
         ),
-        # Dead for more than seven days: not asked about again, active row or expired row.
-        "sub-dead": await seed(
-            db_env, a, "sub-dead", kind="media", state="expired", until=later(days=-9)
+        "sub-expired": (
+            True,
+            {"until": later(days=-6), "state": "expired", "checked": two_hours},
         ),
-        "sub-dead-active": await seed(
-            db_env, a, "sub-dead-active", kind="media", until=later(days=-8)
+        # Dead for more than seven days: not asked about again, active row or expired row, however
+        # old the last check is.
+        "sub-dead": (
+            False,
+            {"until": later(days=-9), "state": "expired", "checked": later(days=-30)},
         ),
-        "sub-refunded": await seed(
-            db_env, a, "sub-refunded", kind="media", state="refunded", until=later(days=-1)
+        "sub-dead-active": (False, {"until": later(days=-8), "checked": later(days=-30)}),
+        "sub-refunded": (
+            False,
+            {"until": later(days=-1), "state": "refunded", "checked": later(days=-30)},
         ),
-        "chat-old": await seed(db_env, a, "chat-old", checked=later(hours=-25)),
-        "chat-new": await seed(db_env, a, "chat-new", checked=later(hours=-1)),
-        "chat-refunded": await seed(
-            db_env, a, "chat-refunded", state="refunded", checked=later(days=-9)
+        "sub-far-refunded": (
+            False,
+            {"until": later(days=3), "state": "refunded", "checked": later(days=-30)},
         ),
-        "chat-expired": await seed(
-            db_env, a, "chat-expired", state="expired", checked=later(days=-9)
-        ),
+        "chat-old": (True, {"kind": "chat", "checked": later(hours=-25)}),
+        "chat-23h": (False, {"kind": "chat", "checked": later(hours=-23)}),
+        "chat-new": (False, {"kind": "chat", "checked": later(hours=-1)}),
+        "chat-refunded": (False, {"kind": "chat", "state": "refunded", "checked": later(days=-9)}),
+        "chat-expired": (False, {"kind": "chat", "state": "expired", "checked": later(days=-9)}),
     }
+    rows = {}
+    for name, (_, args) in table.items():
+        rows[name] = await seed(db_env, a, name, **({"kind": "media"} | args))
     due = await call(sm, a, DUE, u=uid(a))
-    assert {r.id for r in due} == {
-        rows[name] for name in ("sub-soon", "sub-over", "sub-expired", "chat-old")
-    }
+    wanted = {rows[name] for name, (is_due, _) in table.items() if is_due}
+    assert {r.id for r in due} == wanted, sorted(
+        name for name, row in rows.items() if (row in {r.id for r in due}) != (row in wanted)
+    )
     by_id = {r.id: r for r in due}
     over = by_id[rows["sub-over"]]
     # The token is the first one of the subscription: the linked token of a row made from a
@@ -841,6 +871,63 @@ async def test_due_lists_what_has_to_be_asked_again(
     assert by_id[rows["chat-old"]].token == "chat-old"
     # Nobody else's rows.
     assert await call(sm, world.bob, DUE, u=uid(world.bob)) == []
+
+
+async def test_due_puts_the_longest_unchecked_row_first(
+    world: World, app_sessionmaker: Sm, db_env: DbEnv
+) -> None:
+    sm, a = app_sessionmaker, world.alice
+    # Created in the order r1, r2, r3 but checked in the order r3, r1, r2: the oldest check is
+    # first, and a row that was just touched moves to the back whatever its age.
+    r1 = await seed(db_env, a, "r1", kind="media", until=later(hours=5), checked=later(hours=-5))
+    r2 = await seed(db_env, a, "r2", kind="media", until=later(hours=5), checked=later(hours=-3))
+    r3 = await seed(db_env, a, "r3", kind="media", until=later(hours=5), checked=later(hours=-9))
+    assert [r.id for r in await call(sm, a, DUE, u=uid(a))] == [r3, r1, r2]
+    # Same check time: the creation order decides.
+    await admin_query(
+        db_env.admin_url, "UPDATE billing_purchases SET checked_at = now() - interval '2 hours'"
+    )
+    assert [r.id for r in await call(sm, a, DUE, u=uid(a))] == [r1, r2, r3]
+    # A touch (no new end, no new state) only moves the check time; the row leaves the list.
+    (touched,) = await call(sm, a, REFRESH, u=uid(a), id=r1, until=None, state=None, checked=None)
+    assert touched.state == "active" and touched.valid_until is not None
+    assert [r.id for r in await call(sm, a, DUE, u=uid(a))] == [r2, r3]
+
+
+async def test_creating_an_intent_removes_the_own_unused_ones_expired_over_a_day_ago(
+    world: World, app_sessionmaker: Sm, db_env: DbEnv
+) -> None:
+    sm, a, b = app_sessionmaker, world.alice, world.bob
+
+    def sha(tag: str) -> str:
+        return hashlib.sha256(tag.encode()).hexdigest()
+
+    async def plant(user: object, tag: str, *, expired_days: float, used: bool) -> None:
+        await admin_query(
+            db_env.admin_url,
+            "INSERT INTO billing_intents (user_id, sku, payload_hash, created_at, expires_at, "
+            "used_at) VALUES (:u, 'chat_unlock', decode(:h, 'hex'), "
+            "now() - make_interval(secs => :s) - interval '15 minutes', "
+            "now() - make_interval(secs => :s), CASE WHEN :used THEN now() END)",
+            u=uid(user),
+            h=sha(tag),
+            s=expired_days * 86400,
+            used=used,
+        )
+
+    await plant(a, "a-old-unused", expired_days=1.5, used=False)
+    await plant(a, "a-old-used", expired_days=1.5, used=True)
+    await plant(a, "a-recent-unused", expired_days=0.5, used=False)
+    await plant(b, "b-old-unused", expired_days=3, used=False)
+    await call(sm, a, INTENT, u=uid(a), sku="chat_unlock", h=DIGEST)
+    hashes = "SELECT encode(payload_hash, 'hex') FROM billing_intents WHERE user_id = :u"
+    left = {h for (h,) in await admin_query(db_env.admin_url, hashes, u=uid(a))}
+    # Only the old unused one of this account is gone: a used one stays (a restore needs it),
+    # so does a recent one, and nothing of another account is touched.
+    assert left == {sha("a-old-used"), sha("a-recent-unused"), DIGEST}
+    assert {h for (h,) in await admin_query(db_env.admin_url, hashes, u=uid(b))} == {
+        sha("b-old-unused")
+    }
 
 
 async def test_refresh_updates_one_own_row(
@@ -929,7 +1016,9 @@ async def test_every_token_of_a_family_is_remembered_and_belongs_to_one_account(
     assert await count(db_env, "billing_purchases") == 1
     # The first token is what Bazaar is asked about, whatever the renewal tokens are.
     await admin_query(
-        db_env.admin_url, "UPDATE billing_purchases SET valid_until = now() + interval '6 hours'"
+        db_env.admin_url,
+        "UPDATE billing_purchases SET valid_until = now() + interval '6 hours', "
+        "checked_at = now() - interval '2 hours'",
     )
     (due,) = await call(sm, a, DUE, u=uid(a))
     assert (due.id, due.token) == (first.id, "fam-T0")
@@ -1072,7 +1161,7 @@ async def test_a_deleted_account_cannot_call_the_functions(
 
 # ---------------------------------------------------------------- round 3 fixes
 async def test_due_returns_the_first_token_of_a_restored_subscription(
-    world: World, app_sessionmaker: Sm
+    world: World, app_sessionmaker: Sm, db_env: DbEnv
 ) -> None:
     sm, a = app_sessionmaker, world.alice
     end = later(hours=12)
@@ -1080,6 +1169,7 @@ async def test_due_returns_the_first_token_of_a_restored_subscription(
     # first token P0, the only one Bazaar answers for.
     (restored,) = await media(sm, a, "R1", end, linked="P0")
     (normal,) = await media(sm, a, "N1", end)
+    await age_all(db_env)
     by_id = {r.id: r for r in await call(sm, a, DUE, u=uid(a))}
     assert set(by_id) == {restored.id, normal.id}
     assert (by_id[restored.id].token, by_id[restored.id].linked_token) == ("P0", "P0")
@@ -1119,6 +1209,7 @@ async def test_list_and_due_work_read_only_and_take_no_lock_on_the_account(
 
     sm, a = app_sessionmaker, world.alice
     (mine,) = await media(sm, a, "ro-T0", later(hours=12))
+    await age_all(db_env)
     async with user_session(uid(a), sessionmaker=sm) as s:
         await s.execute(text("SET TRANSACTION READ ONLY"))
         listed = (await s.execute(text(LIST), {"u": uid(a)})).fetchall()

@@ -18,6 +18,8 @@ import logging
 import math
 import secrets
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any
 
@@ -27,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.service import AuthContext, AuthService
 from app.billing.bazaar import (
+    MAX_TOKEN_LENGTH,
     BazaarClient,
     BazaarFeatureDisabled,
     BazaarRejected,
@@ -42,6 +45,9 @@ logger = logging.getLogger("opendong.billing")
 
 INTENT_PER_USER = (10, 3600)
 REFRESH_PER_USER = (6, 3600)
+# One intent allows unlimited calls to Bazaar for the same payload, so the bind has its own limits.
+PURCHASE_PER_USER = (20, 3600)
+PURCHASE_PER_IP = (60, 3600)
 # Bazaar is asked about at most this many due purchases per refresh call.
 MAX_REFRESH_ROWS = 5
 RETRY_AFTER_SECONDS = 60
@@ -91,6 +97,18 @@ def _translate(exc: DBAPIError) -> ApiError | None:
     if state == _BAD_INPUT:
         return ApiError(422, "purchase_not_valid")
     return None
+
+
+@contextmanager
+def _translated() -> Iterator[None]:
+    """A billing SQLSTATE becomes its API error; any other database error stays as it is."""
+    try:
+        yield
+    except DBAPIError as exc:
+        error = _translate(exc)
+        if error is None:
+            raise
+        raise error from None
 
 
 def _sku(sku: str) -> SkuInfo:
@@ -238,7 +256,7 @@ class BillingService:
         info = _sku(body.sku)
         await self.auth.limiter.hit("billing:intent", str(ctx.user_id), *INTENT_PER_USER)
         payload = secrets.token_urlsafe(32)
-        try:
+        with _translated():
             async with self.auth._user(ctx.user_id) as s:
                 expires_at = (
                     await s.execute(
@@ -246,20 +264,17 @@ class BillingService:
                         {"u": ctx.user_id, "sku": info.sku, "h": payload_hash(payload)},
                     )
                 ).scalar_one()
-        except DBAPIError as exc:
-            error = _translate(exc)
-            if error is None:
-                raise
-            raise error from None
         return {"payload": payload, "expires_at": expires_at}
 
     # ------------------------------------------------------------------ purchases
-    async def purchase(self, ctx: AuthContext, body: PurchaseIn) -> dict[str, Any]:
+    async def purchase(self, ctx: AuthContext, body: PurchaseIn, ip: str) -> dict[str, Any]:
         """Bind a Bazaar purchase to the signed-in account.
 
         Three steps, never inside one transaction: (1) the intent is consumed in its own short
         transaction, (2) Bazaar is asked with no transaction open, (3) the purchase is bound in
-        a new short transaction. Nothing is stored when Bazaar fails.
+        a new short transaction. Nothing is stored when Bazaar fails. One intent allows any
+        number of calls (a restore re-sends it), so the rate limits sit before every Bazaar call:
+        ``PURCHASE_PER_USER`` and ``PURCHASE_PER_IP``.
         """
         info = _sku(body.sku)
         if not self.configured:
@@ -267,7 +282,7 @@ class BillingService:
         uid = ctx.user_id
         # (1) Used or expired is fine (a restore after a reinstall sends an old payload); one
         # that this account did not issue for this sku is not.
-        try:
+        with _translated():
             async with self.auth._user(uid) as s:
                 issued = (
                     await s.execute(
@@ -275,21 +290,22 @@ class BillingService:
                         {"u": uid, "sku": info.sku, "h": payload_hash(body.payload)},
                     )
                 ).scalar_one()
-        except DBAPIError as exc:
-            error = _translate(exc)
-            if error is None:
-                raise
-            raise error from None
         if not issued:
             raise ApiError(403, "unknown_intent")
+        await self.auth.limiter.hit("billing:purchase", str(uid), *PURCHASE_PER_USER)
+        await self.auth.limiter.hit("billing:purchase:ip", ip, *PURCHASE_PER_IP)
         # (2) No database transaction is open here.
         if info.type is SkuType.ONE_TIME:
             valid_until, linked, purchased_at = None, None, await self._check_one_time(info, body)
         else:
             sub = await self._check_subscription(info, body.purchase_token)
             valid_until, linked, purchased_at = sub.valid_until, sub.linked_token, sub.started_at
+            if linked is not None and len(linked) > MAX_TOKEN_LENGTH:
+                # A paid purchase must not turn into a 422: the first token alone is bound.
+                logger.warning("billing: Bazaar sent a linked token that is too long, ignored")
+                linked = None
         # (3)
-        try:
+        with _translated():
             async with self.auth._user(uid) as s:
                 await s.execute(
                     _BIND,
@@ -303,11 +319,6 @@ class BillingService:
                         "purchased_at": purchased_at,
                     },
                 )
-        except DBAPIError as exc:
-            error = _translate(exc)
-            if error is None:
-                raise
-            raise error from None
         logger.info("billing: a %s purchase was bound", info.kind.value)
         return await self.entitlements(ctx)
 
@@ -356,7 +367,8 @@ class BillingService:
         the answers in a second short transaction. A failing Bazaar call never removes an
         entitlement: the row keeps its last state, and the first outage ends the round (every
         row would wait for the same timeout). A subscription never extends past its
-        ``valid_until``.
+        ``valid_until``. A row that Bazaar refuses for good (or whose product is retired) only
+        has its check time moved, so it cannot starve the others.
         """
         uid = ctx.user_id
         await self.auth.limiter.hit("billing:refresh", str(uid), *REFRESH_PER_USER)
@@ -365,43 +377,43 @@ class BillingService:
         return await self.entitlements(ctx)
 
     async def _refresh_due(self, uid: uuid.UUID) -> None:
-        try:
+        with _translated():
             async with self.auth._user(uid) as s:
                 due = list((await s.execute(_DUE, {"u": uid})).mappings().all())
-        except DBAPIError as exc:
-            error = _translate(exc)
-            if error is None:
-                raise
-            raise error from None
         if not due:
             return
         client = self._bazaar()
         updates: list[dict[str, Any]] = []
         for row in due[:MAX_REFRESH_ROWS]:
+            # A row Bazaar cannot answer for (a retired product, a token it refuses for good, a
+            # token this client cannot send) only gets its check time moved, so it does not hold
+            # the first places on every refresh: valid_until and state stay as they are.
+            touch = {"id": row["id"], "valid_until": None, "state": None}
             try:
                 info = sku_info(row["sku"])
                 if info.type is SkuType.ONE_TIME:
                     update = await self._refresh_one_time(client, row)
                 else:
                     update = await self._refresh_subscription(client, row)
-            except UnknownSku:  # a retired product: nothing to ask
-                continue
+            except (UnknownSku, ValueError):
+                update = touch
             except BazaarUnavailable:
                 break
             except BazaarRejected as exc:
                 if exc.status in (401, 403):  # our token: every row would fail the same way
                     break
-                continue  # Bazaar does not know the token: the row stays as it is
-            if update is not None:
-                updates.append(update)
+                update = touch  # Bazaar does not know the token: the row stays as it is
+            updates.append(update or touch)
         if not updates:
             return
-        async with self.auth._user(uid) as s:
-            for update in updates:
-                await s.execute(_REFRESH, {"u": uid, **update})
+        with _translated():
+            async with self.auth._user(uid) as s:
+                for update in updates:
+                    await s.execute(_REFRESH, {"u": uid, **update})
 
     @staticmethod
     async def _refresh_one_time(client: BazaarClient, row: Any) -> dict[str, Any] | None:
+        """None when Bazaar answers with a state that is neither normal nor refunded."""
         result = await client.validate_inapp(row["sku"], row["token"])
         if result.is_refunded:
             return {"id": row["id"], "valid_until": None, "state": "refunded"}
@@ -412,6 +424,9 @@ class BillingService:
     @staticmethod
     async def _refresh_subscription(client: BazaarClient, row: Any) -> dict[str, Any]:
         sub = await client.get_subscription(row["sku"], row["token"])
-        # Never 'expired': a renewal later would then be refused by entitlement_active.
+        # The state ``expired`` is never written, and never needed: ``entitlement_active`` and the
+        # entitlement view check ``valid_until``, so a row whose period ended gives nothing, and
+        # a renewal that moves ``valid_until`` forward needs no state change. The day 15
+        # deletion job must use ``valid_until`` too, never ``state``.
         state = "active" if sub.valid_until > datetime.now(UTC) else None
         return {"id": row["id"], "valid_until": sub.valid_until, "state": state}

@@ -3154,9 +3154,12 @@ paths:
         this account already holds answers 200 and changes nothing. The payload must be one this
         account issued for this SKU; used or expired is fine (a restore after a reinstall).
         An account that was deleted and created again has no intents (the deletion removes
-        them), so its restore answers 403 `unknown_intent` and the operator gives the
-        entitlement with the server command. The server never binds a token only because
-        Bazaar says it is paid.
+        them), so its restore of a one-time (chat) purchase answers 403 `unknown_intent` and the
+        operator gives the entitlement with the server command. It can restore a media
+        subscription with a fresh intent: a subscription answer carries no developerPayload, and
+        the token binding is the real protection. The server never binds a token only because
+        Bazaar says it is paid. Limited to 20 per hour per account and 60 per hour per address
+        (429).
 
         Errors: `unknown_sku`, `purchase_not_valid` (not a normal purchase, or another payload)
         and `purchase_not_found` (Bazaar does not know the token; for a subscription Bazaar
@@ -3192,6 +3195,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/BillingUnavailable" }
   /v1/billing/refresh:
     post:
@@ -3200,9 +3204,11 @@ paths:
       summary: Revalidate the due purchases with Bazaar
       description: |
         Call it when the app starts and when the purchase screen opens. Revalidates at most 5
-        subscriptions that ended or end within a day and one-time purchases not checked for 24
-        hours (refund detection). A Bazaar failure keeps the last known state and still answers
-        200; a subscription never extends past its end. 6 per hour per account.
+        subscriptions that ended or end within a day, or were not checked for 7 days (a refund
+        is noticed here, never sooner), and one-time purchases not checked for 24 hours (refund
+        detection). A subscription is asked at most once an hour; the one checked longest ago
+        comes first. A Bazaar failure keeps the last known state and still answers 200; a
+        subscription never extends past its end. 6 per hour per account.
       security: [{ bearerAuth: [] }]
       responses:
         "200":
@@ -3353,7 +3359,7 @@ components:
       required: [sku, purchase_token, payload]
       properties:
         sku: { type: string, minLength: 1, maxLength: 64 }
-        purchase_token: { type: string, minLength: 1, maxLength: 1024 }
+        purchase_token: { type: string, minLength: 1, maxLength: 2048 }
         payload: { type: string, minLength: 1, maxLength: 256 }
     Error:
       type: object

@@ -10,6 +10,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from app.auth.schemas import Strict
+from app.billing.bazaar import MAX_TOKEN_LENGTH
 
 Kind = Literal["chat", "media"]
 Source = Literal["purchase", "grant"]
@@ -50,11 +51,12 @@ class IntentIn(Strict):
 
 
 class IntentOut(BaseModel):
-    payload: str
+    payload: str = Field(repr=False)
     expires_at: datetime
 
 
 class PurchaseIn(Strict):
     sku: str = Field(min_length=1, max_length=64)
-    purchase_token: str = Field(min_length=1, max_length=1024)
-    payload: str = Field(min_length=1, max_length=256)
+    # Never in a repr (a log line or a traceback of a validation error shows the model).
+    purchase_token: str = Field(min_length=1, max_length=MAX_TOKEN_LENGTH, repr=False)
+    payload: str = Field(min_length=1, max_length=256, repr=False)

@@ -279,6 +279,24 @@ async def test_a_database_failure_exits_1_and_never_prints_the_url(db_env: DbEnv
     assert err.startswith("error: the database failed (")
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "not a url with pw-very-secret",
+        "postgresql+asyncpg://opendong_owner:pw-very-secret@host:notaport/opendong",
+        "nosuchdialect://opendong_owner:pw-very-secret@host/opendong",
+    ],
+)
+async def test_a_url_that_cannot_be_parsed_exits_2_with_the_class_only(
+    db_env: DbEnv, url: str
+) -> None:
+    code, out, err = await run(db_env, "list", url=url)
+    assert code == 2
+    assert "pw-very-secret" not in out + err
+    assert err.startswith(f"error: {cli.URL_VARIABLE} is not a usable database URL (")
+    assert err.count("\n") == 1  # one line, no traceback
+
+
 async def test_the_application_role_cannot_use_the_command(db_env: DbEnv) -> None:
     """The command is the owner path: the application role has no access to the grants."""
     code, out, err = await run(db_env, "list", url=db_env.app_url)
