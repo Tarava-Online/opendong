@@ -2,6 +2,7 @@
 
 - Status: Proposed (draft; the product and price decisions are the owner's, 2026-12-05)
 - Date: 2026-12-05
+- Amends: [0009](0009-event-shared-files.md) (who may upload and what happens when the right ends) and [0010](0010-chat-module.md) (`can_post`)
 
 ## Context
 
@@ -35,9 +36,11 @@ run the code, so the code cannot be the lock. The server we run is the lock.
 | Media, 180 days | subscription | `media_180d` | 469,000 |
 | Media, 365 days | subscription | `media_365d` | 919,000 |
 
-The 90 day plan is the one we steer to: the two longer plans save only a little more per day, so
-they look like poor value next to it. In the app the plans show the price per 30 days and the
-saving. Discount words stay out of the Bazaar store page (rule on false attraction).
+The app reads the prices at run time from the Bazaar product details (`SkuDetails`) and computes
+the price per 30 days and the saving from them; it never hard-codes a price, so the price in the
+app always equals the price in the Bazaar client. Discount words stay out of the Bazaar store
+page (rule on false attraction). The reasoning behind the price steps is kept in the operator
+notes, not here.
 
 ### Entitlements
 
@@ -55,20 +58,31 @@ points at our Bazaar products.
    `payload` bound to the account and the SKU, valid 15 minutes.
 2. The app starts the Bazaar purchase with that string as the developer payload.
 3. On success the app sends `POST /v1/billing/purchases {sku, purchase_token, payload}`.
-4. The server checks the payload (known, unused, same account and SKU), asks the Bazaar API
-   whether the token is a real purchase of that SKU, and for a subscription reads `valid_until`
-   and `linkedSubscriptionToken`.
-5. The server binds the token to the account. A token (or linked subscription token) already
+4. The server asks the Bazaar API whether the token is a real purchase of that SKU, and for a
+   subscription reads `valid_until` and `linkedSubscriptionToken`. The payload must be one this
+   account issued for this SKU. It may be expired or restored after a reinstall: a paid purchase
+   is never lost because the intent timed out. A payload this account did not issue is refused.
+5. The server binds the token to the account. Sending a token that is already bound to the same
+   account answers 200 and changes nothing (idempotent). A token (or linked subscription token)
    bound to another account is refused with 409. Then the entitlement exists.
 
-The Bazaar API token for the app is a server secret (environment of the api container on the
+The intent payload only proves that the purchase was started by this account; the proof that it
+was paid is the Bazaar answer.
+
+How the server calls Bazaar is **not settled** (open question 4): the documented subscription
+endpoint (`pardakht.cafebazaar.ir/devapi/v2/...`) needs an OAuth `access_token` (the old
+method), while the new method uses a per-app token in the `CAFEBAZAAR-PISHKHAN-API-SECRET`
+header, and we have not confirmed that it covers subscription status. Nothing is created in the
+Bazaar panel until DONG-105 has checked this with a real call.
+
+The Bazaar API credential for the app is a server secret (environment of the api container on the
 pilot, never in git, never in the app, never in logs). The purchase token is stored, never
 returned by any route and never logged.
 
 ### Keeping state fresh without timers
 
 No per-user timer. `POST /v1/billing/refresh` (called when the app starts and when the purchase
-screen opens) revalidates a subscription whose `valid_until` has passed or is within a day, and a
+screen opens; rate limited per account) revalidates a subscription whose `valid_until` has passed or is within a day, and a
 one-time purchase not checked for 24 hours (refund detection). Every result is cached with its
 time. A failing Bazaar call never removes an entitlement by itself: the last known state stays
 until the next successful answer, but a subscription never extends past its `valid_until`.
@@ -77,26 +91,34 @@ until the next successful answer, but a subscription never extends past its `val
 
 ADR-0010 `can_read` and `can_post` stay as they are, plus two conditions when enforcement is on:
 
-- The conversation is **unlocked** when the event's organizer has an active `chat` entitlement.
-  An unlocked conversation can be read by everyone who could read it before.
+- The conversation is **unlocked** when its event's organizer holds an active `chat`
+  entitlement at the time of the first check, and the unlock is then **stored** on the
+  conversation (who unlocked it, by which purchase or grant). It stays unlocked when the
+  organizer role moves to someone else. Only the refund of that purchase, or the revoke of that
+  grant, locks it again. An unlocked conversation can be read by everyone who could read it
+  before.
 - `can_post` also needs the sender to hold an active `chat` entitlement (own purchase or grant).
   The organizer holds one by definition. Without it the member is a reader (`chat_read_only`
   with reason `not_paid`).
-- An exception class that may post without an entitlement. **Open question 1.**
+- There is no exception class in this version: a participant without an entitlement is a
+  reader (open question 1).
 
-A locked conversation answers like a read-only one with reason `locked`; the app shows who can
-unlock it.
+A locked conversation answers like a read-only one with reason `locked`. The app tells the
+organizer how to unlock it and tells the others that the organizer has not unlocked the chat.
 
 ### Media rules
 
 Uploading a shared file (ADR-0009) or a chat image needs an active `media` entitlement of the
-uploader. Avatars, event covers and receipt photos stay free. When the entitlement ends:
+uploader. This amends ADR-0009, which says upload opens at publication and never closes: it now
+also needs the entitlement. Avatars, event covers and receipt photos stay free. When the
+entitlement ends:
 
 1. Day 0: no new uploads. Files stay visible to the event as before and the owner of the files
    can download all of them.
-2. Day 15: the files that account uploaded are deleted through the existing object outbox. Chat
-   text stays. This is irreversible, so the deletion job is behind `BILLING_DELETE_ENABLED`
-   (default off) until the owner confirms the exact scope (open question 3).
+2. Day 15: the files that account uploaded, and the chat images it sent, are deleted with the
+   delete, outbox and quota rules of ADR-0009. Chat text stays. This is irreversible, so the
+   deletion job is behind `BILLING_DELETE_ENABLED` (default off) until the owner confirms. Copies
+   in backups follow the operator's backup retention, which the privacy text must say.
 3. A renewal at any time before the deletion restores everything and cancels the countdown.
 
 The app announces the end, the countdown and the download in the notification and on the screen.
@@ -104,7 +126,8 @@ The app announces the end, the countdown and the download in the notification an
 ### Grants
 
 `entitlement_grants` lets an operator give `chat` or `media` to an account or to a whole group
-without a purchase (team, gifts, the Bazaar reviewer account). A grant has a reason, who made it,
+without a purchase (team, gifts, the Bazaar reviewer account). A grant on a group also covers
+people who join it later. A grant has a reason, who made it,
 an optional end and a revoke time. Grants are made with a command on the server
 (`grant`, `revoke`, `list`); there is no HTTP route for it, so no remote admin surface. The
 operator must not sell grants: content sold to users goes through Bazaar.
@@ -124,7 +147,9 @@ planned before this one.
 
 Only a new `bazaar` product flavor contains the Bazaar billing library and the
 `PAY_THROUGH_BAZAAR` permission; `foss` and `play` have no purchase path. An entitlement belongs
-to the account, so it works in every build; the server checks it, whatever the app is.
+to the account, so it works in every build; the server checks it, whatever the app is. The
+other builds offer no way to buy, so on a server with enforcement on, their users can read but
+not post. That is acceptable: the pilot is the only server with enforcement on.
 
 ## Consequences
 
@@ -151,8 +176,8 @@ to the account, so it works in every build; the server checks it, whatever the a
 
 | # | Question | Recommended answer |
 | --- | --- | --- |
-| 1 | Who is the exception that may post without paying? The owner said "guests". In ADR-0005 a guest is an event-only participant without an account, so a guest cannot use the chat at all. | A person who joined through an invitation to this event only and has an account (needs a model that does not exist yet), or nobody; decided by the owner |
+| 1 | The owner asked that "guests" may post without paying. In ADR-0005 a guest is an event-only participant without an account, so a guest cannot use the chat at all; a bearer is a group member who pays for someone and must not be exempt. | No exception now. An event-only guest account is a separate later item; decided by the owner |
 | 2 | May a member buy chat when the organizer has not, to unlock the conversation for the group? | No: only the organizer's purchase (or grant) unlocks |
-| 3 | Does the day 15 deletion include chat images the person sent, or only shared files? | Both are media the person uploaded; chat text stays |
-| 4 | Bazaar API: the new per-app token method or the old OAuth method; the endpoint that validates a one-time purchase. | New token method if it covers both; checked with a real call in DONG-105 |
+| 3 | Does the day 15 deletion include chat images the person sent, or only shared files? | Decided as recommended, the owner may overturn it: both are media the person uploaded; chat text stays |
+| 4 | Bazaar API: the new per-app token method or the old OAuth method; the endpoint that validates a one-time purchase; whether the original token shows renewals. | New token method if it covers both; checked with a real call and the 5 minute test subscription in DONG-105 |
 | 5 | Product price ceiling of the Bazaar panel for the 919,000 toman plan. | Ask Bazaar to raise it if the panel refuses |
