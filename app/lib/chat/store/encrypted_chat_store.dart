@@ -137,7 +137,7 @@ class EncryptedChatStore implements ChatStore {
   /// "A wipe did not finish": the tags (not the ids) of the users whose files
   /// or key may still exist. Kept in a file next to the databases AND in the
   /// secure storage, so one of them failing does not lose it.
-  static const _pendingFileName = 'chat-wipe-pending';
+  static const _pendingFilePrefix = 'chat-wipe-pending-';
   static const _pendingKeyName = 'chat_wipe_pending';
 
   /// The signed-in user this store belongs to.
@@ -302,8 +302,10 @@ class EncryptedChatStore implements ChatStore {
     throw const ChatStoreException('wipe_incomplete');
   }
 
-  static String _pendingPath(Directory dir) =>
-      '${dir.path}${Platform.pathSeparator}$_pendingFileName';
+  /// One empty file per pending tag, the tag in its name: this code never
+  /// writes content to disk.
+  static String _pendingPath(Directory dir, String tag) =>
+      '${dir.path}${Platform.pathSeparator}$_pendingFilePrefix$tag';
 
   static Set<String> _parseTags(String text) => {
         for (final t in text.split(','))
@@ -314,8 +316,14 @@ class EncryptedChatStore implements ChatStore {
       Directory dir, SecureKeyValueStore ks) async {
     final out = <String>{};
     try {
-      final f = File(_pendingPath(dir));
-      if (f.existsSync()) out.addAll(_parseTags(f.readAsStringSync()));
+      if (dir.existsSync()) {
+        for (final e in dir.listSync(followLinks: false)) {
+          final name = e.uri.pathSegments.last;
+          if (e is File && name.startsWith(_pendingFilePrefix)) {
+            out.addAll(_parseTags(name.substring(_pendingFilePrefix.length)));
+          }
+        }
+      }
     } catch (_) {}
     try {
       final v = await ks.read(_pendingKeyName);
@@ -328,21 +336,28 @@ class EncryptedChatStore implements ChatStore {
   /// anywhere cannot be helped.
   static Future<void> _writePending(
       Directory dir, SecureKeyValueStore ks, Set<String> tags) async {
-    final text = tags.join(',');
     try {
       dir.createSync(recursive: true);
-      File(_pendingPath(dir)).writeAsStringSync(text, flush: true);
+      for (final t in tags) {
+        File(_pendingPath(dir, t)).createSync();
+      }
     } catch (_) {}
     try {
-      await ks.write(_pendingKeyName, text);
+      await ks.write(_pendingKeyName, tags.join(','));
     } catch (_) {}
   }
 
   static Future<void> _clearPending(
       Directory dir, SecureKeyValueStore ks) async {
     try {
-      final f = File(_pendingPath(dir));
-      if (f.existsSync()) f.deleteSync();
+      if (dir.existsSync()) {
+        for (final e in dir.listSync(followLinks: false)) {
+          if (e is File &&
+              e.uri.pathSegments.last.startsWith(_pendingFilePrefix)) {
+            e.deleteSync();
+          }
+        }
+      }
     } catch (_) {}
     try {
       await ks.delete(_pendingKeyName);

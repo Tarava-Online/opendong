@@ -498,7 +498,11 @@ void main() {
       expect(dbFile(tmp).existsSync(), isTrue, reason: 'the one that failed');
       expect(dbFile(tmp, '-journal').existsSync(), isFalse,
           reason: 'files after the failing one are still attempted');
-      expect(tmp.file('chat-wipe-pending').existsSync(), isTrue);
+      expect(
+          tmp
+              .file('chat-wipe-pending-${EncryptedChatStore.tagFor(testUser)}')
+              .existsSync(),
+          isTrue);
       expect(keys.data['chat_wipe_pending'],
           EncryptedChatStore.tagFor(testUser));
     });
@@ -517,7 +521,11 @@ void main() {
       s = makeStore(tmp, keys);
       opened.add(s);
       expect(await s.outbox(ref), isEmpty);
-      expect(tmp.file('chat-wipe-pending').existsSync(), isFalse);
+      expect(
+          tmp
+              .file('chat-wipe-pending-${EncryptedChatStore.tagFor(testUser)}')
+              .existsSync(),
+          isFalse);
       expect(keys.data.containsKey('chat_wipe_pending'), isFalse);
       await s.apply(ref, ChatStoreBatch()..putOutbox.add(entry('new')));
       expect((await s.outbox(ref)).single.clientMsgId, 'new');
