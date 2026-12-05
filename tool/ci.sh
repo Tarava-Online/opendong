@@ -82,7 +82,7 @@ gate_server() {
 
 gate_deps() {
   use_tool osv-scanner
-  osv-scanner scan source -L server/uv.lock -L app/pubspec.lock
+  osv-scanner scan source -L server/uv.lock -L app/pubspec.lock -L app/packages/chat_kit/pubspec.lock
 }
 
 gate_app() {
@@ -93,6 +93,15 @@ gate_app() {
     flutter analyze
     flutter test
   )
+  local pkg
+  for pkg in app/packages/*/; do
+    (
+      cd "$pkg"
+      flutter pub get
+      flutter analyze
+      flutter test
+    )
+  done
 }
 
 gate_apk() {

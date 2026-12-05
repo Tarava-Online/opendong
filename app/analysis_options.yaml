@@ -4,6 +4,8 @@ analyzer:
   exclude:
     - build/**
     - lib/l10n/gen/**
+    # Local packages have their own pubspec and are analysed by their own gate (tool/ci.sh).
+    - packages/**
 
 linter:
   rules:
