@@ -57,7 +57,6 @@ hooks:
         default_options: false
         defines:
           - SQLITE_ENABLE_DBSTAT_VTAB
-          - SQLITE_ENABLE_FTS5
           - SQLITE_ENABLE_RTREE
           - SQLITE_ENABLE_MATH_FUNCTIONS
           - SQLITE_DQS=0

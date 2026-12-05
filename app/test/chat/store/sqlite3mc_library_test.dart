@@ -23,10 +23,12 @@ void main() {
     db.close();
   });
 
-  test('FTS5 is compiled in but the store never uses it (sanity only)', () {
+  test('FTS5 is not compiled in: no full text shadow tables can exist', () {
     final db = sqlite3.openInMemory();
     final r = db.select("SELECT sqlite_compileoption_used('ENABLE_FTS5')");
-    expect(r.first.columnAt(0), 1);
+    expect(r.first.columnAt(0), 0);
+    expect(() => db.execute('CREATE VIRTUAL TABLE f USING fts5(x)'),
+        throwsA(isA<SqliteException>()));
     db.close();
   });
 
