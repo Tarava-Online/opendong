@@ -43,8 +43,9 @@ new account and bind the same Bazaar token again.
 ``billing_purchase_tokens`` holds every token of a subscription family (the first one, each
 renewal, each restored one): ``billing_purchase_bind`` stores them and checks the conflict
 against them, so a renewal token of account A cannot be bound by account B, with or without a
-linked token. ``billing_purchase_due`` still returns the first token of the row, the only one
-the Bazaar status API answers for. Like the other tables it has forced RLS, the owner policy
+linked token. ``billing_purchase_due`` returns the first token of the subscription (the linked token
+of a row created from a renewal, else the row's own token), the only one the Bazaar status API
+answers for. Like the other tables it has forced RLS, the owner policy
 and no privilege for the application role.
 
 The downgrade drops the objects and refuses (and changes nothing) while a purchase exists or a
@@ -67,7 +68,7 @@ TABLES = ("billing_intents", "billing_purchases", "billing_purchase_tokens", "en
 
 # (signature, executable by the application)
 FUNCTIONS = (
-    ("billing_assert_caller(uuid)", False),
+    ("billing_assert_caller(uuid, boolean)", False),
     ("entitlement_active(uuid, text)", True),
     ("billing_intent_create(uuid, text, bytea)", True),
     ("billing_intent_consume(uuid, text, bytea)", True),
@@ -190,10 +191,16 @@ BEGIN
   IF p_user IS NULL OR v_me IS NULL OR p_user <> v_me THEN
     RAISE EXCEPTION 'billing: not the signed-in account' USING ERRCODE = 'insufficient_privilege';
   END IF;
-  -- The lock is held to the end of the transaction: the deletion of the account (an UPDATE of
-  -- users) waits for a bind in flight, and its trigger then removes what the bind wrote. A
-  -- bind that starts after the deletion committed finds no live row.
-  PERFORM 1 FROM public.users u WHERE u.id = v_me AND u.deleted_at IS NULL FOR SHARE;
+  -- A writing function passes p_lock = true. The lock is held to the end of the transaction:
+  -- the deletion of the account (an UPDATE of users) waits for a bind in flight, and its
+  -- trigger then removes what the bind wrote. A bind that starts after the deletion committed
+  -- finds no live row. A reading function (list, due) passes false: it makes the same checks
+  -- without the lock, so it works in a READ ONLY transaction and blocks no one.
+  IF p_lock THEN
+    PERFORM 1 FROM public.users u WHERE u.id = v_me AND u.deleted_at IS NULL FOR SHARE;
+  ELSE
+    PERFORM 1 FROM public.users u WHERE u.id = v_me AND u.deleted_at IS NULL;
+  END IF;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'billing: the account is deleted' USING ERRCODE = 'insufficient_privilege';
   END IF;
@@ -221,7 +228,7 @@ DECLARE
   v_id uuid;
   v_expires timestamptz;
 BEGIN
-  PERFORM public.billing_assert_caller(p_user);
+  PERFORM public.billing_assert_caller(p_user, true);
   INSERT INTO public.billing_intents AS i (user_id, sku, payload_hash)
     VALUES (p_user, p_sku, p_payload_hash)
     RETURNING i.id, i.expires_at INTO v_id, v_expires;
@@ -231,7 +238,7 @@ END"""
 # True for an intent this account issued for this sku, used or expired or not.
 _INTENT_CONSUME = """
 BEGIN
-  PERFORM public.billing_assert_caller(p_user);
+  PERFORM public.billing_assert_caller(p_user, true);
   UPDATE public.billing_intents i SET used_at = COALESCE(i.used_at, now())
     WHERE i.user_id = p_user AND i.sku = p_sku AND i.payload_hash = p_payload_hash;
   RETURN FOUND;
@@ -248,7 +255,7 @@ DECLARE
   v_key text;
   v_id uuid;
 BEGIN
-  PERFORM public.billing_assert_caller(p_user);
+  PERFORM public.billing_assert_caller(p_user, true);
   -- Checked here, not by the table: the detail of a failed table check holds the whole row,
   -- and with it the token, which must reach no error message and no log.
   IF p_token IS NULL OR char_length(p_token) NOT BETWEEN 1 AND 2048
@@ -264,11 +271,15 @@ BEGIN
       pg_catalog.hashtextextended('billing:' || v_key, 0));
   END LOOP;
   -- Every token of a family is in billing_purchase_tokens, so a renewal token that another
-  -- account stored conflicts whether it comes as the token or as the linked token.
+  -- account stored conflicts whether it comes as the token or as the linked token. The rows
+  -- are checked too, with their linked token: a row made by the server CLI or moved by the
+  -- owner may have no token rows.
   IF EXISTS (SELECT 1 FROM public.billing_purchase_tokens t
       WHERE t.user_id <> p_user AND t.token IN (p_token, v_linked))
      OR EXISTS (SELECT 1 FROM public.billing_purchases b
-      WHERE b.user_id <> p_user AND b.purchase_token IN (p_token, v_linked)) THEN
+      WHERE b.user_id <> p_user
+        AND (b.purchase_token IN (p_token, v_linked) OR b.linked_token IN (p_token, v_linked)))
+  THEN
     RAISE EXCEPTION 'billing_token_conflict' USING ERRCODE = 'OD409';
   END IF;
   -- A token this account already stored (the first one or a later one): idempotent. A refunded
@@ -301,11 +312,16 @@ BEGIN
     END;
   ELSE
     -- Only forward: the period grows, a refund stays a refund, an expired row whose period
-    -- now reaches into the future is active again. The token of the row does not change.
+    -- now reaches into the future is active again. The token of the row does not change. The
+    -- linked token is learned once, and only from a token this row has not seen: a row made
+    -- from its first token keeps linked_token NULL, whatever renewal token a later call links to
+    -- (billing_purchase_due answers COALESCE(linked_token, purchase_token)).
     UPDATE public.billing_purchases b SET
       valid_until = CASE WHEN b.kind = 'chat' THEN NULL
         ELSE GREATEST(b.valid_until, v_valid) END,
       linked_token = CASE WHEN b.linked_token IS NULL AND v_linked IS DISTINCT FROM b.purchase_token
+          AND NOT EXISTS (SELECT 1 FROM public.billing_purchase_tokens t
+            WHERE t.purchase_id = b.id AND t.token = v_linked)
         THEN v_linked ELSE b.linked_token END,
       state = CASE WHEN b.state = 'expired' AND b.kind = 'media' AND v_valid > now()
         THEN 'active' ELSE b.state END,
@@ -324,7 +340,7 @@ END"""
 
 _PURCHASE_LIST = f"""
 BEGIN
-  PERFORM public.billing_assert_caller(p_user);
+  PERFORM public.billing_assert_caller(p_user, false);
   RETURN QUERY SELECT {_PURCHASE_SELECT} FROM public.billing_purchases b
     WHERE b.user_id = p_user ORDER BY b.created_at, b.id;
 END"""
@@ -333,12 +349,14 @@ END"""
 # ends within a day (an expired one too: a renewal may have happened), a one-time purchase when
 # it was last checked more than a day ago (refund detection). A refund is final. A subscription
 # that ended more than seven days ago is dead and is not asked about again (a restore binds it
-# anew). The token returned is the first one of the row: the Bazaar status API answers for that
-# one only.
+# anew). The token returned is the first token of the subscription: the linked token when the
+# row was created from a renewal or restored token (a restore on a new account), else the token
+# of the row. The Bazaar status API answers for that one only.
 _PURCHASE_DUE = """
 BEGIN
-  PERFORM public.billing_assert_caller(p_user);
-  RETURN QUERY SELECT b.id, b.sku, b.kind, b.purchase_token, b.linked_token
+  PERFORM public.billing_assert_caller(p_user, false);
+  RETURN QUERY SELECT b.id, b.sku, b.kind, COALESCE(b.linked_token, b.purchase_token),
+      b.linked_token
     FROM public.billing_purchases b
     WHERE b.user_id = p_user AND b.state <> 'refunded'
       AND ((b.valid_until IS NOT NULL AND b.valid_until <= now() + interval '1 day'
@@ -352,7 +370,7 @@ END"""
 # the check never lies in the future, so a wrong clock cannot switch the re-check off.
 _PURCHASE_REFRESH = f"""
 BEGIN
-  PERFORM public.billing_assert_caller(p_user);
+  PERFORM public.billing_assert_caller(p_user, true);
   IF p_state IS NOT NULL AND p_state NOT IN ('active', 'refunded', 'expired') THEN
     RAISE EXCEPTION 'billing: invalid state' USING ERRCODE = 'invalid_parameter_value';
   END IF;
@@ -379,7 +397,9 @@ END"""
 
 
 def _create_functions() -> None:
-    _create_function("billing_assert_caller(p_user uuid)", "void", "plpgsql", _ASSERT_CALLER)
+    _create_function(
+        "billing_assert_caller(p_user uuid, p_lock boolean)", "void", "plpgsql", _ASSERT_CALLER
+    )
     _create_function(
         "entitlement_active(p_user uuid, p_kind text)", "boolean", "sql", _ENTITLEMENT_ACTIVE
     )

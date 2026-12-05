@@ -30,7 +30,7 @@ APP_FUNCTIONS = {
     "billing_purchase_due": "uuid",
     "billing_purchase_refresh": "uuid, uuid, timestamptz, text, timestamptz",
 }
-NOT_FOR_APP = {"billing_assert_caller": "uuid", "billing_user_deleted": ""}
+NOT_FOR_APP = {"billing_assert_caller": "uuid, boolean", "billing_user_deleted": ""}
 UPDATE_COLUMN = {
     "billing_intents": "used_at",
     "billing_purchases": "checked_at",
@@ -830,10 +830,12 @@ async def test_due_lists_what_has_to_be_asked_again(
     }
     by_id = {r.id: r for r in due}
     over = by_id[rows["sub-over"]]
+    # The token is the first one of the subscription: the linked token of a row made from a
+    # renewal token.
     assert (over.sku, over.kind, over.token, over.linked_token) == (
         "media_30d",
         "media",
-        "sub-over",
+        "sub-first",
         "sub-first",
     )
     assert by_id[rows["chat-old"]].token == "chat-old"
@@ -1066,3 +1068,69 @@ async def test_a_deleted_account_cannot_call_the_functions(
     assert sqlstate(await refused(sm, gone, LIST, u=uid(gone))) == "42501"
     assert sqlstate(await refused_bind(sm, gone, "tok-late")) == "42501"
     assert await count(db_env, "billing_purchases") == 0
+
+
+# ---------------------------------------------------------------- round 3 fixes
+async def test_due_returns_the_first_token_of_a_restored_subscription(
+    world: World, app_sessionmaker: Sm
+) -> None:
+    sm, a = app_sessionmaker, world.alice
+    end = later(hours=12)
+    # A restore on a new account: the row is made from the renewal token R1 and links to the
+    # first token P0, the only one Bazaar answers for.
+    (restored,) = await media(sm, a, "R1", end, linked="P0")
+    (normal,) = await media(sm, a, "N1", end)
+    by_id = {r.id: r for r in await call(sm, a, DUE, u=uid(a))}
+    assert set(by_id) == {restored.id, normal.id}
+    assert (by_id[restored.id].token, by_id[restored.id].linked_token) == ("P0", "P0")
+    assert (by_id[normal.id].token, by_id[normal.id].linked_token) == ("N1", None)
+
+
+async def test_a_linked_token_of_a_row_without_token_rows_is_a_conflict(
+    world: World, app_sessionmaker: Sm, db_env: DbEnv
+) -> None:
+    sm, a, b = app_sessionmaker, world.alice, world.bob
+    # A row made straight as the owner (the server CLI): no row in billing_purchase_tokens.
+    await seed(db_env, a, "cli-T1", kind="media", until=later(days=30), linked="cli-T0")
+    assert await count(db_env, "billing_purchase_tokens") == 0
+    for token, linked in (("b-fresh", "cli-T0"), ("cli-T0", None), ("cli-T0", "b-fresh")):
+        error = await refused(
+            sm,
+            b,
+            BIND,
+            u=uid(b),
+            sku="media_30d",
+            kind="media",
+            token=token,
+            linked=linked,
+            until=later(days=30),
+            bought=None,
+        )
+        assert sqlstate(error) == CONFLICT, (token, linked)
+        assert "cli-T" not in str(error.orig)
+    assert await call(sm, b, LIST, u=uid(b)) == []
+    assert await count(db_env, "billing_purchases") == 1
+
+
+async def test_list_and_due_work_read_only_and_take_no_lock_on_the_account(
+    world: World, app_sessionmaker: Sm, db_env: DbEnv
+) -> None:
+    import asyncio
+
+    sm, a = app_sessionmaker, world.alice
+    (mine,) = await media(sm, a, "ro-T0", later(hours=12))
+    async with user_session(uid(a), sessionmaker=sm) as s:
+        await s.execute(text("SET TRANSACTION READ ONLY"))
+        listed = (await s.execute(text(LIST), {"u": uid(a)})).fetchall()
+        due = (await s.execute(text(DUE), {"u": uid(a)})).fetchall()
+        assert [r.id for r in listed] == [mine.id]
+        assert [r.id for r in due] == [mine.id]
+        # The account row is not locked: a profile edit goes through while this one is open.
+        await asyncio.wait_for(
+            admin_query(
+                db_env.admin_url,
+                "UPDATE users SET display_name = display_name WHERE id = :i",
+                i=uid(a),
+            ),
+            timeout=10,
+        )

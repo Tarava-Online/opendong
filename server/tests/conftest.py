@@ -90,7 +90,8 @@ RESET_STATEMENTS = [
     "DROP FUNCTION IF EXISTS billing_purchase_list(uuid)",
     "DROP FUNCTION IF EXISTS billing_purchase_due(uuid)",
     "DROP FUNCTION IF EXISTS billing_purchase_refresh(uuid, uuid, timestamptz, text, timestamptz)",
-    "DROP FUNCTION IF EXISTS billing_assert_caller(uuid)",
+    "DROP FUNCTION IF EXISTS billing_assert_caller(uuid, boolean)",
+    "DROP FUNCTION IF EXISTS billing_assert_caller(uuid)",  # the signature before the lock flag
     # 0018_chat; the trigger on users goes with its function.
     "DROP FUNCTION IF EXISTS chat_user_deleted() CASCADE",
     "DROP TABLE IF EXISTS chat_former_senders, chat_reads, chat_hidden, chat_reactions, "
