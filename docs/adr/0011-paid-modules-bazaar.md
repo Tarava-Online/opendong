@@ -59,7 +59,8 @@ points at our Bazaar products.
 2. The app starts the Bazaar purchase with that string as the developer payload.
 3. On success the app sends `POST /v1/billing/purchases {sku, purchase_token, payload}`. The
    `payload` is optional: a restore (a new device, a reinstall) sends only the token.
-4. The server limits the calls (20 per hour per account, 60 per hour per address), **before** it
+4. The server limits the calls (20 per hour per account, 60 per hour per address; an IPv6 address
+   counts as its /64 network), **before** it
    looks at the payload and before any Bazaar call, so a missing intent cannot cost an unlimited
    number of Bazaar calls. Then it asks the Bazaar API whether the token is a real purchase of
    that SKU, and for a subscription reads `valid_until` and `linkedSubscriptionToken`.
@@ -75,6 +76,16 @@ points at our Bazaar products.
      Bazaar path is the SKU sent, so a token Bazaar knows for another SKU is refused. For a
      subscription Bazaar answers only for the first token; a renewal token alone is refused
      with 422 `purchase_not_found` unless the unverified active-subscriptions endpoint is on.
+   - **`linkedSubscriptionToken` is unverified**: it may name the first token of the
+     subscription or the previous one, and must be **verified with real calls**. Until then the
+     server binds a linked token only when the answer came from the active-subscriptions
+     fallback. When the status API answered (the initial token, by the docs) nothing is linked:
+     the stored token is the first token and the refresh and the sweep ask Bazaar about it.
+   - Every call to Bazaar (routes and sweep) counts against one server-wide cap of 300 per hour
+     (`BAZAAR_CALLS_PER_HOUR`, a Redis counter). Past it the routes answer 503
+     `billing_unavailable` with `Retry-After: 300` and the sweep ends with `stopped=cap`.
+   - A refresh answer is written only if the row's `checked_at` is still the one that was read
+     (a bind or refresh in between made it stale); a refund is written anyway, being final.
 5. The server binds the token to the account. Sending a token that is already bound to the same
    account answers 200 and changes nothing (idempotent). A token (or linked subscription token)
    bound to another account is refused with 409, on both paths. Then the entitlement exists.

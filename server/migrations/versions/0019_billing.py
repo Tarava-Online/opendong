@@ -19,8 +19,10 @@ as ``opendong_owner`` with no session user and reads all three tables, inserts g
   through ``billing_purchase_due`` (the caller's own rows) and the owner-only
   ``billing_sweep_due`` (see below); no other function the application may call returns it, and
   none puts it in an error message. ``valid_until`` is null for ``chat`` and set for
-  ``media``. ``linked_token`` is the token of the first purchase of a subscription; it is not
-  unique (it names a family of renewals).
+  ``media``. ``linked_token`` is Bazaar's ``linkedSubscriptionToken`` of a renewal token (the
+  first token or the previous one: still to be verified with real calls). The server stores it
+  only from the active-subscriptions fallback and asks Bazaar about it as the first token; it is
+  not unique (it names a family of renewals).
 - ``entitlement_grants``: a free entitlement for one account or for a whole group, covering every
   current **and future** active member of the group. Created and revoked by the server CLI; the
   application role has no function that touches it.
@@ -84,16 +86,16 @@ TABLES = ("billing_intents", "billing_purchases", "billing_purchase_tokens", "en
 FUNCTIONS = (
     ("billing_assert_caller(uuid, boolean)", False),
     ("billing_purchase_is_due(text, text, timestamptz, timestamptz, timestamptz)", False),
-    ("billing_refresh_apply(uuid, uuid, timestamptz, text, timestamptz)", False),
+    ("billing_refresh_apply(uuid, uuid, timestamptz, text, timestamptz, timestamptz)", False),
     ("entitlement_active(uuid, text)", True),
     ("billing_intent_create(uuid, text, bytea)", True),
     ("billing_intent_consume(uuid, text, bytea)", True),
     ("billing_purchase_bind(uuid, text, text, text, text, timestamptz, timestamptz)", True),
     ("billing_purchase_list(uuid)", True),
     ("billing_purchase_due(uuid)", True),
-    ("billing_purchase_refresh(uuid, uuid, timestamptz, text, timestamptz)", True),
+    ("billing_purchase_refresh(uuid, uuid, timestamptz, text, timestamptz, timestamptz)", True),
     ("billing_sweep_due(integer)", False),
-    ("billing_sweep_refresh(uuid, uuid, timestamptz, text, timestamptz)", False),
+    ("billing_sweep_refresh(uuid, uuid, timestamptz, text, timestamptz, timestamptz)", False),
     ("billing_user_deleted()", False),
 )
 
@@ -397,7 +399,7 @@ _PURCHASE_DUE = """
 BEGIN
   PERFORM public.billing_assert_caller(p_user, false);
   RETURN QUERY SELECT b.id, b.sku, b.kind, COALESCE(b.linked_token, b.purchase_token),
-      b.linked_token
+      b.linked_token, b.checked_at
     FROM public.billing_purchases b
     WHERE b.user_id = p_user
       AND public.billing_purchase_is_due(b.kind, b.state, b.valid_until, b.checked_at,
@@ -412,7 +414,11 @@ END"""
 # Bazaar fails nothing is written, so it never extends past the last answer). The state
 # ``active`` is written only while that end is in the future; otherwise the state stays as it
 # is. The time of the check never lies in the future, so a wrong clock cannot switch the
-# re-check off.
+# re-check off. ``p_seen_checked_at`` is the ``checked_at`` the caller read when it picked the
+# row (from ``billing_purchase_due`` or ``billing_sweep_due``): when the stored value differs, a
+# newer bind or refresh happened while Bazaar was being asked, the answer is stale and nothing is
+# written (no row is returned). NULL turns the guard off. A refund is the exception: it is final
+# and true whenever it was read, so it is written anyway.
 _REFRESH_APPLY = f"""
 BEGIN
   IF p_state IS NOT NULL AND p_state NOT IN ('active', 'refunded', 'expired') THEN
@@ -429,6 +435,8 @@ BEGIN
         ELSE COALESCE(p_state, b.state) END,
       checked_at = LEAST(COALESCE(p_checked_at, now()), now())
       WHERE b.id = p_id AND b.user_id = p_user
+        AND (p_seen_checked_at IS NULL OR b.checked_at = p_seen_checked_at
+             OR p_state = 'refunded')
       RETURNING {_PURCHASE_SELECT})
     SELECT u.id, u.sku, u.kind, u.valid_until, u.state, u.purchased_at, u.checked_at FROM u;
 END"""
@@ -437,7 +445,8 @@ _PURCHASE_REFRESH = """
 BEGIN
   PERFORM public.billing_assert_caller(p_user, true);
   RETURN QUERY SELECT a.id, a.sku, a.kind, a.valid_until, a.state, a.purchased_at, a.checked_at
-    FROM public.billing_refresh_apply(p_user, p_id, p_valid_until, p_state, p_checked_at) a;
+    FROM public.billing_refresh_apply(p_user, p_id, p_valid_until, p_state, p_checked_at,
+      p_seen_checked_at) a;
 END"""
 
 # Owner only (no caller check: there is no signed-in account). The rows of every account that
@@ -450,7 +459,7 @@ BEGIN
     RAISE EXCEPTION 'billing: invalid limit' USING ERRCODE = 'invalid_parameter_value';
   END IF;
   RETURN QUERY SELECT b.id, b.user_id, b.sku, b.kind, COALESCE(b.linked_token, b.purchase_token),
-      now() - b.purchased_at
+      now() - b.purchased_at, b.checked_at
     FROM public.billing_purchases b
     WHERE public.billing_purchase_is_due(b.kind, b.state, b.valid_until, b.checked_at,
       b.purchased_at)
@@ -462,7 +471,8 @@ END"""
 _SWEEP_REFRESH = """
 BEGIN
   RETURN QUERY SELECT a.id, a.sku, a.kind, a.valid_until, a.state, a.purchased_at, a.checked_at
-    FROM public.billing_refresh_apply(p_user, p_id, p_valid_until, p_state, p_checked_at) a;
+    FROM public.billing_refresh_apply(p_user, p_id, p_valid_until, p_state, p_checked_at,
+      p_seen_checked_at) a;
 END"""
 
 # The personal data is erased with the account, so the person can bind the token again.
@@ -489,7 +499,7 @@ def _create_functions() -> None:
     )
     _create_function(
         "billing_refresh_apply(p_user uuid, p_id uuid, p_valid_until timestamptz, "
-        "p_state text, p_checked_at timestamptz)",
+        "p_state text, p_checked_at timestamptz, p_seen_checked_at timestamptz DEFAULT NULL)",
         f"TABLE ({_PURCHASE_COLUMNS})",
         "plpgsql",
         _REFRESH_APPLY,
@@ -525,28 +535,30 @@ def _create_functions() -> None:
     )
     _create_function(
         "billing_purchase_due(p_user uuid)",
-        "TABLE (id uuid, sku text, kind text, token text, linked_token text)",
+        "TABLE (id uuid, sku text, kind text, token text, linked_token text, "
+        "checked_at timestamptz)",
         "plpgsql",
         _PURCHASE_DUE,
         "STABLE",
     )
     _create_function(
         "billing_purchase_refresh(p_user uuid, p_id uuid, p_valid_until timestamptz, "
-        "p_state text, p_checked_at timestamptz)",
+        "p_state text, p_checked_at timestamptz, p_seen_checked_at timestamptz DEFAULT NULL)",
         f"TABLE ({_PURCHASE_COLUMNS})",
         "plpgsql",
         _PURCHASE_REFRESH,
     )
     _create_function(
         "billing_sweep_due(p_limit integer)",
-        "TABLE (id uuid, user_id uuid, sku text, kind text, token text, purchase_age interval)",
+        "TABLE (id uuid, user_id uuid, sku text, kind text, token text, purchase_age interval, "
+        "checked_at timestamptz)",
         "plpgsql",
         _SWEEP_DUE,
         "STABLE",
     )
     _create_function(
         "billing_sweep_refresh(p_user uuid, p_id uuid, p_valid_until timestamptz, "
-        "p_state text, p_checked_at timestamptz)",
+        "p_state text, p_checked_at timestamptz, p_seen_checked_at timestamptz DEFAULT NULL)",
         f"TABLE ({_PURCHASE_COLUMNS})",
         "plpgsql",
         _SWEEP_REFRESH,

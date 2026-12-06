@@ -878,16 +878,89 @@ async def test_the_client_comes_from_the_settings_and_the_module_runs_with_secre
     url = tmp_path / "owner-url"
     url.write_text(db_env.owner_url + "\n")
     env = {k: v for k, v in os.environ.items() if not k.startswith("OPENDONG_")}
+    redis = tmp_path / "redis-url"
+    redis.write_text("redis://127.0.0.1:1/0\n")  # nothing listens: nothing is due, so never used
     env |= {
         f"{cli.URL_VARIABLE}_FILE": str(url),
         "OPENDONG_BAZAAR_API_TOKEN_FILE": str(token),
+        "OPENDONG_REDIS_URL_FILE": str(redis),
     }
-    proc = await asyncio.create_subprocess_exec(
-        sys.executable, "-m", "app.billing.cli", "sweep", "--limit", "5",
-        cwd=SERVER_DIR, env=env,
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+
+    async def run() -> tuple[int | None, str, str]:
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable, "-m", "app.billing.cli", "sweep", "--limit", "5",
+            cwd=SERVER_DIR, env=env,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )  # fmt: skip
+        out, err = await proc.communicate()
+        return proc.returncode, out.decode(), err.decode()
+
+    code, out, err = await run()
+    assert (code, err) == (0, "")
+    assert out == "sweep: due=0 checked=0 refunded=0 failed=0\n"
+    assert API_TOKEN not in out
+    # The cap is shared with the API through Redis: without its URL the sweep does not run.
+    del env["OPENDONG_REDIS_URL_FILE"]
+    code, out, err = await run()
+    assert (code, out) == (2, "")
+    assert (
+        err == "error: the sweep shares the call cap with the API: OPENDONG_REDIS_URL is not set\n"
+    )
+
+
+async def test_the_sweep_stops_at_the_cap_it_shares_with_the_api(
+    users: Users, db_env: DbEnv, bazaar: FakeBazaar
+) -> None:
+    import fakeredis
+
+    from app.billing.cap import KEY, BazaarCallCap
+
+    alice = await users.new()
+    for number in range(4):
+        await seed(db_env, alice, f"t{number}", checked=later(days=-5 - number))
+        bazaar.chat(f"t{number}", None)
+    redis = fakeredis.FakeAsyncRedis(decode_responses=True)
+    await redis.set(KEY, 1, ex=3000)  # one call of this hour was used by the API
+    out, err = io.StringIO(), io.StringIO()
+    code = await cli.execute(
+        ["sweep"], db_env.owner_url, out=out, err=err, bazaar=bazaar.client(),
+        cap=BazaarCallCap(redis, 3),
     )  # fmt: skip
-    out, err = await proc.communicate()
-    assert (proc.returncode, err.decode()) == (0, "")
-    assert out.decode() == "sweep: due=0 checked=0 refunded=0 failed=0\n"
-    assert API_TOKEN not in out.decode()
+    assert out.getvalue() == "sweep: due=4 checked=2 refunded=0 failed=2 stopped=cap\n"
+    assert code == 1
+    assert [token for _, token in bazaar.calls] == ["t3", "t2"]  # the oldest checks first
+    assert checked_now((await stored(db_env, "t2"))[2])
+    assert not checked_now((await stored(db_env, "t1"))[2])  # left as it is
+    # The cap stays full: the next run (same hour) asks nobody.
+    bazaar.calls.clear()
+    out = io.StringIO()
+    code = await cli.execute(
+        ["sweep"], db_env.owner_url, out=out, err=err, bazaar=bazaar.client(),
+        cap=BazaarCallCap(redis, 3),
+    )  # fmt: skip
+    assert (code, bazaar.calls) == (1, [])
+    assert out.getvalue().endswith("stopped=cap\n")
+    await redis.aclose()
+
+
+async def test_a_sweep_answer_that_is_stale_is_not_written(
+    users: Users, db_env: DbEnv, bazaar: FakeBazaar
+) -> None:
+    """The row is renewed (a bind) while Bazaar is being asked: the old answer is skipped."""
+    alice = await users.new()
+    await seed(db_env, alice, "m1", kind="media", until=later(hours=12), checked=later(days=-2))
+    bazaar.sub("media_30d", "m1", later(hours=6))  # what the stale answer says
+
+    async def renew_meanwhile() -> None:
+        bazaar.before = None
+        await admin_query(
+            db_env.admin_url,
+            "UPDATE billing_purchases SET valid_until = now() + interval '30 days', "
+            "checked_at = now()",
+        )
+
+    bazaar.before = renew_meanwhile
+    code, out, _ = await sweep(db_env, bazaar)
+    assert (code, out) == (0, "sweep: due=1 checked=1 refunded=0 failed=0\n")
+    _, until, _ = await stored(db_env, "m1")
+    assert until - datetime.now(UTC) > timedelta(days=29)

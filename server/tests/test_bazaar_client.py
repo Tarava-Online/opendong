@@ -423,6 +423,7 @@ def test_settings_defaults(clean_env: None) -> None:
     assert s.entitlement_enforced is False
     assert s.billing_delete_enabled is False
     assert s.bazaar_use_active_subscriptions is False
+    assert s.bazaar_calls_per_hour == 300
     assert s.billing_configured is False
     assert s.read_bazaar_token() is None
     assert bazaar.DEFAULT_BASE_URL == s.bazaar_base_url
@@ -457,6 +458,7 @@ def test_billing_not_configured_when_file_is_missing_or_empty(
     empty.write_text("")
     s = settings_for(bazaar_api_token_file=empty)
     assert not s.billing_configured and s.read_bazaar_token() is None
+    assert empty.stat().st_size == 0  # the placeholder of deploy/set-secret.sh: size 0
     assert not settings_for(bazaar_api_token_file=tmp_path).billing_configured  # a directory
 
 

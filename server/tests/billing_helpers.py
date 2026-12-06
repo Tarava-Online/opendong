@@ -63,6 +63,10 @@ class FakeBazaar:
         }
 
     def sub(self, sku: str, token: str, until: datetime, *, linked: str | None = None) -> None:
+        """What ``get_subscription`` answers. Bazaar answers only for the INITIAL token of a
+        subscription: never register a renewal token here, use ``active_for`` (the unverified
+        active-subscriptions endpoint). ``linked`` is a linkedSubscriptionToken that the answer
+        carries anyway; the server must not bind it (what it names is not verified)."""
         self.subs[(sku, token)] = self._sub_doc(until, linked)
 
     @staticmethod
@@ -153,9 +157,15 @@ class Shop:
         until: datetime | None = None,
         linked: str | None = None,
     ) -> httpx.Response:
+        """``linked`` makes ``token`` a renewal token of the subscription ``linked``: Bazaar's
+        status API does not know it, only the active-subscriptions endpoint does, so the shop
+        must be made with ``bazaar_use_active_subscriptions=True``."""
         token = token or "media-token-1"
         payload = await self.intent(user, sku)
-        self.bazaar.sub(sku, token, until or later(days=30), linked=linked)
+        if linked is None:
+            self.bazaar.sub(sku, token, until or later(days=30))
+        else:
+            self.bazaar.active_for(token, sku, until or later(days=30), linked=linked)
         return await self.buy(user, sku, token, payload)
 
     async def entitlements(self, user: User) -> dict:

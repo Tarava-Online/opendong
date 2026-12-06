@@ -89,10 +89,13 @@ RESET_STATEMENTS = [
     "timestamptz)",
     "DROP FUNCTION IF EXISTS billing_purchase_list(uuid)",
     "DROP FUNCTION IF EXISTS billing_purchase_due(uuid)",
-    "DROP FUNCTION IF EXISTS billing_purchase_refresh(uuid, uuid, timestamptz, text, timestamptz)",
+    "DROP FUNCTION IF EXISTS billing_purchase_refresh(uuid, uuid, timestamptz, text, "
+    "timestamptz, timestamptz)",
     "DROP FUNCTION IF EXISTS billing_sweep_due(integer)",
-    "DROP FUNCTION IF EXISTS billing_sweep_refresh(uuid, uuid, timestamptz, text, timestamptz)",
-    "DROP FUNCTION IF EXISTS billing_refresh_apply(uuid, uuid, timestamptz, text, timestamptz)",
+    "DROP FUNCTION IF EXISTS billing_sweep_refresh(uuid, uuid, timestamptz, text, "
+    "timestamptz, timestamptz)",
+    "DROP FUNCTION IF EXISTS billing_refresh_apply(uuid, uuid, timestamptz, text, "
+    "timestamptz, timestamptz)",
     "DROP FUNCTION IF EXISTS billing_purchase_is_due(text, text, timestamptz, timestamptz, "
     "timestamptz)",
     "DROP FUNCTION IF EXISTS billing_assert_caller(uuid, boolean)",

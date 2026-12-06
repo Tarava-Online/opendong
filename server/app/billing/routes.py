@@ -64,9 +64,11 @@ async def purchase_bind(body: PurchaseIn, svc: Service, ctx: Auth, ip: Ip) -> di
     account can claim each other's purchase while it is unbound; the operator's ``grant``
     command settles disputes.
 
-    The rate limits (20 per hour per account, 60 per hour per address, 429) come first, before
-    any Bazaar call, on both paths. No database transaction is open while Bazaar is called. The
-    same token sent again by the same account answers 200 and changes nothing.
+    The rate limits (20 per hour per account, 60 per hour per address, 429; an IPv6 address
+    counts as its /64 network) come first, before any Bazaar call, on both paths. Every call to
+    Bazaar also counts against a server-wide cap (300 per hour): past it the answer is 503
+    ``billing_unavailable`` with Retry-After 300. No database transaction is open while Bazaar
+    is called. The same token sent again by the same account answers 200 and changes nothing.
     """
     return await svc.purchase(ctx, body, ip)
 
@@ -74,5 +76,6 @@ async def purchase_bind(body: PurchaseIn, svc: Service, ctx: Auth, ip: Ip) -> di
 @router.post("/refresh", operation_id="billingRefresh", response_model=EntitlementsOut)
 async def refresh(svc: Service, ctx: Auth) -> dict:
     """Revalidate the due purchases with Bazaar (at most 5 per call), then answer the
-    entitlements. A Bazaar failure keeps the last known state. 6 per hour per account."""
+    entitlements. A Bazaar failure keeps the last known state. 6 per hour per account. When the
+    server-wide cap on Bazaar calls is reached: 503 ``billing_unavailable``, Retry-After 300."""
     return await svc.refresh(ctx)

@@ -9,6 +9,7 @@ that end is in the future) live once, in the SQL function ``billing_refresh_appl
 A purchase token never enters an exception message or a log line here.
 """
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -18,8 +19,9 @@ from app.billing.skus import SkuType, UnknownSku, sku_info
 
 class RefreshHalted(Exception):  # noqa: N818 - a signal for the caller's loop, not an error
     """Bazaar cannot be asked now: the network failed or answered 5xx/408/429/garbage
-    (``unavailable``), or it refused our own API token with 401 or 403 (``refused``). Every other
-    row would fail the same way, so the caller ends its round and writes nothing for this row."""
+    (``unavailable``), it refused our own API token with 401 or 403 (``refused``), or the hourly
+    cap on calls is reached (``cap``). Every other row would fail the same way, so the caller ends
+    its round and writes nothing for this row."""
 
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
@@ -38,16 +40,24 @@ class Answer:
 
 TOUCH = Answer(None, None)
 
+# Called before the Bazaar call; False means the call must not be made (the cap is reached).
+Gate = Callable[[], Awaitable[bool]]
 
-async def ask_bazaar(client: BazaarClient, sku: str, token: str) -> Answer:
+
+async def ask_bazaar(
+    client: BazaarClient, sku: str, token: str, gate: Gate | None = None
+) -> Answer:
     """One Bazaar call for a stored purchase (``token`` is the first token of a subscription).
 
     A row Bazaar cannot answer for (a retired product, a token it refuses for good, a token this
     client cannot send, an answer that is neither normal nor refunded) is a ``TOUCH``: only its
     check time moves, so it does not hold the first places in every round. ``RefreshHalted`` when
-    Bazaar is unavailable or refuses our API token; the row is then left as it is."""
+    Bazaar is unavailable or refuses our API token, or when ``gate`` (the server-wide cap on calls,
+    ``app.billing.cap``) says no (reason ``cap``); the row is then left as it is."""
     try:
         info = sku_info(sku)
+        if gate is not None and not await gate():
+            raise RefreshHalted("cap")
         if info.type is SkuType.ONE_TIME:
             result = await client.validate_inapp(sku, token)
             if result.is_refunded:

@@ -14,12 +14,14 @@ SQLSTATE or class name only. Error bodies are the machine codes of ``app.errors`
 
 import hashlib
 import hmac
+import ipaddress
 import logging
 import math
 import secrets
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -36,6 +38,8 @@ from app.billing.bazaar import (
     BazaarUnavailable,
     SubscriptionResult,
 )
+from app.billing.cap import RETRY_AFTER_SECONDS as CAP_RETRY_AFTER_SECONDS
+from app.billing.cap import BazaarCallCap
 from app.billing.refresh import RefreshHalted, ask_bazaar
 from app.billing.schemas import IntentIn, PurchaseIn
 from app.billing.skus import EntitlementKind, SkuInfo, SkuType, UnknownSku, all_skus, sku_info
@@ -58,6 +62,9 @@ _SECONDS_PER_DAY = 86400
 _SQLSTATE_CONFLICT = "OD409"
 _WRONG_CALLER = "42501"
 _BAD_INPUT = "22023"
+# billing_assert_caller raises 42501 with a message that starts with this; any other 42501 (a
+# privilege or row-level security error) is a bug and stays a 500.
+_CALLER_MESSAGE = "billing:"
 
 _INTENT_CREATE = text("SELECT expires_at FROM billing_intent_create(:u, :sku, CAST(:h AS bytea))")
 _INTENT_CONSUME = text("SELECT billing_intent_consume(:u, :sku, CAST(:h AS bytea))")
@@ -66,21 +73,42 @@ _BIND = text(
     "CAST(:linked AS text), CAST(:valid_until AS timestamptz), "
     "CAST(:purchased_at AS timestamptz))"
 )
-_DUE = text("SELECT id, sku, kind, token FROM billing_purchase_due(:u)")
+_DUE = text("SELECT id, sku, kind, token, checked_at FROM billing_purchase_due(:u)")
+# ``seen`` is the checked_at that _DUE returned: the row is written only if it is unchanged.
 _REFRESH = text(
     "SELECT id FROM billing_purchase_refresh(:u, :id, CAST(:valid_until AS timestamptz), "
-    "CAST(:state AS text), NULL)"
+    "CAST(:state AS text), NULL, CAST(:seen AS timestamptz))"
 )
 _NOW = text("SELECT now()")
 _ACTIVE = text("SELECT entitlement_active(:u, :kind)")
 _LIST = text("SELECT id, sku, kind, valid_until, state FROM billing_purchase_list(:u)")
 
 
-def billing_unavailable(*, retry: bool = False) -> ApiError:
+def billing_unavailable(*, retry: bool = False, retry_after: int = RETRY_AFTER_SECONDS) -> ApiError:
     """503 ``billing_unavailable``. Retry-After only when trying again can help."""
     return ApiError(
-        503, "billing_unavailable", {"Retry-After": str(RETRY_AFTER_SECONDS)} if retry else None
+        503, "billing_unavailable", {"Retry-After": str(retry_after)} if retry else None
     )
+
+
+def cap_reached() -> ApiError:
+    """503 ``billing_unavailable``: the server-wide hourly cap on Bazaar calls is used up."""
+    return billing_unavailable(retry=True, retry_after=CAP_RETRY_AFTER_SECONDS)
+
+
+def ip_key(ip: str) -> str:
+    """The key of the per-address limit: an IPv4 address as it is, an IPv6 address as its /64
+    network (one subscriber holds a whole /64, so single addresses would be no limit at all).
+    An IPv4-mapped IPv6 address counts as its IPv4 address; anything unparsable as it is."""
+    try:
+        address = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    if isinstance(address, ipaddress.IPv6Address):
+        if address.ipv4_mapped is not None:
+            return str(address.ipv4_mapped)
+        return str(ipaddress.IPv6Network((address, 64), strict=False))
+    return str(address)
 
 
 def payload_hash(payload: str) -> bytes:
@@ -93,8 +121,14 @@ def _translate(exc: DBAPIError) -> ApiError | None:
     state = getattr(exc.orig, "sqlstate", None)
     if state == _SQLSTATE_CONFLICT:
         return ApiError(409, "purchase_bound_to_another_account")
-    if state == _WRONG_CALLER:  # the account was deleted while the request was running
-        return unauthenticated()
+    if state == _WRONG_CALLER:
+        # The account was deleted while the request was running (billing_assert_caller). Another
+        # 42501 (a missing privilege, row-level security) is not that: it stays a 500.
+        if str(exc.orig).startswith(
+            _CALLER_MESSAGE
+        ):  # asyncpg: the text of the error is the message
+            return unauthenticated()
+        return None
     if state == _BAD_INPUT:
         return ApiError(422, "purchase_not_valid")
     return None
@@ -138,6 +172,8 @@ class BillingService:
         # Created on first use when billing is configured. Tests set it to a client over a fake
         # transport.
         self.client = client
+        # The server-wide hourly cap on calls to Bazaar, in the Redis of the rate limiter.
+        self.cap = BazaarCallCap(auth.limiter.redis, settings.bazaar_calls_per_hour)
 
     # ------------------------------------------------------------------ setup
     @property
@@ -154,6 +190,10 @@ class BillingService:
                 logger.error("billing: the Bazaar client could not be created from the settings")
                 raise billing_unavailable() from None
         return self.client
+
+    async def _gate(self) -> bool:
+        """Take one unit of the hourly cap before a Bazaar call; False: do not call."""
+        return await self.cap.take()
 
     async def aclose(self) -> None:
         if self.client is not None:
@@ -292,7 +332,7 @@ class BillingService:
             raise billing_unavailable()
         uid = ctx.user_id
         await self.auth.limiter.hit("billing:purchase", str(uid), *PURCHASE_PER_USER)
-        await self.auth.limiter.hit("billing:purchase:ip", ip, *PURCHASE_PER_IP)
+        await self.auth.limiter.hit("billing:purchase:ip", ip_key(ip), *PURCHASE_PER_IP)
         # (1) Used or expired is fine (a restore after a reinstall sends an old payload).
         issued = False
         if body.payload is not None:
@@ -344,8 +384,11 @@ class BillingService:
         that payload (a constant-time compare). Otherwise (the restore path) the state alone
         decides: only a normal purchase passes, a refunded one never does. Bazaar's answer is the
         only protection there, the refund record having been erased with the old account."""
+        client = self._bazaar()
+        if not await self._gate():
+            raise cap_reached()
         try:
-            result = await self._bazaar().validate_inapp(info.sku, body.purchase_token)
+            result = await client.validate_inapp(info.sku, body.purchase_token)
         except (BazaarUnavailable, BazaarRejected) as exc:
             raise _bazaar_failure(exc, not_found="purchase_not_valid") from None
         if not result.is_valid:
@@ -363,16 +406,28 @@ class BillingService:
     async def _check_subscription(self, info: SkuInfo, token: str) -> SubscriptionResult:
         """Bazaar answers only for the INITIAL token of a subscription. A rejection (also a
         restore that sends only a renewal token) is ``purchase_not_found``, unless the
-        unverified active-subscriptions endpoint is enabled and knows the token."""
+        unverified active-subscriptions endpoint is enabled and knows the token.
+
+        **The linked token.** What Bazaar's ``linkedSubscriptionToken`` names (the first token of
+        the subscription, or the previous one) is not verified: still to be verified with real
+        calls (ADR-0011). So the answer of ``get_subscription`` (the initial token, by the docs)
+        is returned **without** a linked token: the token that was sent is the first token, and
+        ``billing_purchase_due`` asks Bazaar about it. Only the answer of the active-subscriptions
+        fallback (a token that is not the initial one) keeps its linked token, and then that
+        token is what the refresh asks Bazaar about."""
         client = self._bazaar()
+        if not await self._gate():
+            raise cap_reached()
         try:
-            return await client.get_subscription(info.sku, token)
+            return replace(await client.get_subscription(info.sku, token), linked_token=None)
         except BazaarUnavailable as exc:
             raise _bazaar_failure(exc, not_found="purchase_not_found") from None
         except BazaarRejected as exc:
             error = _bazaar_failure(exc, not_found="purchase_not_found")
             if error.status != 422 or not self.settings.bazaar_use_active_subscriptions:
                 raise error from None
+        if not await self._gate():
+            raise cap_reached()
         try:
             entries = await client.get_active_subscriptions(token)
         except (BazaarUnavailable, BazaarRejected) as exc:
@@ -394,7 +449,11 @@ class BillingService:
         entitlement: the row keeps its last state, and the first outage ends the round (every
         row would wait for the same timeout). A subscription never extends past its
         ``valid_until``. A row that Bazaar refuses for good (or whose product is retired) only
-        has its check time moved, so it cannot starve the others.
+        has its check time moved, so it cannot starve the others. An answer is written only if
+        the row's ``checked_at`` is still the one that was read (a bind or refresh in between
+        made it stale). Every call counts against the server-wide hourly cap
+        (``BAZAAR_CALLS_PER_HOUR``): when it is reached the answers already got are written, and
+        the route answers 503 ``billing_unavailable`` with Retry-After 300.
         """
         uid = ctx.user_id
         await self.auth.limiter.hit("billing:refresh", str(uid), *REFRESH_PER_USER)
@@ -410,6 +469,7 @@ class BillingService:
             return
         client = self._bazaar()
         updates: list[dict[str, Any]] = []
+        capped = False
         for row in due[:MAX_REFRESH_ROWS]:
             # What Bazaar says, and what a row it cannot answer for gets (only its check time
             # moves), is in app.billing.refresh; the rules for what is written are in SQL
@@ -417,15 +477,24 @@ class BillingService:
             # never written, and never needed: ``entitlement_active`` and the entitlement view
             # check ``valid_until``. The day 15 deletion job must use ``valid_until`` too.
             try:
-                answer = await ask_bazaar(client, row["sku"], row["token"])
-            except RefreshHalted:  # Bazaar is down or refuses our token: end the round
+                answer = await ask_bazaar(client, row["sku"], row["token"], self._gate)
+            except RefreshHalted as halt:  # Bazaar is down or refuses our token: end the round
+                capped = halt.reason == "cap"
                 break
             updates.append(
-                {"id": row["id"], "valid_until": answer.valid_until, "state": answer.state}
+                {
+                    "id": row["id"],
+                    "valid_until": answer.valid_until,
+                    "state": answer.state,
+                    # What _DUE read: a bind or refresh that happened while Bazaar was asked
+                    # makes this answer stale, and the database skips it.
+                    "seen": row["checked_at"],
+                }
             )
-        if not updates:
-            return
-        with _translated():
-            async with self.auth._user(uid) as s:
-                for update in updates:
-                    await s.execute(_REFRESH, {"u": uid, **update})
+        if updates:
+            with _translated():
+                async with self.auth._user(uid) as s:
+                    for update in updates:
+                        await s.execute(_REFRESH, {"u": uid, **update})
+        if capped:
+            raise cap_reached()

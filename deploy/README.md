@@ -14,6 +14,8 @@ cd deploy
 cp env.example .env          # then edit: mail, S3 address, proxy hops
 ./make-secrets.sh            # random passwords, JWT key, invite key (nothing is printed)
 ./set-secret.sh smtp_password
+./set-secret.sh placeholders # empty secrets/bazaar_api_token (billing stays off; see below)
+docker compose config -q     # must print nothing: every secret file listed in compose.yaml exists
 docker compose up -d postgres redis garage
 ./init-storage.sh            # Garage layout, private bucket, API key pair into secrets/
 docker compose run --rm migrate
@@ -194,6 +196,18 @@ Bazaar outage or refusal of the API token, and writes nothing for the purchase t
 runs as the schema owner (the same secret as `migrate`); the API itself never gets a function
 that returns the purchase tokens of every account.
 
+`compose.yaml` lists `secrets/bazaar_api_token` as a top-level secret for every server, billing
+or not, and Compose may refuse **every** service while a listed file is missing.
+`./set-secret.sh` (any name, and `./set-secret.sh placeholders` alone) therefore creates an
+**empty** `secrets/bazaar_api_token` with mode 600 when it is absent. An empty file means billing
+is not configured (the server treats a file of size 0 as no token), so nothing changes until you
+store the real token.
+
+The sweep counts every call against the same server-wide cap as the API
+(`OPENDONG_BAZAAR_CALLS_PER_HOUR`, default 300 per hour, one Redis counter), so it also reads the
+Redis URL secret. When the cap is reached it ends with `stopped=cap` (exit `1`); the next hour's
+run continues.
+
 ```sh
 ./set-secret.sh bazaar_api_token       # once; the per-app token from the Bazaar panel
 docker compose --profile billing run --rm billing-sweep               # one run, prints one line
@@ -203,14 +217,28 @@ docker compose --profile billing run --rm billing-sweep \
 
 The output is one line, `sweep: due=N checked=N refunded=N failed=N` (plus `stopped=<reason>`
 when it ended early), never a token. Exit `0` done, `1` the database failed or Bazaar was
-unavailable or refused the token, `2` no token file or a bad option. Run it hourly from cron:
+unavailable, refused the token or hit the call cap, `2` no token file, no Redis URL or a bad
+option. Run it hourly from cron, under `flock` so a slow run is never started twice:
 
 ```cron
-17 * * * * root cd /opt/opendong/repo/deploy && docker compose --profile billing run --rm billing-sweep >> /var/log/opendong-billing-sweep.log 2>&1
+17 * * * * root flock -n /run/opendong-sweep.lock sh -c 'cd /opt/opendong/repo/deploy && docker compose --profile billing run --rm billing-sweep' >> /var/log/opendong-billing-sweep.log 2>&1
 ```
 
 A run with nothing due makes no Bazaar call. Run `migrate` first: the sweep functions are part of
 migration `0019_billing`.
+
+### Rolling out migration 0019
+
+Migration `0019_billing` is not released yet and is edited in place; a database that already ran
+an earlier draft of it must be downgraded (it refuses while a purchase or a grant exists) and
+upgraded again. Order:
+
+1. `./set-secret.sh placeholders`, then `docker compose config -q` (and again with
+   `--profile billing config -q`): both must print nothing. A missing secret file shows up here
+   and not as a refusal of every service in the middle of the update.
+2. `docker compose build api`, then `docker compose run --rm migrate`.
+3. `docker compose up -d api`, then the `readyz` check from [First start](#first-start).
+4. For billing: `./set-secret.sh bazaar_api_token`, then a `--dry-run --limit 5` sweep.
 
 ## Secrets
 

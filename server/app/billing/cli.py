@@ -19,8 +19,12 @@ most ``--limit`` rows, default 200), closes it, asks Bazaar about each one in tu
 of 0.2 s between calls, and writes each answer in a new short transaction
 (``billing_sweep_refresh``, which holds the same rules as ``/refresh``). **No transaction is open
 while Bazaar is called.** The run stops at the first Bazaar outage (network, 5xx, 408, 429) or
-refusal of our own API token (401, 403); a row that was not asked is left as it is. ``--dry-run``
-asks Bazaar but writes nothing. It needs the Bazaar token file (``OPENDONG_BAZAAR_API_TOKEN_FILE``).
+refusal of our own API token (401, 403), and when the server-wide cap on Bazaar calls
+(``OPENDONG_BAZAAR_CALLS_PER_HOUR``, default 300 per hour, one Redis counter shared with the API's
+purchase and refresh routes) is reached, ``stopped=cap``; a row that was not asked is left as it
+is. A row is written only if its ``checked_at`` is still the one that was read (a bind or refresh
+in between made the answer stale). ``--dry-run`` asks Bazaar but writes nothing. It needs the
+Bazaar token file (``OPENDONG_BAZAAR_API_TOKEN_FILE``) and the Redis URL (``OPENDONG_REDIS_URL``).
 The output is one summary line, ``sweep: due=N checked=N refunded=N failed=N``, plus
 ``stopped=<reason>`` when the run ended early; ``checked`` counts the rows whose answer was
 written (a row Bazaar does not know, or whose product is retired, is only touched and counts too),
@@ -28,9 +32,10 @@ written (a row Bazaar does not know, or whose product is retired, is only touche
 
 Exit codes: 0 done, 2 the input or the configuration is wrong (unknown phone or group, bad date,
 no such grant, a bad ``--limit``, no database URL or one that cannot be parsed, no Bazaar token
-file for ``sweep``), 1 the database failed or, for ``sweep``, Bazaar was unavailable or refused
-our token. The output holds ids, kinds, counts and the reason text; the connection URL is never
-printed, and no purchase token or API token is ever printed or logged.
+file or Redis URL for ``sweep``), 1 the database failed or, for ``sweep``, Bazaar was unavailable,
+refused our token or the call cap was reached. The output holds ids, kinds, counts and the
+reason text; the connection URL is never printed, and no purchase token or API token is ever
+printed or logged.
 """
 
 import argparse
@@ -45,12 +50,14 @@ from pathlib import Path
 from typing import TextIO
 
 from pydantic import SecretStr
+from redis.asyncio import Redis
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from app.auth.phone import normalise_phone
 from app.billing.bazaar import BazaarClient
+from app.billing.cap import BazaarCallCap
 from app.billing.refresh import RefreshHalted, ask_bazaar
 from app.billing.skus import EntitlementKind
 from app.db import make_engine
@@ -231,10 +238,11 @@ async def _list(conn: AsyncConnection, args: argparse.Namespace, out: TextIO) ->
 
 _COMMANDS = {"grant": _grant, "revoke": _revoke, "list": _list}
 
-_SWEEP_DUE = text("SELECT id, user_id, sku, kind, token FROM billing_sweep_due(:limit)")
+_SWEEP_DUE = text("SELECT id, user_id, sku, kind, token, checked_at FROM billing_sweep_due(:limit)")
+# ``seen`` is the checked_at that _SWEEP_DUE returned: the row is written only if it is unchanged.
 _SWEEP_REFRESH = text(
     "SELECT id FROM billing_sweep_refresh(:u, :id, CAST(:valid_until AS timestamptz), "
-    "CAST(:state AS text), NULL)"
+    "CAST(:state AS text), NULL, CAST(:seen AS timestamptz))"
 )
 
 
@@ -243,7 +251,8 @@ class SweepResult:
     due: int = 0
     checked: int = 0
     refunded: int = 0
-    stopped: str | None = None  # why the run ended early: unavailable, refused or database
+    # Why the run ended early: unavailable, refused, cap or database.
+    stopped: str | None = None
 
     def line(self, *, dry_run: bool) -> str:
         text_ = (
@@ -253,9 +262,10 @@ class SweepResult:
         return text_ + (f" stopped={self.stopped}" if self.stopped else "")
 
 
-def _bazaar_from_settings(url: str) -> BazaarClient:
-    """The Bazaar client of the server settings; ``CliError`` when billing is not set up. The
-    database URL is only there because ``Settings`` needs one; it is not used."""
+def _bazaar_from_settings(url: str) -> tuple[BazaarClient, BazaarCallCap]:
+    """The Bazaar client of the server settings and the server-wide cap on calls (the same Redis
+    counter as the API); ``CliError`` when billing or Redis is not set up. The database URL is
+    only there because ``Settings`` needs one; it is not used."""
     try:
         settings = Settings(database_url=SecretStr(url))
     except ValueError:  # pydantic's message can quote a value
@@ -267,17 +277,31 @@ def _bazaar_from_settings(url: str) -> BazaarClient:
     if not (settings.debug or settings.bazaar_base_url.startswith("https://")):
         raise CliError("OPENDONG_BAZAAR_BASE_URL must be an https URL")
     try:
-        return BazaarClient.from_settings(settings)
+        client = BazaarClient.from_settings(settings)
     except (OSError, ValueError):  # never echo: the file content is the secret
         raise CliError("the Bazaar API token file is unreadable or not a valid token") from None
+    redis_url = settings.redis_url.get_secret_value().strip() if settings.redis_url else ""
+    if not redis_url:
+        raise CliError("the sweep shares the call cap with the API: OPENDONG_REDIS_URL is not set")
+    try:
+        redis = Redis.from_url(redis_url, decode_responses=True)
+    except (OSError, ValueError):  # the message of the parser can quote the URL
+        raise CliError("OPENDONG_REDIS_URL is not a usable Redis URL") from None
+    return client, BazaarCallCap(redis, settings.bazaar_calls_per_hour)
 
 
 async def _sweep(
-    engine: AsyncEngine, args: argparse.Namespace, out: TextIO, client: BazaarClient
+    engine: AsyncEngine,
+    args: argparse.Namespace,
+    out: TextIO,
+    client: BazaarClient,
+    cap: BazaarCallCap | None = None,
 ) -> int:
     """The refund sweep (see the module docstring). Never holds a transaction across a Bazaar
-    call: the due rows are read in one short transaction, each answer is written in its own."""
+    call: the due rows are read in one short transaction, each answer is written in its own.
+    ``cap`` None (a test seam) makes the calls without the server-wide cap."""
     result = SweepResult()
+    gate = cap.take if cap is not None else None
     try:
         async with engine.begin() as conn:
             due = list((await conn.execute(_SWEEP_DUE, {"limit": args.limit})).mappings().all())
@@ -286,7 +310,7 @@ async def _sweep(
             if number:
                 await asyncio.sleep(SWEEP_PAUSE_SECONDS)
             try:
-                answer = await ask_bazaar(client, row["sku"], row["token"])
+                answer = await ask_bazaar(client, row["sku"], row["token"], gate)
             except RefreshHalted as halt:  # the rest would fail the same way: row left as it is
                 result.stopped = halt.reason
                 break
@@ -300,6 +324,7 @@ async def _sweep(
                                 "id": row["id"],
                                 "valid_until": answer.valid_until,
                                 "state": answer.state,
+                                "seen": row["checked_at"],
                             },
                         )
                 except SQLAlchemyError:
@@ -335,9 +360,12 @@ async def execute(
     out: TextIO = sys.stdout,
     err: TextIO = sys.stderr,
     bazaar: BazaarClient | None = None,
+    cap: BazaarCallCap | None = None,
 ) -> int:
     """Run one command; returns the exit code. ``database_url`` None reads the environment.
-    ``bazaar`` is a test injection point for ``sweep``; None builds the client from the settings."""
+    ``bazaar`` and ``cap`` are test injection points for ``sweep``; with no ``bazaar`` the client
+    and the cap are built from the settings (the cap needs ``OPENDONG_REDIS_URL``). A ``bazaar``
+    without a ``cap`` runs without the cap."""
     try:
         args = _parser().parse_args(argv)
     except SystemExit as exc:  # argparse printed its message to stderr
@@ -359,8 +387,13 @@ async def execute(
         if args.command == "sweep":
             if not 1 <= args.limit <= SWEEP_MAX_LIMIT:
                 raise CliError(f"--limit must be 1 to {SWEEP_MAX_LIMIT}")
-            client = bazaar or _bazaar_from_settings(url)
-            return await _sweep(engine, args, out, client)
+            if bazaar is not None:  # injected by a test: its cap, if any, is the caller's
+                return await _sweep(engine, args, out, bazaar, cap)
+            client, built = _bazaar_from_settings(url)
+            try:
+                return await _sweep(engine, args, out, client, built)
+            finally:
+                await built.redis.aclose()
         # One transaction per command: it commits on a clean end and rolls back on an error.
         async with engine.begin() as conn:
             await _COMMANDS[args.command](conn, args, out)

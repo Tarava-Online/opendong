@@ -90,6 +90,9 @@ class Settings(BaseSettings):
     billing_delete_enabled: bool = False
     # Use the active-subscriptions endpoint (documented by Bazaar with OAuth only).
     bazaar_use_active_subscriptions: bool = False
+    # The most calls to Bazaar per hour for the whole server (the purchase and refresh routes and
+    # the sweep share one Redis counter, app.billing.cap).
+    bazaar_calls_per_hour: int = Field(default=300, ge=1, le=100000)
 
     @field_validator("database_url")
     @classmethod

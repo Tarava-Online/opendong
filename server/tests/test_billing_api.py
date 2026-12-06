@@ -63,6 +63,13 @@ async def shop(make_shop) -> Shop:
     return await make_shop()
 
 
+@pytest.fixture
+async def active_shop(make_shop) -> Shop:
+    """The unverified active-subscriptions endpoint is on: the only way to bind a renewal token
+    (Bazaar's status API answers for the initial token only)."""
+    return await make_shop(bazaar_use_active_subscriptions=True)
+
+
 async def count(shop: Shop, table: str, where: str = "true") -> int:
     ((n,),) = await shop.sql(f"SELECT count(*) FROM {table} WHERE {where}")  # noqa: S608  # nosec B608
     return n
@@ -327,6 +334,120 @@ async def test_the_limits_come_before_the_intent_so_a_restore_costs_the_same(sho
     assert (await shop.buy(bob, "chat_unlock", "b1")).status_code == 200
 
 
+def test_the_per_address_key_is_the_slash_64_network_of_an_ipv6_address() -> None:
+    from app.billing.service import ip_key
+
+    assert ip_key("203.0.113.7") == "203.0.113.7"
+    assert ip_key("2001:db8:1:2:aaaa:bbbb:cccc:dddd") == "2001:db8:1:2::/64"
+    assert ip_key("2001:db8:1:2::1") == ip_key("2001:db8:1:2:ffff::9") == "2001:db8:1:2::/64"
+    assert ip_key("2001:db8:1:3::1") == "2001:db8:1:3::/64"
+    assert ip_key("::ffff:203.0.113.7") == "203.0.113.7"  # an IPv4 address in IPv6 clothes
+    assert ip_key("not-an-address") == "not-an-address"  # as it is
+
+
+async def test_addresses_of_one_ipv6_slash_64_share_the_per_address_limit(shop: Shop) -> None:
+    from app.auth.deps import request_ip
+
+    users = [await shop.user() for _ in range(5)]
+    current = {"ip": ""}
+    shop.api.app.dependency_overrides[request_ip] = lambda: current["ip"]
+    try:
+        for index, user in enumerate(users[:3]):
+            for number in range(20):
+                # A different address of the same /64 every time.
+                current["ip"] = f"2001:db8:1:2:{index:x}:{number:x}::1"
+                token = f"v6-{user.id}-{number}"
+                shop.bazaar.chat(token, None)
+                assert (await shop.buy(user, "chat_unlock", token)).status_code == 200
+        asked = shop.bazaar.attempts
+        current["ip"] = "2001:db8:1:2:dead:beef::7"
+        shop.bazaar.chat("v6-last", None)
+        r = await shop.buy(users[3], "chat_unlock", "v6-last")
+        assert error(r) == (429, "rate_limited")
+        assert shop.bazaar.attempts == asked
+        # Another /64 is another subscriber; an IPv4 address is counted as it is.
+        current["ip"] = "2001:db8:1:3::7"
+        assert (await shop.buy(users[3], "chat_unlock", "v6-last")).status_code == 200
+        current["ip"] = "203.0.113.7"
+        shop.bazaar.chat("v4", None)
+        assert (await shop.buy(users[4], "chat_unlock", "v4")).status_code == 200
+    finally:
+        shop.api.app.dependency_overrides.pop(request_ip, None)
+
+
+# ---------------------------------------------------------------- the server-wide call cap
+async def test_the_hourly_cap_on_bazaar_calls_ends_a_purchase_with_503_and_retry_after_300(
+    make_shop,
+) -> None:
+    shop = await make_shop(bazaar_calls_per_hour=3)
+    users = [await shop.user() for _ in range(4)]
+    for number, user in enumerate(users[:3]):  # different accounts: no other limit is near
+        shop.bazaar.chat(f"cap-{number}", None)
+        assert (await shop.buy(user, "chat_unlock", f"cap-{number}")).status_code == 200
+    asked = shop.bazaar.attempts
+    assert asked == 3
+    shop.bazaar.chat("cap-3", None)
+    r = await shop.buy(users[3], "chat_unlock", "cap-3")
+    assert error(r) == (503, "billing_unavailable")
+    assert r.headers["Retry-After"] == "300"
+    assert shop.bazaar.attempts == asked  # Bazaar was not called
+    assert await count(shop, "billing_purchases") == 3
+    # The window ends with the hour: the counter has an expiry.
+    ttl = await shop.api.redis.ttl("od:billing:bazaar-calls")
+    assert 0 < ttl <= 3600
+    await shop.api.redis.delete("od:billing:bazaar-calls")
+    assert (await shop.buy(users[3], "chat_unlock", "cap-3")).status_code == 200
+
+
+async def test_every_bazaar_call_of_a_purchase_counts_against_the_cap(make_shop) -> None:
+    shop = await make_shop(bazaar_calls_per_hour=1, bazaar_use_active_subscriptions=True)
+    alice = await shop.user()
+    shop.bazaar.active_for("renewal", "media_30d", later(days=30), linked="first")
+    # The status call is the first, and the fallback would be the second: the cap stops it.
+    r = await shop.buy(alice, "media_30d", "renewal")
+    assert error(r) == (503, "billing_unavailable")
+    assert r.headers["Retry-After"] == "300"
+    assert shop.bazaar.calls == [("get_subscription", "renewal")]
+    assert await count(shop, "billing_purchases") == 0
+
+
+async def test_the_refresh_shares_the_cap_writes_what_it_got_and_answers_503(make_shop) -> None:
+    shop = await make_shop(bazaar_calls_per_hour=3)
+    alice = await shop.user()
+    await shop.pay_chat(alice, "c1")  # one call
+    await shop.pay_media(alice, "m1", until=later(hours=12))  # a second one
+    await age(shop, "2 days")
+    shop.bazaar.chat("c1", None, state=1)  # refunded
+    shop.bazaar.sub("media_30d", "m1", later(days=30))
+    shop.bazaar.calls.clear()
+    assert int(await shop.api.redis.get("od:billing:bazaar-calls")) == 2  # one call is left
+    r = await alice.post("/v1/billing/refresh")
+    assert error(r) == (503, "billing_unavailable")
+    assert r.headers["Retry-After"] == "300"
+    assert len(shop.bazaar.calls) == 1  # the second row was not asked
+    # The answer that was got is written: the row it is about was checked just now.
+    assert await shop.sql(
+        "SELECT count(*) FROM billing_purchases WHERE checked_at > now() - interval '1 minute'"
+    ) == [(1,)]
+
+
+async def test_a_redis_failure_of_the_cap_fails_closed(shop: Shop) -> None:
+    from redis.exceptions import ConnectionError as RedisConnectionError
+
+    from app.billing.cap import BazaarCallCap
+
+    class BrokenRedis:
+        def pipeline(self, *args: object, **kwargs: object) -> None:
+            raise RedisConnectionError("down")
+
+    alice = await shop.user()
+    shop.billing.cap = BazaarCallCap(BrokenRedis(), 300)  # type: ignore[arg-type]
+    shop.bazaar.chat("t1", None)
+    r = await shop.buy(alice, "chat_unlock", "t1")
+    assert error(r) == (503, "billing_unavailable")
+    assert shop.bazaar.attempts == 0
+
+
 async def test_a_restore_is_limited_to_sixty_an_hour_per_address(shop: Shop) -> None:
     users = [await shop.user() for _ in range(4)]
     for user in users[:3]:
@@ -359,8 +480,9 @@ async def test_purchases_are_limited_to_sixty_an_hour_per_address(shop: Shop) ->
 
 
 async def test_a_linked_token_that_is_too_long_does_not_turn_a_paid_purchase_into_422(
-    shop: Shop, caplog: pytest.LogCaptureFixture
+    active_shop: Shop, caplog: pytest.LogCaptureFixture
 ) -> None:
+    shop = active_shop
     alice = await shop.user()
     long_token = "LINKED-" + "x" * 2050
     with caplog.at_level(logging.INFO):
@@ -393,14 +515,15 @@ def test_no_request_model_shows_a_token_or_payload_in_its_repr() -> None:
     assert "chat_unlock" in repr(body)
 
 
-async def test_a_token_of_another_account_is_409(shop: Shop) -> None:
+async def test_a_token_of_another_account_is_409(active_shop: Shop) -> None:
+    shop = active_shop
     alice, bob = await shop.user(), await shop.user()
     assert (await shop.pay_media(alice, "sub-token", linked="first-token")).status_code == 200
-    # The same token, and a subscription token of the same family (no developer payload exists
-    # for a subscription: the binding is the protection).
+    # The same token (a renewal one), and a subscription token of the same family (the initial
+    # one; no developer payload exists for a subscription: the binding is the protection).
+    shop.bazaar.sub("media_30d", "first-token", later(days=30))
     for token in ("sub-token", "first-token"):
         payload = await shop.intent(bob, "media_30d")
-        shop.bazaar.sub("media_30d", token, later(days=30), linked="first-token")
         r = await shop.buy(bob, "media_30d", token, payload)
         assert error(r) == (409, "purchase_bound_to_another_account")
         assert "sub-token" not in r.text
@@ -471,7 +594,10 @@ async def test_a_refunded_chat_purchase_is_not_restored(shop: Shop) -> None:
     expect_inactive(await shop.entitlements(alice))
 
 
-async def test_a_token_bound_to_another_account_is_409_on_the_restore_path(shop: Shop) -> None:
+async def test_a_token_bound_to_another_account_is_409_on_the_restore_path(
+    active_shop: Shop,
+) -> None:
+    shop = active_shop
     alice, bob = await shop.user(), await shop.user()
     assert (await shop.pay_chat(alice, "t1")).status_code == 200
     assert (await shop.pay_media(alice, "m1", linked="m0")).status_code == 200
@@ -481,8 +607,7 @@ async def test_a_token_bound_to_another_account_is_409_on_the_restore_path(shop:
         assert "t1" not in r.text
     # A subscription token of the family, the renewal or the first one.
     shop.bazaar.sub("media_30d", "m0", later(days=30))
-    shop.bazaar.sub("media_30d", "m1", later(days=30), linked="m0")
-    for token in ("m0", "m1"):
+    for token in ("m0", "m1"):  # m1 is known to the fallback only (it is a renewal token)
         r = await shop.buy(bob, "media_30d", token)
         assert error(r) == (409, "purchase_bound_to_another_account"), token
     expect_inactive(await shop.entitlements(bob))
@@ -664,7 +789,10 @@ async def test_the_bazaar_client_is_created_on_first_use_from_the_settings(shop:
 
 
 # ---------------------------------------------------------------- subscriptions
-async def test_a_subscription_binds_with_its_end_and_linked_token(shop: Shop) -> None:
+async def test_a_renewal_token_binds_with_its_end_and_the_linked_token_of_the_fallback(
+    active_shop: Shop,
+) -> None:
+    shop = active_shop
     alice = await shop.user()
     until = later(days=30)
     r = await shop.pay_media(alice, "renewal-token", until=until, linked="first-token")
@@ -680,9 +808,30 @@ async def test_a_subscription_binds_with_its_end_and_linked_token(shop: Shop) ->
     )
     assert (sku, kind, token, linked) == ("media_30d", "media", "renewal-token", "first-token")
     assert abs(valid_until - until) < timedelta(seconds=1)
-    assert shop.bazaar.calls == [("get_subscription", "renewal-token")]
+    assert shop.bazaar.calls == [
+        ("get_subscription", "renewal-token"),  # rejected: not the initial token
+        ("get_active_subscriptions", "renewal-token"),
+    ]
     assert "renewal-token" not in r.text
     assert "first-token" not in r.text
+
+
+async def test_the_initial_token_binds_without_a_linked_token_whatever_bazaar_sends(
+    shop: Shop,
+) -> None:
+    """linkedSubscriptionToken is unverified (the first token or the previous one): when the
+    status API answered for the token, that token is the first one and nothing is linked, so the
+    refresh asks Bazaar about it."""
+    alice = await shop.user()
+    shop.bazaar.sub("media_30d", "T0", later(hours=12), linked="SOMETHING-ELSE")
+    assert (await shop.buy(alice, "media_30d", "T0")).status_code == 200
+    assert await shop.sql("SELECT purchase_token, linked_token FROM billing_purchases") == [
+        ("T0", None)
+    ]
+    await age(shop)
+    shop.bazaar.calls.clear()
+    assert (await alice.post("/v1/billing/refresh")).status_code == 200
+    assert shop.bazaar.calls == [("get_subscription", "T0")]
 
 
 async def test_a_token_bazaar_does_not_know_is_422_not_found(shop: Shop) -> None:
@@ -805,7 +954,10 @@ async def test_no_database_transaction_is_open_while_refresh_calls_bazaar(shop: 
 
 
 # ---------------------------------------------------------------- refresh
-async def test_refresh_updates_the_end_of_a_subscription_with_the_first_token(shop: Shop) -> None:
+async def test_refresh_updates_the_end_of_a_subscription_with_the_first_token(
+    active_shop: Shop,
+) -> None:
+    shop = active_shop
     alice = await shop.user()
     await shop.pay_media(alice, "renewal", until=later(hours=12), linked="first")
     assert (await shop.entitlements(alice))["media"]["ends_in_days"] == 1
@@ -961,6 +1113,62 @@ async def test_a_database_error_in_the_write_step_is_translated_like_the_others(
     shop.bazaar.before = delete_account
     r = await alice.post("/v1/billing/refresh")
     assert error(r) == (401, "unauthenticated")
+
+
+def test_only_the_billing_caller_check_is_a_401() -> None:
+    """billing_assert_caller raises 42501 with a message that starts with ``billing:``. Any other
+    42501 (a missing privilege, row-level security) is a bug and stays a 500."""
+    from sqlalchemy.exc import DBAPIError
+
+    from app.billing.service import _translate
+
+    class Orig(Exception):
+        def __init__(self, message: str, sqlstate: str) -> None:
+            super().__init__(message)
+            self.sqlstate = sqlstate
+
+    def translated(message: str, sqlstate: str = "42501"):
+        error = _translate(DBAPIError("SELECT 1", None, Orig(message, sqlstate)))
+        return None if error is None else (error.status, error.code)
+
+    assert translated("billing: not the signed-in account") == (401, "unauthenticated")
+    assert translated("billing: the account is deleted") == (401, "unauthenticated")
+    assert translated("permission denied for function billing_sweep_due") is None
+    assert translated("new row violates row-level security policy for table x") is None
+    assert translated("") is None
+    assert translated("billing_token_conflict", "OD409") == (
+        409,
+        "purchase_bound_to_another_account",
+    )
+    assert translated("billing: invalid purchase", "22023") == (422, "purchase_not_valid")
+
+
+async def test_a_refresh_answer_that_arrives_after_a_newer_bind_does_not_shorten_the_row(
+    shop: Shop,
+) -> None:
+    """While Bazaar is being asked the same subscription is renewed (a bind). The answer of the
+    refresh was read before: it must not overwrite the renewed end."""
+    alice = await shop.user()
+    await shop.pay_media(alice, "m1", until=later(hours=12))
+    await age(shop)
+    shop.bazaar.sub("media_30d", "m1", later(hours=6))  # what the stale answer says
+
+    async def renew_meanwhile() -> None:
+        shop.bazaar.before = None
+        await shop.sql(
+            "UPDATE billing_purchases SET valid_until = now() + interval '30 days', "
+            "checked_at = now()"
+        )
+
+    shop.bazaar.before = renew_meanwhile
+    r = await alice.post("/v1/billing/refresh")
+    assert r.status_code == 200
+    assert r.json()["media"]["ends_in_days"] == 30
+    ((end,),) = await shop.sql("SELECT valid_until FROM billing_purchases")
+    assert end - datetime.now(UTC) > timedelta(days=29)
+    # The next round (nothing changed in between) writes what Bazaar says.
+    await age(shop, "8 days")  # a subscription far from its end is asked about weekly
+    assert (await alice.post("/v1/billing/refresh")).json()["media"]["ends_in_days"] == 1
 
 
 async def test_refresh_marks_a_refunded_one_time_purchase(shop: Shop) -> None:
@@ -1170,8 +1378,9 @@ async def test_a_deleted_and_created_again_account_gets_its_purchase_back(shop: 
 
 # ---------------------------------------------------------------- secrets
 async def test_no_secret_reaches_a_log_a_response_or_the_database_in_the_clear(
-    shop: Shop, caplog: pytest.LogCaptureFixture
+    active_shop: Shop, caplog: pytest.LogCaptureFixture
 ) -> None:
+    shop = active_shop
     alice, bob = await shop.user(), await shop.user()
     texts: list[str] = []
     payloads: list[str] = []

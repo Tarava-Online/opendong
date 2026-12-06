@@ -29,16 +29,16 @@ APP_FUNCTIONS = {
     "billing_purchase_bind": "uuid, text, text, text, text, timestamptz, timestamptz",
     "billing_purchase_list": "uuid",
     "billing_purchase_due": "uuid",
-    "billing_purchase_refresh": "uuid, uuid, timestamptz, text, timestamptz",
+    "billing_purchase_refresh": "uuid, uuid, timestamptz, text, timestamptz, timestamptz",
 }
 NOT_FOR_APP = {
     "billing_assert_caller": "uuid, boolean",
     "billing_user_deleted": "",
     # The owner's refund sweep, its rules function and the due helper (migration 0019).
     "billing_purchase_is_due": "text, text, timestamptz, timestamptz, timestamptz",
-    "billing_refresh_apply": "uuid, uuid, timestamptz, text, timestamptz",
+    "billing_refresh_apply": "uuid, uuid, timestamptz, text, timestamptz, timestamptz",
     "billing_sweep_due": "integer",
-    "billing_sweep_refresh": "uuid, uuid, timestamptz, text, timestamptz",
+    "billing_sweep_refresh": "uuid, uuid, timestamptz, text, timestamptz, timestamptz",
 }
 # The functions that return a purchase token: the application one (own account) and the sweep one.
 RETURNS_TOKEN = {"billing_purchase_due", "billing_sweep_due"}
@@ -1023,6 +1023,81 @@ async def test_refresh_updates_one_own_row(
     assert (
         await call(sm, a, REFRESH, u=uid(a), id=unknown, until=None, state=None, checked=None) == []
     )
+
+
+SEEN_REFRESH = "SELECT * FROM billing_purchase_refresh(:u, :id, :until, :state, NULL, :seen)"
+SEEN_SWEEP_REFRESH = "SELECT * FROM billing_sweep_refresh(:u, :id, :until, :state, NULL, :seen)"
+
+
+async def test_a_refresh_answer_that_is_stale_is_skipped(
+    world: World, app_sessionmaker: Sm, db_env: DbEnv
+) -> None:
+    """The caller passes the ``checked_at`` it read (``due`` returns it). A bind or refresh that
+    happened while Bazaar was asked changes it, and the answer must not shorten the renewed row."""
+    sm, a = app_sessionmaker, world.alice
+    old_end = later(hours=6)
+    row = await seed(db_env, a, "stale", kind="media", until=old_end, checked=later(days=-2))
+    (due,) = await call(sm, a, DUE, u=uid(a))  # (id, sku, kind, token, linked_token, checked_at)
+    assert due.id == row and due.token == "stale"
+    seen = due.checked_at
+    assert abs(seen - later(days=-2)) < timedelta(seconds=2)
+    # The same row is renewed meanwhile (a bind of the same token moves checked_at).
+    renewed_end = later(days=30)
+    (bound,) = await media(sm, a, "stale", renewed_end)
+    assert bound.checked_at > seen
+    # The answer of the old read says "ends soon": skipped, the row keeps the renewed end.
+    skipped = await call(
+        sm, a, SEEN_REFRESH, u=uid(a), id=row, until=old_end, state="active", seen=seen
+    )
+    assert skipped == []
+    ((end, checked),) = await admin_query(
+        db_env.admin_url, "SELECT valid_until, checked_at FROM billing_purchases WHERE id = :i",
+        i=row,
+    )  # fmt: skip
+    assert abs(end - renewed_end) < timedelta(seconds=1) and checked == bound.checked_at
+    # An answer that carries the checked_at of the row as it is now is written.
+    (done,) = await call(
+        sm, a, SEEN_REFRESH, u=uid(a), id=row, until=old_end, state="active",
+        seen=bound.checked_at,
+    )  # fmt: skip
+    assert abs(done.valid_until - old_end) < timedelta(seconds=1)
+    # No seen value, no guard.
+    (again,) = await call(
+        sm, a, SEEN_REFRESH, u=uid(a), id=row, until=renewed_end, state="active", seen=None
+    )
+    assert abs(again.valid_until - renewed_end) < timedelta(seconds=1)
+
+
+async def test_a_stale_refund_is_still_written_and_the_sweep_has_the_same_guard(
+    world: World, app_sessionmaker: Sm, db_env: DbEnv
+) -> None:
+    a = world.alice
+    chat = await seed(db_env, a, "stale-chat", checked=later(days=-2))
+    sub = await seed(
+        db_env, a, "stale-sub", kind="media", until=later(hours=6), checked=later(days=-3)
+    )
+    # (id, user_id, sku, kind, token, purchase_age, checked_at)
+    due = {r[0]: r for r in await as_owner(db_env, "SELECT * FROM billing_sweep_due(10)")}
+    assert {chat, sub} <= set(due)
+    seen_chat, seen_sub = due[chat][6], due[sub][6]
+    assert abs(seen_sub - later(days=-3)) < timedelta(seconds=2)
+    # Another check happens in between.
+    for row in (chat, sub):
+        await admin_query(
+            db_env.admin_url, "UPDATE billing_purchases SET checked_at = now() WHERE id = :i", i=row
+        )  # fmt: skip
+    # The sweep skips a stale answer for the subscription ...
+    stale = await as_owner(
+        db_env, SEEN_SWEEP_REFRESH, u=uid(a), id=sub, until=later(hours=1), state="active",
+        seen=seen_sub,
+    )  # fmt: skip
+    assert stale == []
+    # ... but a refund is final and true whenever it was read.
+    (refunded,) = await as_owner(
+        db_env, SEEN_SWEEP_REFRESH, u=uid(a), id=chat, until=None, state="refunded",
+        seen=seen_chat,
+    )  # fmt: skip
+    assert refunded[4] == "refunded"
 
 
 async def token_rows(db_env: DbEnv) -> dict[str, uuid.UUID]:
