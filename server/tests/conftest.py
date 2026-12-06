@@ -78,6 +78,9 @@ async def _setup_roles(admin_url: str, owner_pw: str, app_pw: str) -> None:
 
 
 RESET_STATEMENTS = [
+    # 0022_media_gating.
+    "DROP FUNCTION IF EXISTS media_upload_reason(uuid)",
+    "DROP FUNCTION IF EXISTS media_gate_reason(uuid, uuid)",
     # 0020_chat_gating (its tables hold keys to the tables of 0018 and 0019, so they go first).
     "DROP TABLE IF EXISTS event_chat_unlocks, billing_config CASCADE",
     # The triggers on events and group_people go with their functions.

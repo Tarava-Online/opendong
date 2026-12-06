@@ -266,6 +266,18 @@ entitlement view check `valid_until`, so the state `expired` is never needed and
 
 The app announces the end, the countdown and the download in the notification and on the screen.
 
+**The gate (DONG-106, migration `0022_media_gating`).** One copy of the rule in SQL, like the chat
+gate: `media_gate_reason(event, user)` answers NULL, `locked` (no such event) or `not_paid` (no
+active `media` entitlement of the user that counts in the event's group), and `media_upload_reason(event)`
+answers it for the caller of the session (`locked` also for an event the caller cannot see, so
+another tenant learns nothing). With enforcement off both answer NULL. A group grant counts only
+inside the events of its own group (`entitlement_active_in`, owner decision 2026-12-06). Only the
+upload is gated; reading and downloading are not. No gated upload path exists on main (the chat
+message has no attachment yet and the shared files are on the `feat/event-files-*` branches), so
+the migration adds the helper and no call site: the files branch calls
+`SELECT media_upload_reason(:event)` (adapter: `app.billing.media_gate.media_gate_reason`) before
+it stores an upload. The event guest exception (DONG-113) will go into `media_gate_reason` only.
+
 ### Grants
 
 `entitlement_grants` lets an operator give `chat` or `media` to an account or to a whole group
