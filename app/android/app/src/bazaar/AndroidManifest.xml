@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Cafe Bazaar billing (Poolakey). Only this flavor can sell: foss and play carry
+         neither this permission nor the library (ADR-0011). Poolakey's own manifest also
+         brings a <queries> entry for the Bazaar app and a billing receiver. -->
+    <uses-permission android:name="com.farsitel.bazaar.permission.PAY_THROUGH_BAZAAR"/>
+</manifest>

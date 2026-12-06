@@ -75,6 +75,11 @@ enum ApiErrorCode {
   openBalance('open_balance'),
   pushDisabled('push_disabled'),
   invalidPushEndpoint('invalid_push_endpoint'),
+  unknownSku('unknown_sku'),
+  purchaseNotValid('purchase_not_valid'),
+  purchaseNotFound('purchase_not_found'),
+  purchaseBoundToAnotherAccount('purchase_bound_to_another_account'),
+  billingUnavailable('billing_unavailable'),
 
   /// 422: the body did not match the schema (FastAPI `detail` list).
   validation('validation'),
@@ -99,6 +104,13 @@ enum ApiErrorCode {
   }
 }
 
+const _codedUnprocessable = {
+  ApiErrorCode.invalidPushEndpoint,
+  ApiErrorCode.unknownSku,
+  ApiErrorCode.purchaseNotValid,
+  ApiErrorCode.purchaseNotFound,
+};
+
 /// Any failed API call, already classified. Never carries request bodies.
 class ApiException implements Exception {
   const ApiException(this.code, {this.statusCode, this.retryAfterSeconds});
@@ -122,10 +134,13 @@ class ApiException implements Exception {
     final data = response.data;
     var code = ApiErrorCode.unknown;
     if (status == 422) {
-      // The one 422 with a code of its own (ADR-0008).
-      code =
-          data is Map && data['error'] == ApiErrorCode.invalidPushEndpoint.wire
-          ? ApiErrorCode.invalidPushEndpoint
+      // The 422 answers that carry a code of their own (ADR-0008, ADR-0011);
+      // any other 422 is a schema error.
+      final named = data is Map
+          ? ApiErrorCode.fromWire(data['error'])
+          : ApiErrorCode.unknown;
+      code = _codedUnprocessable.contains(named)
+          ? named
           : ApiErrorCode.validation;
     } else if (data is Map && data['error'] is String) {
       code = ApiErrorCode.fromWire(data['error']);

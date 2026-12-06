@@ -14,6 +14,13 @@ abstract final class AppConfig {
 
   static bool get isServerConfigured => apiBaseUrl.isNotEmpty;
 
+  static const String _rawBilling = String.fromEnvironment('BILLING');
+
+  /// True only in the `bazaar` flavor (`--dart-define=BILLING=bazaar`): the
+  /// purchase screen talks to Cafe Bazaar through the native bridge. Any
+  /// other value, and every other flavor, has no way to buy (ADR-0011).
+  static bool get useBazaarBilling => _rawBilling == 'bazaar';
+
   static const String _rawMapTileUrl = String.fromEnvironment('MAP_TILE_URL');
 
   /// The public OpenStreetMap tile server (see its usage policy before

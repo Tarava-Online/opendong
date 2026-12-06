@@ -2,6 +2,10 @@ allprojects {
     repositories {
         google()
         mavenCentral()
+        // Poolakey (the bazaar flavor) is published only on JitPack; nothing else is taken from it.
+        maven("https://jitpack.io") {
+            content { includeGroup("com.github.cafebazaar.Poolakey") }
+        }
     }
 }
 

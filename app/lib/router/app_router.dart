@@ -20,6 +20,7 @@ import '../features/groups/join_screen.dart';
 import '../features/groups/pending_invites.dart';
 import '../features/groups/start_screen.dart';
 import '../groups/group_providers.dart';
+import '../features/billing/purchase_screen.dart';
 import '../features/profile/delete_account_screen.dart';
 import '../features/profile/profile_edit_screen.dart';
 import '../features/profile/profile_screen.dart';
@@ -38,6 +39,7 @@ abstract final class AppRoutes {
   static const profileEmail = '/profile/email';
   static const profileSessions = '/profile/sessions';
   static const profileDelete = '/profile/delete';
+  static const profileBilling = '/profile/billing';
   static const splash = '/splash';
   static const login = '/login';
   static const signup = '/signup';
@@ -243,6 +245,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
                   fullScreen('security', const SecurityScreen()),
                   fullScreen('email', const EmailSetupScreen(changing: true)),
                   fullScreen('sessions', const SessionsScreen()),
+                  fullScreen('billing', const PurchaseScreen()),
                   fullScreen('delete', const DeleteAccountScreen()),
                 ],
               ),

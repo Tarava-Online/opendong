@@ -2,13 +2,13 @@
 # Build signed release APKs for Dongino. Used locally and by .github/workflows/release.yml.
 #
 #   tool/build_release.sh --key-properties <file> --env-file <dart-define json>
-#                         [--flavor foss|play|all] [--out <dir>]
+#                         [--flavor foss|play|bazaar|all] [--out <dir>]
 #
 #   --key-properties  key.properties with storeFile (absolute), storePassword, keyAlias,
 #                     keyPassword (see tool/make_release_key.sh)
 #   --env-file        JSON passed to --dart-define-from-file; must contain an https
 #                     API_BASE_URL
-#   --flavor          foss, play or all (default: all)
+#   --flavor          foss, play, bazaar or all (default: all = foss and play)
 #   --out             output directory (default: <repo>/dist)
 #
 # Writes <out>/dongino-<version>-<flavor>.apk and <out>/SHA256SUMS. Fails when a signing
@@ -49,9 +49,9 @@ ENV_FILE="$(abs_path "$ENV_FILE")"
 [ -f "$ENV_FILE" ] || die "env file not found: $ENV_FILE"
 
 case "$FLAVOR" in
-  foss|play) FLAVORS=("$FLAVOR") ;;
-  all) FLAVORS=(foss play) ;;
-  *) die "--flavor must be foss, play or all" ;;
+  foss|play|bazaar) FLAVORS=("$FLAVOR") ;;
+  all) FLAVORS=(foss play) ;; # bazaar is built on request only (ADR-0011)
+  *) die "--flavor must be foss, play, bazaar or all" ;;
 esac
 
 command -v jq >/dev/null 2>&1 || die "jq not found on PATH"
@@ -110,7 +110,10 @@ mkdir -p "$OUT"
 APKS=()
 for flavor in "${FLAVORS[@]}"; do
   printf '==> building %s release\n' "$flavor"
-  (cd "$ROOT/app" && flutter build apk --release --flavor "$flavor" --dart-define-from-file="$ENV_FILE")
+  # Only the bazaar build turns the purchase screen on.
+  billing=()
+  [ "$flavor" = bazaar ] && billing=(--dart-define=BILLING=bazaar)
+  (cd "$ROOT/app" && flutter build apk --release --flavor "$flavor" ${billing[@]+"${billing[@]}"} --dart-define-from-file="$ENV_FILE")
   built="$ROOT/app/build/app/outputs/flutter-apk/app-$flavor-release.apk"
   [ -f "$built" ] || die "expected APK not found: $built"
   name="dongino-$version-$flavor.apk"
