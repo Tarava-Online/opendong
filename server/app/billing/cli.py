@@ -80,8 +80,8 @@ _LIST_COLUMNS = (
     "SELECT id, kind, user_id, group_id, reason, granted_by, valid_until, revoked_at, created_at "
     "FROM entitlement_grants "
 )
-_LIST_ALL = text(_LIST_COLUMNS + "ORDER BY created_at, id")  # noqa: S608
-_LIST_IN_FORCE = text(  # noqa: S608
+_LIST_ALL = text(_LIST_COLUMNS + "ORDER BY created_at, id")  # noqa: S608  # nosemgrep: avoid-sqlalchemy-text
+_LIST_IN_FORCE = text(  # noqa: S608  # nosemgrep: avoid-sqlalchemy-text
     _LIST_COLUMNS
     + "WHERE revoked_at IS NULL AND (valid_until IS NULL OR valid_until > now()) "
     + "ORDER BY created_at, id"
