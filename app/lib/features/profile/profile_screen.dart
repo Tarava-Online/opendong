@@ -15,6 +15,7 @@ import '../events/event_widgets.dart';
 import 'avatar_section.dart';
 import 'notification_section.dart';
 import 'platform_services.dart';
+import 'privacy_link.dart';
 import 'profile_widgets.dart';
 
 /// Suggested name of the export file, e.g. `dongino-export-2026-11-25.json`.
@@ -148,6 +149,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                                 context.push(AppRoutes.profileBilling),
                           ),
                         ],
+                        const Divider(height: 1),
+                        const PrivacyLinkTile(),
                         const Divider(height: 1),
                         _MenuTile(
                           icon: AppIcons.download,

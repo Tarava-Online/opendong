@@ -14,6 +14,12 @@ abstract final class AppConfig {
 
   static bool get isServerConfigured => apiBaseUrl.isNotEmpty;
 
+  /// The public privacy policy. Opened in the external browser from the
+  /// profile menu and the purchase screen (Cafe Bazaar requires it to be
+  /// reachable); it is a plain link to our own page, never a payment link.
+  static const String privacyPolicyUrl =
+      'https://dongino.tarava.online/privacy/';
+
   static const String _rawBilling = String.fromEnvironment('BILLING');
 
   /// True only in the `bazaar` flavor (`--dart-define=BILLING=bazaar`): the

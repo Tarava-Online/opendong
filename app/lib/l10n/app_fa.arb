@@ -826,6 +826,10 @@
   "chatPrivacy9": "تا وقتی از برنامه خارج نشده‌اید یا نشست شما پایان نیافته است، یک نسخه‌ی رمزشده از پیام‌ها روی گوشی شما می‌ماند.",
   "chatPrivacyClose": "متوجه شدم",
 
+  "privacyPolicy": "سیاست حریم خصوصی",
+  "@privacyPolicy": {"description": "Link to the public privacy policy page; opens in the external browser"},
+  "privacyPolicyOpenFailed": "باز کردن صفحه ممکن نشد. مرورگری روی گوشی نصب نیست؟",
+  "@privacyPolicyOpenFailed": {"description": "Snackbar when no browser took the privacy policy link"},
   "billingMenu": "امکانات ویژه",
   "@billingMenu": {"description": "Profile menu entry: paid modules (chat, shared media)"},
   "billingTitle": "امکانات ویژه",

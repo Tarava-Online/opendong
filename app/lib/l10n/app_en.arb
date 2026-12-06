@@ -747,6 +747,10 @@
   "chatPrivacy9": "An encrypted copy of the messages stays on your phone until you log out or the session ends.",
   "chatPrivacyClose": "Got it",
 
+  "privacyPolicy": "Privacy policy",
+  "@privacyPolicy": {"description": "Link to the public privacy policy page; opens in the external browser"},
+  "privacyPolicyOpenFailed": "The page could not be opened. Is there a browser on this phone?",
+  "@privacyPolicyOpenFailed": {"description": "Snackbar when no browser took the privacy policy link"},
   "billingMenu": "Paid features",
   "billingTitle": "Paid features",
   "billingIntro": "Costs, accounts and events are always free. The event chat and uploading shared files and photos are bought through Cafe Bazaar.",

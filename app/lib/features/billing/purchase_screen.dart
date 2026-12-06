@@ -12,6 +12,7 @@ import '../../l10n/gen/app_localizations.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
 import '../auth/auth_error_text.dart';
+import '../profile/privacy_link.dart';
 
 /// The paid modules (ADR-0011): what each one gives, what the store charges
 /// (the store's own text, nothing hard-coded) and the way to buy it. There is
@@ -48,6 +49,8 @@ class _PurchaseScreenState extends ConsumerState<PurchaseScreen> {
           SizedBox(height: tokens.spaceLg),
           _PhaseBanner(state: purchase, onRetry: controller.retry),
           ..._catalog(context, purchase, entitlements, controller),
+          SizedBox(height: tokens.spaceLg),
+          const PrivacyLinkButton(),
         ],
       ),
     );
