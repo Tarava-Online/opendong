@@ -18,6 +18,7 @@ import ipaddress
 import logging
 import math
 import secrets
+import time
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -56,6 +57,10 @@ PURCHASE_PER_IP = (60, 3600)
 # Bazaar is asked about at most this many due purchases per refresh call.
 MAX_REFRESH_ROWS = 5
 RETRY_AFTER_SECONDS = 60
+# How long a process keeps the answer of billing_enforced() for the flag the billing routes
+# report (/billing/products, /billing/entitlements). The SQL gate of the chat does not use this
+# cache: it reads the row on every call, so a flip counts there at once.
+ENFORCED_TTL_SECONDS = 5.0
 _SECONDS_PER_DAY = 86400
 
 # SQLSTATEs the billing functions raise (migration 0019).
@@ -80,6 +85,7 @@ _REFRESH = text(
     "CAST(:state AS text), NULL, CAST(:seen AS timestamptz))"
 )
 _NOW = text("SELECT now()")
+_ENFORCED = text("SELECT billing_enforced()")
 _ACTIVE = text("SELECT entitlement_active(:u, :kind)")
 _LIST = text("SELECT id, sku, kind, valid_until, state FROM billing_purchase_list(:u)")
 
@@ -174,6 +180,12 @@ class BillingService:
         self.client = client
         # The server-wide hourly cap on calls to Bazaar, in the Redis of the rate limiter.
         self.cap = BazaarCallCap(auth.limiter.redis, settings.bazaar_calls_per_hour)
+        # The switch (billing_enforced(), migration 0020) as last read, and when. It saves a query
+        # per request for the flag the routes report: a flip with the owner CLI shows there within
+        # ENFORCED_TTL_SECONDS (the SQL gate does not use it). Tests set the TTL to 0.
+        self.enforced_ttl = ENFORCED_TTL_SECONDS
+        self._enforced: bool | None = None
+        self._enforced_at = 0.0
 
     # ------------------------------------------------------------------ setup
     @property
@@ -199,11 +211,26 @@ class BillingService:
         if self.client is not None:
             await self.client.aclose()
 
+    async def enforced(self, session: AsyncSession | None = None) -> bool:
+        """Whether the server acts on entitlements: the row of ``billing_config`` through
+        ``billing_enforced()``, never a setting. ``session`` (the caller's open session) is used
+        for the query when given, else a short transaction of its own."""
+        now = time.monotonic()
+        if self._enforced is not None and now - self._enforced_at < self.enforced_ttl:
+            return self._enforced
+        if session is not None:
+            value = (await session.execute(_ENFORCED)).scalar_one()
+        else:
+            async with self.auth.sm() as s, s.begin():
+                value = (await s.execute(_ENFORCED)).scalar_one()
+        self._enforced, self._enforced_at = bool(value), now
+        return self._enforced
+
     # ------------------------------------------------------------------ products
-    def products(self) -> dict[str, Any]:
+    async def products(self) -> dict[str, Any]:
         return {
             "configured": self.configured,
-            "enforced": self.settings.entitlement_enforced,
+            "enforced": await self.enforced(),
             "products": [
                 {"sku": info.sku, "kind": info.kind.value, "period_days": info.days}
                 for info in all_skus()
@@ -221,10 +248,11 @@ class BillingService:
                 for kind in EntitlementKind
             }
             rows = (await s.execute(_LIST, {"u": uid})).mappings().all()
+            enforced = await self.enforced(s)
         chat = self._view(EntitlementKind.CHAT, active, rows, now)
         media = self._view(EntitlementKind.MEDIA, active, rows, now)
         return {
-            "enforced": self.settings.entitlement_enforced,
+            "enforced": enforced,
             "chat": {"active": chat["active"], "source": chat["source"]},
             "media": media,
         }
@@ -264,12 +292,13 @@ class BillingService:
         kind: EntitlementKind | str,
         subject: uuid.UUID | None = None,
     ) -> bool:
-        """Whether ``subject`` holds an active ``kind`` entitlement, for the chat gating (B3).
+        """Whether ``subject`` holds an active ``kind`` entitlement (any group grant counts).
 
-        Returns True without touching the database when ``ENTITLEMENT_ENFORCED`` is off (a
-        self-hosted fork never meets a paywall); otherwise the SQL function
-        ``entitlement_active`` answers, which counts purchases and grants (a group grant also
-        covers people who join the group later).
+        The chat gating itself is in SQL (``chat_gate_reason``, migration 0020) and does not call
+        this; it is for other callers that need the plain answer. Returns True when enforcement
+        is off in the database (``billing_enforced()``: a self-hosted fork never meets a
+        paywall); otherwise the SQL function ``entitlement_active`` answers, which counts
+        purchases and grants (a group grant also covers people who join the group later).
 
         ``session_or_user`` is either the caller's open session (its transaction is used, so the
         answer is consistent with the caller's other reads; ``subject`` defaults to the session's
@@ -278,7 +307,8 @@ class BillingService:
         ``ValueError`` for an unknown ``kind``.
         """
         kind = EntitlementKind(kind)
-        if not self.settings.entitlement_enforced:
+        session = session_or_user if isinstance(session_or_user, AsyncSession) else None
+        if not await self.enforced(session):
             return True
         query = text("SELECT entitlement_active(COALESCE(:subject, app_current_user_id()), :kind)")
         if isinstance(session_or_user, AsyncSession):

@@ -28,8 +28,8 @@ as ``opendong_owner`` with no session user and reads all three tables, inserts g
   application role has no function that touches it.
 
 ``entitlement_active(user, kind)`` answers for **any** user id (a member's session asks about the
-event organizer). It reveals one boolean and nothing else. The enforcement switch
-(``ENTITLEMENT_ENFORCED``) is not in SQL.
+event organizer). It reveals one boolean and nothing else. The enforcement switch is not in this
+migration (``0020_chat_gating`` adds ``billing_config`` and ``billing_enforced()``).
 
 Every other function takes the user as an argument and refuses (SQLSTATE 42501) unless it equals
 ``app_current_user_id()`` (an unset or empty ``app.user_id`` is NULL there, since 0001, and

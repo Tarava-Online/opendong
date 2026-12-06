@@ -25,6 +25,7 @@ from app.billing.bazaar import (
 from app.billing.setup import check_billing
 from app.main import create_app
 from app.settings import Settings
+from tests.conftest import DbEnv, set_enforcement
 
 API_TOKEN = "api-token-SECRET-1234"
 PURCHASE = "purchase-token-SECRET-5678"
@@ -420,7 +421,7 @@ def test_settings_defaults(clean_env: None) -> None:
     assert s.bazaar_package_name == "io.github.opendong.dongino"
     assert s.bazaar_base_url == "https://pardakht.cafebazaar.ir/devapi/v2/api"
     assert s.bazaar_api_token_file is None
-    assert s.entitlement_enforced is False
+    assert not hasattr(s, "entitlement_enforced")  # the switch is in the database
     assert s.billing_delete_enabled is False
     assert s.bazaar_use_active_subscriptions is False
     assert s.bazaar_calls_per_hour == 300
@@ -437,7 +438,6 @@ def test_settings_from_environment(
     token_file.write_text(f"{API_TOKEN}\n")
     monkeypatch.setenv("OPENDONG_DATABASE_URL", "postgresql+asyncpg://u:p@127.0.0.1:1/x")
     monkeypatch.setenv("OPENDONG_BAZAAR_API_TOKEN_FILE", str(token_file))
-    monkeypatch.setenv("OPENDONG_ENTITLEMENT_ENFORCED", "true")
     monkeypatch.setenv("OPENDONG_BILLING_DELETE_ENABLED", "1")
     monkeypatch.setenv("OPENDONG_BAZAAR_USE_ACTIVE_SUBSCRIPTIONS", "true")
     monkeypatch.setenv("OPENDONG_BAZAAR_PACKAGE_NAME", "com.example.app")
@@ -446,7 +446,7 @@ def test_settings_from_environment(
     token = s.read_bazaar_token()
     assert token is not None and token.get_secret_value() == API_TOKEN
     assert API_TOKEN not in repr(s)
-    assert s.entitlement_enforced and s.billing_delete_enabled and s.bazaar_use_active_subscriptions
+    assert s.billing_delete_enabled and s.bazaar_use_active_subscriptions
     assert s.bazaar_package_name == "com.example.app"
 
 
@@ -485,16 +485,54 @@ def test_startup_refuses_enforcement_without_billing(
     for token_file in (None, tmp_path / "absent"):
         caplog.clear()
         with pytest.raises(StartupConfigError), caplog.at_level(logging.ERROR):
-            check_billing(settings_for(entitlement_enforced=True, bazaar_api_token_file=token_file))
+            check_billing(settings_for(bazaar_api_token_file=token_file), enforced=True)
         assert any(r.levelno == logging.ERROR for r in caplog.records)
 
 
 def test_startup_allows_the_normal_states(clean_env: None, tmp_path: Path) -> None:
-    check_billing(settings_for())  # self-hosted: nothing configured, nothing enforced
+    # Self-hosted: nothing configured, nothing enforced.
+    check_billing(settings_for(), enforced=False)
     token_file = tmp_path / "t"
     token_file.write_text(API_TOKEN)
-    check_billing(settings_for(bazaar_api_token_file=token_file))
-    check_billing(settings_for(bazaar_api_token_file=token_file, entitlement_enforced=True))
+    check_billing(settings_for(bazaar_api_token_file=token_file), enforced=False)
+    check_billing(settings_for(bazaar_api_token_file=token_file), enforced=True)
+
+
+@pytest.mark.parametrize("value", ["true", "1", "TRUE", " yes ", "on"])
+def test_the_retired_variable_set_to_true_with_the_database_off_refuses_to_start(
+    clean_env: None, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, value: str
+) -> None:
+    """OPENDONG_ENTITLEMENT_ENFORCED was the first switch and has no effect any more. An operator
+    who still sets it to true expects enforcement: with the database off the server must not
+    start and run unenforced. The message names the fix and holds no secret."""
+    monkeypatch.setenv("OPENDONG_ENTITLEMENT_ENFORCED", value)
+    with pytest.raises(StartupConfigError) as caught, caplog.at_level(logging.WARNING):
+        check_billing(settings_for(), enforced=False)
+    message = error_text(caught.value)
+    assert "enforce on" in message and "OPENDONG_ENTITLEMENT_ENFORCED" in message
+    assert any(r.levelno == logging.ERROR for r in caplog.records)
+
+
+@pytest.mark.parametrize(
+    ("value", "enforced"),
+    [("true", True), ("false", False), ("0", False), ("", False), ("off", False)],
+)
+def test_the_retired_variable_is_only_reported_when_it_asks_for_nothing_or_is_satisfied(
+    clean_env: None,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
+    value: str,
+    enforced: bool,
+) -> None:
+    """Database on, or a value that is not true: the start passes and the operator is told why
+    the variable does nothing."""
+    monkeypatch.setenv("OPENDONG_ENTITLEMENT_ENFORCED", value)
+    token_file = tmp_path / "t"
+    token_file.write_text(API_TOKEN)
+    with caplog.at_level(logging.WARNING):
+        check_billing(settings_for(bazaar_api_token_file=token_file), enforced=enforced)
+    assert any("no longer used" in r.getMessage() for r in caplog.records)
 
 
 def test_startup_refuses_a_bad_token_file_without_echoing_it(
@@ -503,7 +541,7 @@ def test_startup_refuses_a_bad_token_file_without_echoing_it(
     token_file = tmp_path / "t"
     token_file.write_text("two words\nSECRET")
     with pytest.raises(StartupConfigError) as caught, caplog.at_level(logging.DEBUG):
-        check_billing(settings_for(bazaar_api_token_file=token_file))
+        check_billing(settings_for(bazaar_api_token_file=token_file), enforced=False)
     assert "SECRET" not in error_text(caught.value) + caplog.text
 
 
@@ -512,16 +550,34 @@ def test_startup_refuses_plain_http_base_url_outside_debug(clean_env: None, tmp_
     token_file.write_text(API_TOKEN)
     with pytest.raises(StartupConfigError):
         check_billing(
-            settings_for(bazaar_api_token_file=token_file, bazaar_base_url="http://x.test")
+            settings_for(bazaar_api_token_file=token_file, bazaar_base_url="http://x.test"),
+            enforced=False,
         )
     check_billing(
-        settings_for(bazaar_api_token_file=token_file, bazaar_base_url="http://x.test", debug=True)
+        settings_for(bazaar_api_token_file=token_file, bazaar_base_url="http://x.test", debug=True),
+        enforced=False,
     )
 
 
-async def test_app_lifespan_refuses_to_start(clean_env: None) -> None:
-    """The check is wired into the application: no database is reached before it fails."""
-    app = create_app(settings_for(entitlement_enforced=True))
-    with pytest.raises(StartupConfigError):
+async def test_app_lifespan_refuses_to_start(clean_env: None, db_env: DbEnv) -> None:
+    """The check is wired into the application: the database says enforced, no token file."""
+    await set_enforcement(db_env.admin_url, True)
+    try:
+        app = create_app(Settings(database_url=db_env.app_url))  # type: ignore[arg-type]
+        with pytest.raises(StartupConfigError):
+            async with app.router.lifespan_context(app):
+                pytest.fail("the app must not start")
+    finally:
+        await set_enforcement(db_env.admin_url, False)
+
+
+async def test_app_lifespan_refuses_to_start_when_the_switch_cannot_be_read(
+    clean_env: None, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A server that cannot tell whether it must enforce does not guess. Nothing of the
+    connection (host, user, password) reaches the error or the log."""
+    app = create_app(settings_for())  # nothing listens on 127.0.0.1:1
+    with pytest.raises(StartupConfigError) as caught, caplog.at_level(logging.DEBUG):
         async with app.router.lifespan_context(app):
             pytest.fail("the app must not start")
+    assert "127.0.0.1" not in error_text(caught.value) + caplog.text

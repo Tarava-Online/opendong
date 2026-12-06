@@ -16,7 +16,7 @@ from app.auth import routes as auth_routes
 from app.auth.setup import build_auth
 from app.billing import routes as billing_routes
 from app.billing.service import BillingService
-from app.billing.setup import check_billing
+from app.billing.setup import check_billing, read_enforced
 from app.chat import routes as chat_routes
 from app.chat.gateway import ChatGateway
 from app.chat.redis_publisher import RedisChatPublisher
@@ -88,7 +88,7 @@ def create_app(
         gateway = None
         billing = None
         try:
-            check_billing(settings)
+            check_billing(settings, await read_enforced(sessionmaker))
             app.state.auth, created_redis = build_auth(
                 settings,
                 sessionmaker,

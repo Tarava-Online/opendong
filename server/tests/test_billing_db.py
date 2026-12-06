@@ -30,6 +30,8 @@ APP_FUNCTIONS = {
     "billing_purchase_list": "uuid",
     "billing_purchase_due": "uuid",
     "billing_purchase_refresh": "uuid, uuid, timestamptz, text, timestamptz, timestamptz",
+    # Migration 0020: the switch (the application reads it, only the owner writes it).
+    "billing_enforced": "",
 }
 NOT_FOR_APP = {
     "billing_assert_caller": "uuid, boolean",
@@ -71,7 +73,8 @@ async def clean_billing(db_env: DbEnv):
     yield
     await wipe(
         db_env.admin_url,
-        "TRUNCATE billing_intents, billing_purchase_tokens, billing_purchases, entitlement_grants",
+        "TRUNCATE event_chat_unlocks, billing_intents, billing_purchase_tokens, "
+        "billing_purchases, entitlement_grants",
     )
 
 

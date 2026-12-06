@@ -11,6 +11,10 @@ from tests.conftest import INVITE_KEY, S3_SETTINGS, DbEnv, new_ed25519_pem
 CLOSED_PORT_URL = "postgresql://u:p@127.0.0.1:1/db"
 
 
+async def _enforced_off(_sessionmaker: object) -> bool:
+    return False
+
+
 def client_for(database_url: str, **kwargs: object) -> httpx.AsyncClient:
     app = create_app(Settings(database_url=database_url, **kwargs))
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost")
@@ -33,9 +37,10 @@ async def test_healthz_headers_and_no_docs() -> None:
             assert (await client.get(path)).status_code == 404
 
 
-def test_security_headers_on_unhandled_500() -> None:
+def test_security_headers_on_unhandled_500(monkeypatch: pytest.MonkeyPatch) -> None:
     # TestClient runs the lifespan, which validates the auth settings (the Redis client connects
-    # lazily and is never used here).
+    # lazily and is never used here). The database is a closed port: the switch read is stubbed.
+    monkeypatch.setattr("app.main.read_enforced", _enforced_off)
     app = create_app(
         Settings(
             database_url=CLOSED_PORT_URL,

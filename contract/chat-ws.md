@@ -153,6 +153,25 @@ dropped silently; else it sets the key and publishes. Typing is never stored els
 - Besides that, each published change carries its audience, computed after the commit, and is
   delivered only to sockets of users in it. Typing and read frames are delivered only while the
   last access check of that subscription succeeded.
+- The same check refreshes `can_post` and `read_only_reason` of every subscription (they are in
+  each `ping` entry), so a conversation that gets unlocked, locked again or whose member buys chat
+  changes within 30 seconds, with no frame of its own.
+
+### `read_only_reason`
+
+`ack` of `sub` and each `ping` entry carry `read_only_reason`: null while `can_post` is true, else
+why it is false. Priority: `draft` and `cancelled` (the event), then `locked`, then `not_paid`.
+
+| Value | Meaning | Who sees it |
+| --- | --- | --- |
+| `draft`, `cancelled` | the event is not open for posts | everyone who can read |
+| `locked` | the conversation is not unlocked (ADR-0011): the organizer holds no chat entitlement and no earlier unlock stands | everyone, the organizer too; the app words it by who is looking |
+| `not_paid` | the conversation is unlocked but this member holds no chat entitlement of their own | the member |
+
+`locked` and `not_paid` appear only on a server that enforces entitlements (default off; the
+switch is in its database). The set may grow: **a client must treat a reason it does not know as
+read-only**, never as an error. A send or a `typing` frame in a read-only conversation is refused
+with `chat_read_only` whatever the reason.
 
 ## 7. Publishing (server)
 

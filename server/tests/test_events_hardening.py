@@ -1040,8 +1040,11 @@ async def test_every_function_searches_the_temporary_schema_last(db_env: DbEnv) 
     # triggers; 0016 adds 9 definer functions (8 of them for the app and a trigger function);
     # 0017 adds a definer function for the app and an invoker trigger; 0018 adds 28 definer
     # functions (16 of them for the app: 15 of the module and chat_access); 0019 adds 13 definer
-    # functions (7 of them for the app, the sweep and refresh helpers and a trigger).
-    assert len(rows) == 97 + 28 + 13
+    # functions (7 of them for the app, the sweep and refresh helpers and a trigger); 0020 adds 8
+    # definer functions (2 of them for the app; 4 helpers and the 2 trigger functions that store
+    # the unlock for the owner) and an invoker trigger function (the truncate guard), and
+    # replaces chat_access and chat_audience.
+    assert len(rows) == 97 + 28 + 13 + 8 + 1
 
 
 async def test_a_temporary_type_runs_no_code_as_the_owner(

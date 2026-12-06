@@ -48,9 +48,21 @@ An **entitlement** belongs to an account and has a kind, `chat` or `media`, and 
 `bazaar` or `grant`. `chat` does not expire. `media` is active while `now < valid_until`. The
 function `entitlement_active(account, kind)` answers from the purchases and the grants.
 
-`ENTITLEMENT_ENFORCED` (server setting, default **off**) turns the checks on. It is on only on
+The **enforcement switch** turns the checks on. It is a row of the database (`billing_config`,
+default **off**), read by the function `billing_enforced()` and changed only by the operator with
+the owner command `python -m app.billing.cli enforce on|off|status` (refused while billing is not
+configured; no restart). The SQL gate reads the row on every call, so a flip counts at once for
+every process; only the `enforced` flag that `/billing/products`, `/billing/entitlements` and the
+Python helper report is cached in the process for 5 seconds. It is not an
+environment variable or a session setting: those fail open (a missing or lost value means "off")
+and cannot be the lock, and the application role has no privilege on the table. Nobody can empty
+the table either: a `BEFORE TRUNCATE` trigger on `billing_config` and on `event_chat_unlocks`
+raises, and the owner has no DELETE policy. It is on only on
 the pilot. With it off, every check passes, so a self-hosted fork never meets a paywall that
-points at our Bazaar products.
+points at our Bazaar products. A server whose database says "on" and has no Bazaar token file
+refuses to start. (The first draft had a setting `ENTITLEMENT_ENFORCED`; it has no effect now,
+and a server that finds it set to a true value while the database says off **refuses to start**,
+telling the operator to run `enforce on` first: an operator who still sets it expects enforcement.)
 
 ### Purchase flow
 
@@ -143,7 +155,9 @@ ADR-0010 `can_read` and `can_post` stay as they are, plus two conditions when en
 
 - The conversation is **unlocked** when its event's organizer holds an active `chat`
   entitlement at the time of the first check, and the unlock is then **stored** on the
-  conversation (who unlocked it, by which purchase or grant). It stays unlocked when the
+  conversation (who unlocked it, by which purchase or grant): at the first post, or at the
+  moment the organizer role moves to someone else or the organizer leaves the group, whichever
+  comes first, so a change before any post cannot lose it. It stays unlocked when the
   organizer role moves to someone else. Only the refund of that purchase, or the revoke of that
   grant, locks it again. An unlocked conversation can be read by everyone who could read it
   before.
@@ -159,6 +173,64 @@ ADR-0010 `can_read` and `can_post` stay as they are, plus two conditions when en
 
 A locked conversation answers like a read-only one with reason `locked`. The app tells the
 organizer how to unlock it and tells the others that the organizer has not unlocked the chat.
+
+How it is built (DONG-106, migration `0020_chat_gating`):
+
+- **One copy of the rule, in SQL.** `chat_gate_reason(event, user)` answers null (the right is not
+  stopped by money), `locked` or `not_paid`. `chat_access` (`can_post`, `read_only_reason`) and
+  `chat_audience` (`can_post` of each member) both call it, and the module's functions call
+  `chat_access`, so the state, the member list, every write and the realtime view agree. The
+  member list is the exception that keeps **who has paid private**: `chat_audience` takes only
+  the event status and the `locked` state into account, never `not_paid`, so in an unlocked
+  conversation every member of the list has the same `can_post`. A member's own `not_paid` is in
+  their own `chat_access` (the state, the write refusal), and nowhere else. The
+  Python code only reads the answers. `can_read`, `can_moderate` and visibility are untouched.
+  Reasons by priority: `draft`/`cancelled`, then `locked`, then `not_paid`; `can_post` is false for
+  all of them and a write answers 403 `chat_read_only`. Clients must treat a reason they do not
+  know as read-only (`read_only_reason` was already a free string in the 0.8.0 clients).
+- **Unlocked** = a valid stored unlock exists, **or** the event's current organizer holds a
+  chat entitlement now. The second branch keeps reading consistent before any write stored the
+  row: `chat_access` is a read-only function and never writes. The row (`event_chat_unlocks`: the
+  event, who unlocked, by which purchase or grant) is stored by one function,
+  `chat_unlock_store(event, user)` (the user's purchase, else a grant of theirs or of the group
+  that covers them; no row when they hold none; a valid row is kept, an invalid one replaced),
+  from three places: `chat_unlock_event`, which the send path calls in its own transaction
+  before the post is checked (the user is the organizer); a `BEFORE UPDATE OF
+  organizer_person_id` trigger on `events` (the **outgoing** organizer); and a `BEFORE UPDATE OF
+  left_at, kind` trigger on `group_people` for a member who stops being an active member (every
+  event of theirs that is not cancelled). The triggers write nothing with enforcement off, never
+  raise, and take no lock on the account row, so they can neither block the change nor deadlock
+  with an account deletion (which holds that row first). No new route.
+- **When a stored unlock is valid.** While its source is: a purchase is valid while its state is
+  `active` (not `refunded`); a grant while it is not revoked and not expired. The organizer
+  leaving, being replaced or losing the role changes nothing. **The deletion of the account that
+  holds the source also ends it** (decided in DONG-106; the owner may overturn it): the deletion
+  releases the account's purchases and grants (0019 deletes the rows so the person can bind the
+  token to a new account), and the unlock's keys cascade with them, so the deletion never fails
+  and never leaves a conversation unlocked by a purchase that no longer exists. Otherwise one
+  purchase could unlock the conversations of an account, be released, and unlock those of a
+  second account. The conversation locks again until a member's next post finds an organizer who
+  holds an entitlement; reading never stops. The alternative, keeping the unlock for good after the
+  deletion, needs the unlock to hold its own record of the purchase and is a decision for the
+  owner.
+- **A member may post** when the member holds an own active `chat` entitlement, or is the
+  account that unlocked this conversation (so an organizer who unlocked it with a group grant
+  does not lose the right by leaving the group). Another organizer who did not unlock it needs an
+  own entitlement like anyone.
+- **Group grants** count for the chat only for the events of their own group: a grant of group A
+  gives nothing in an event of group B (`entitlement_active_in(user, kind, group)`).
+  `entitlement_active` itself is unchanged: the billing views still count a group grant
+  everywhere. Confirmed by the owner on 2026-12-06.
+- **Moderators.** A moderator (the organizer or a group admin) who holds no entitlement in a
+  `locked` or `not_paid` conversation can delete messages but cannot pin, edit or react: the same
+  as in a `draft` or `cancelled` conversation, where `can_post` is false and those writes need
+  it. `can_moderate` is unchanged.
+- The event guest exception (DONG-113) will be added in `chat_gate_reason` only.
+- **Downgrade.** The downgrade of `0020_chat_gating` drops the triggers, the tables and the
+  functions and puts the bodies of `0018_chat` back. The unlock rows that outlived a change of
+  organizer cannot be rebuilt (a new upgrade stores an unlock only from the organizer of the
+  moment), so a downgrade followed by an upgrade re-locks those conversations until their
+  organizer holds an entitlement.
 
 ### Media rules
 
@@ -195,7 +267,9 @@ operator must not sell grants: content sold to users goes through Bazaar.
 ### Data model (names provisional, one migration, number taken at merge time)
 
 `billing_intents`, `billing_purchases` (account, sku, kind, token, linked token, valid_until,
-state, checked_at), `entitlement_grants`, and the function `entitlement_active()`. All tables are
+state, checked_at), `entitlement_grants`, and the function `entitlement_active()` (migration
+`0019_billing`); then `billing_config` (the switch) and `event_chat_unlocks` with the functions
+of "Chat rules" (migration `0020_chat_gating`). All tables are
 owned by `opendong_owner` with row level security; the application role reads its own rows only
 through `SECURITY DEFINER` functions. The checklist of global section 2.3 applies: the empty
 tenant guard with `NULLIF`, table-level `SELECT` for the owning role, verification as

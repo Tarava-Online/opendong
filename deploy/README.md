@@ -227,11 +227,37 @@ option. Run it hourly from cron, under `flock` so a slow run is never started tw
 A run with nothing due makes no Bazaar call. Run `migrate` first: the sweep functions are part of
 migration `0019_billing`.
 
-### Rolling out migration 0019
+### The entitlement switch (chat gating)
+
+Whether the server acts on entitlements (a conversation must be unlocked by its organizer's chat
+purchase, and a member must hold chat to post: ADR-0011, "Chat rules") is **not** an environment
+variable. It is one row of the database (`billing_config`, migration `0020_chat_gating`), default
+**off**, which only the schema owner can change, with the same service as the sweep (it has the
+owner URL and the token file):
+
+```sh
+docker compose --profile billing run --rm billing-sweep python -m app.billing.cli enforce status
+docker compose --profile billing run --rm billing-sweep python -m app.billing.cli enforce on
+docker compose --profile billing run --rm billing-sweep python -m app.billing.cli enforce off
+```
+
+`enforce on` is refused (exit `2`, nothing changed) while `secrets/bazaar_api_token` is empty: a
+server whose database says "on" and has no token refuses to start. The database gate reads the
+flag on every call, so the flip counts at once, with no restart; only the `enforced` flag that
+`/billing/products` and `/billing/entitlements` report is cached for five seconds in each API
+process. An old `OPENDONG_ENTITLEMENT_ENFORCED` in the environment has no effect any more; the
+API logs a warning if it is still set, and **refuses to start** if it is set to a true value
+while the database says off (run `enforce on` first, then unset it). Turn it on only on
+the pilot, after the apps that sell chat are out. Turning it off again makes every conversation
+postable as before (the stored unlocks stay and apply again the next time it is on).
+
+### Rolling out migrations 0019 and 0020
 
 Migration `0019_billing` is not released yet and is edited in place; a database that already ran
 an earlier draft of it must be downgraded (it refuses while a purchase or a grant exists) and
-upgraded again. Order:
+upgraded again. `0020_chat_gating` only adds two tables and five functions and replaces two
+functions of `0018_chat` (`chat_access`, `chat_audience`); with the switch off (its default) they
+answer exactly as before, so it is safe to apply before the code that uses it. Order:
 
 1. `./set-secret.sh placeholders`, then `docker compose config -q` (and again with
    `--profile billing config -q`): both must print nothing. A missing secret file shows up here
