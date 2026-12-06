@@ -6,6 +6,7 @@ The tests that look at the database while Bazaar is being called use the system 
 have a transaction open (``xact_start`` not null), because the writing functions lock the user's
 row and would stall a token refresh or a profile edit."""
 
+import asyncio
 import hashlib
 import logging
 import uuid
@@ -19,7 +20,7 @@ from app.billing.bazaar import BazaarClient
 from app.billing.service import MAX_REFRESH_ROWS
 from app.db import user_session
 from tests.billing_helpers import API_TOKEN, FakeBazaar, Shop, later
-from tests.conftest import DbEnv, wipe
+from tests.conftest import DbEnv, set_enforcement, wipe
 from tests.groups_helpers import error
 
 OPEN_TRANSACTIONS = (
@@ -35,19 +36,25 @@ async def clean_billing(db_env: DbEnv):
     yield
     await wipe(
         db_env.admin_url,
-        "TRUNCATE billing_intents, billing_purchase_tokens, billing_purchases, entitlement_grants",
+        "TRUNCATE event_chat_unlocks, billing_intents, billing_purchase_tokens, "
+        "billing_purchases, entitlement_grants",
     )
 
 
 @pytest.fixture
-async def make_shop(make_api, tmp_path):
-    async def factory(*, configured: bool = True, **settings) -> Shop:
+async def make_shop(make_api, tmp_path, db_env: DbEnv):
+    async def factory(*, configured: bool = True, enforced: bool = False, **settings) -> Shop:
+        """``enforced`` flips the switch of the database (the owner CLI does the same row)
+        before the app starts; make_api puts it back to off for the next test."""
         bazaar = FakeBazaar()
         if configured:
             token_file = tmp_path / "bazaar-api-token"
             token_file.write_text(API_TOKEN)
             settings["bazaar_api_token_file"] = token_file
+        if enforced:
+            await set_enforcement(db_env.admin_url, True)
         api = await make_api(**settings)
+        api.app.state.billing.enforced_ttl = 0  # a flip shows at once
         shop = Shop(api, bazaar)
         shop.created_lazily = api.app.state.billing.client is None
         if configured:
@@ -1275,7 +1282,7 @@ async def test_an_ended_subscription_reports_when_it_ended(shop: Shop) -> None:
 
 
 async def test_the_flag_changes_only_the_report_not_the_state(make_shop) -> None:
-    shop = await make_shop(entitlement_enforced=True)
+    shop = await make_shop(enforced=True)
     alice = await shop.user()
     assert (await alice.get("/v1/billing/products")).json()["enforced"] is True
     assert (await shop.entitlements(alice))["enforced"] is True
@@ -1283,6 +1290,19 @@ async def test_the_flag_changes_only_the_report_not_the_state(make_shop) -> None
     body = await shop.entitlements(alice)
     assert body["enforced"] is True
     assert body["chat"]["active"] is True
+
+
+async def test_a_flip_of_the_switch_shows_without_a_restart(shop: Shop, db_env: DbEnv) -> None:
+    """The cache keeps the answer for ``enforced_ttl`` seconds and no longer."""
+    alice = await shop.user()
+    shop.billing.enforced_ttl = 0.3
+    assert (await alice.get("/v1/billing/products")).json()["enforced"] is False
+    await set_enforcement(db_env.admin_url, True)
+    await asyncio.sleep(0.5)
+    assert (await alice.get("/v1/billing/products")).json()["enforced"] is True
+    await set_enforcement(db_env.admin_url, False)
+    await asyncio.sleep(0.5)
+    assert (await alice.get("/v1/billing/products")).json()["enforced"] is False
 
 
 async def test_entitlement_active_for_passes_every_check_when_not_enforced(shop: Shop) -> None:
@@ -1300,7 +1320,7 @@ async def test_entitlement_active_for_passes_every_check_when_not_enforced(shop:
 
 
 async def test_entitlement_active_for_answers_from_the_database_when_enforced(make_shop) -> None:
-    shop = await make_shop(entitlement_enforced=True)
+    shop = await make_shop(enforced=True)
     alice, bob = await shop.user(), await shop.user()
     service = shop.billing
     alice_id, bob_id = uuid.UUID(alice.id), uuid.UUID(bob.id)

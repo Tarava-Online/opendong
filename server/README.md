@@ -293,15 +293,15 @@ HTTP API of the `chat` tag of the contract and the realtime gateway of
 
 ## Paid modules (Cafe Bazaar)
 
-Design: [ADR-0011](../docs/adr/0011-paid-modules-bazaar.md); migration `0019_billing`; code in
+Design: [ADR-0011](../docs/adr/0011-paid-modules-bazaar.md); migrations `0019_billing` and
+`0020_chat_gating`; code in
 `app/billing`. Routes (tag `billing`): `GET /v1/billing/products`, `GET /v1/billing/entitlements`,
 `POST /v1/billing/intents`, `POST /v1/billing/purchases`, `POST /v1/billing/refresh`.
 
 - Settings (all optional; a fork without them sells nothing and checks nothing):
   `OPENDONG_BAZAAR_API_TOKEN_FILE` (file with the per-app Bazaar token; billing is "configured"
   only when it exists and is not empty), `OPENDONG_BAZAAR_PACKAGE_NAME`,
-  `OPENDONG_BAZAAR_BASE_URL`, `OPENDONG_ENTITLEMENT_ENFORCED` (default off; the server then
-  refuses to start without the token file), `OPENDONG_BAZAAR_USE_ACTIVE_SUBSCRIPTIONS` (default
+  `OPENDONG_BAZAAR_BASE_URL`, `OPENDONG_BAZAAR_USE_ACTIVE_SUBSCRIPTIONS` (default
   off; fallback for a restore with a renewal token, unverified, see the ADR),
   `OPENDONG_BAZAAR_CALLS_PER_HOUR` (default 300: the most calls to Bazaar per hour for the whole
   server, one Redis counter shared by the purchase and refresh routes and the sweep; past it the
@@ -326,6 +326,34 @@ Design: [ADR-0011](../docs/adr/0011-paid-modules-bazaar.md); migration `0019_bil
   address (an IPv6 address counts as its /64 network), counted before any Bazaar call on both
   paths. A refund is noticed when the app
   refreshes and by the hourly sweep below.
+
+### Chat gating and the entitlement switch (DONG-106)
+
+Migration `0020_chat_gating`; ADR-0011, "Chat rules". With the switch **on**, the conversation of
+an event is *unlocked* when the organizer holds an active `chat` entitlement at the first check,
+the unlock is stored (`event_chat_unlocks`) and stays when the organizer changes or leaves; a
+refund of the unlocking purchase, the revoke or expiry of the unlocking grant, or the deletion of
+the account that holds it (the deletion releases its purchases) locks it again. A member posts
+only with an own active `chat` entitlement. Otherwise `can_post` is false and `read_only_reason`
+is `locked` (conversation not unlocked) or `not_paid` (unlocked, the member holds none); `draft`
+and `cancelled` come first. Reading, `can_moderate` and visibility do not change. A group grant
+counts only for the events of its own group.
+
+- **The rule is in SQL, once**: `chat_gate_reason(event, user)`, called by `chat_access`,
+  `chat_audience` and so by every function of the chat module. The Python code only calls
+  `chat_unlock_event` (in the transaction of a send, before `chat_send`) to store the unlock.
+- **The switch is a database row** (`billing_config`, default off; read by `billing_enforced()`),
+  not a setting: no environment variable or session setting can change it, and the application
+  role cannot write it. The owner flips it:
+
+  ```sh
+  python -m app.billing.cli enforce status|on|off
+  ```
+
+  `on` is refused when billing is not configured here (no token file); a server whose database
+  says "on" and has no token file refuses to start. A flip reaches every API process within about
+  five seconds (`ENFORCED_TTL_SECONDS`), with no restart. With it off, everything answers as
+  before the migration.
 
 ### Refund sweep (operator command, run hourly)
 

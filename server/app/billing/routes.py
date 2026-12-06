@@ -31,7 +31,7 @@ Ip = Annotated[str, Depends(request_ip)]
 @router.get("/products", operation_id="billingProducts", response_model=ProductsOut)
 async def products(svc: Service, ctx: Auth) -> dict:
     """The products this server sells, with no prices: the app reads them from Bazaar."""
-    return svc.products()
+    return await svc.products()
 
 
 @router.get("/entitlements", operation_id="billingEntitlements", response_model=EntitlementsOut)

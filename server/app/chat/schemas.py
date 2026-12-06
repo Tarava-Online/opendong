@@ -124,7 +124,9 @@ class ChatStateOut(BaseModel):
     unread: int
     can_post: bool
     can_moderate: bool
-    read_only_reason: Literal["draft", "cancelled"] | None
+    # ADR-0011 adds ``locked`` and ``not_paid``. A client must treat a value it does not know as
+    # read-only (the 0.8.0 clients already read the field as a free string).
+    read_only_reason: Literal["draft", "cancelled", "locked", "not_paid"] | None
     pin: ChatPinOut | None
     reaction_set: Literal[1] = 1
 

@@ -3087,7 +3087,8 @@ paths:
       description: |
         The app reads the prices from Bazaar at run time (ADR-0011). `configured` is false when
         the server has no Bazaar API token: nothing can be bought. `enforced` tells whether the
-        server acts on entitlements at all (`ENTITLEMENT_ENFORCED`).
+        server acts on entitlements at all: a switch in the server's database that only the
+        operator flips (default off), no setting.
       security: [{ bearerAuth: [] }]
       responses:
         "200":
@@ -4363,8 +4364,16 @@ components:
         can_post: { type: boolean }
         can_moderate: { type: boolean }
         read_only_reason:
+          description: |
+            Why `can_post` is false for a caller who can read, or null. Priority: `draft` and
+            `cancelled` (the event), then `locked`, then `not_paid`. `locked` and `not_paid` appear only
+            on a server that enforces entitlements (ADR-0011): `locked` says the conversation was not
+            unlocked (its organizer holds no chat entitlement and no earlier unlock stands; the same value
+            for the organizer and for everyone else, the app words it by who is looking); `not_paid` says
+            it is unlocked but the caller holds no chat entitlement of their own. The set may grow:
+            a client must treat a reason it does not know as read-only, not as an error.
           oneOf:
-            - { type: string, enum: [draft, cancelled] }
+            - { type: string, enum: [draft, cancelled, locked, not_paid] }
             - { type: "null" }
         pin:
           description: Null when nothing is pinned or the caller hid the pinned message.

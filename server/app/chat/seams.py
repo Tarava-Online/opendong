@@ -30,6 +30,12 @@ class ChatAccess(Protocol):
 
     async def can_moderate(self, session: Any, subject_id: uuid.UUID) -> bool: ...
 
+    async def before_post(self, session: Any, subject_id: uuid.UUID) -> None:
+        """Called in the transaction of a send, before the database function that checks the
+        posting right. The host may store a state that the right depends on (the event kind
+        stores the chat unlock). It must not decide anything: the database function does."""
+        ...
+
 
 class ChatIdentity(Protocol):
     async def authenticate(self, request: Request) -> ChatCaller:

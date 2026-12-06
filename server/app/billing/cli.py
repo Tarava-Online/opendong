@@ -4,6 +4,17 @@
     revoke <grant-id>
     list [--all]
     sweep [--limit N] [--dry-run]
+    enforce status|on|off
+
+**enforce** shows or flips the switch that makes the server act on entitlements (ADR-0011, "Chat
+rules"). The switch is the one row of the table ``billing_config`` (default off), which the
+server reads through ``billing_enforced()``: a flip shows in every server process within about
+five seconds, with no restart, and no setting or environment variable can override it.
+``enforce on`` is refused (exit 2, nothing changed) unless billing is configured in this
+environment (``OPENDONG_BAZAAR_API_TOKEN_FILE`` names a non-empty file): a server whose database
+says "on" and has no token file refuses to start. It prints what it did (the new and the old
+state), never a token, a path or the connection URL. ``enforce status`` prints the state, the
+time of the last change and who made it.
 
 It connects as ``opendong_owner`` with ``OPENDONG_MIGRATION_DATABASE_URL`` (the variable that
 Alembic uses; ``OPENDONG_MIGRATION_DATABASE_URL_FILE`` names a secret file with it), never over
@@ -113,6 +124,10 @@ def _parser() -> argparse.ArgumentParser:
     sweep.add_argument(
         "--dry-run", action="store_true", help="ask Bazaar but write nothing to the database"
     )
+    enforce = commands.add_parser(
+        "enforce", help="show or flip the entitlement switch of the database (default off)"
+    )
+    enforce.add_argument("action", choices=["status", "on", "off"])
     return parser
 
 
@@ -236,7 +251,61 @@ async def _list(conn: AsyncConnection, args: argparse.Namespace, out: TextIO) ->
         print("\t".join(_line(c) for c in cells), file=out)
 
 
-_COMMANDS = {"grant": _grant, "revoke": _revoke, "list": _list}
+def _billing_settings(url: str) -> Settings:
+    """The server settings as the environment has them. The database URL is only there because
+    ``Settings`` needs one; it is not used. ``CliError`` when they are not valid."""
+    try:
+        return Settings(database_url=SecretStr(url))
+    except ValueError:  # pydantic's message can quote a value
+        raise CliError("the server settings are not valid (OPENDONG_* variables)") from None
+
+
+_ENFORCE_ROW = text(
+    "SELECT enforced, changed_at, changed_by FROM billing_config WHERE singleton FOR UPDATE"
+)
+_ENFORCE_SET = text(
+    "UPDATE billing_config SET enforced = :on, changed_at = now(), changed_by = :by "
+    "WHERE singleton"
+)
+
+
+async def _enforce(conn: AsyncConnection, args: argparse.Namespace, out: TextIO) -> None:
+    """``enforce status|on|off``: the switch of ADR-0011 is a row of ``billing_config`` (the
+    server reads it through ``billing_enforced()``; a flip shows in every process within a few
+    seconds, no restart). ``on`` is refused unless billing is configured here (the token file
+    named by ``OPENDONG_BAZAAR_API_TOKEN_FILE``): the server refuses to start in that state.
+    Prints what it did; never a token, a path or the database URL."""
+    row = (await conn.execute(_ENFORCE_ROW)).mappings().first()
+    if row is None:
+        raise CliError("billing_config has no row: is migration 0020_chat_gating applied?")
+    before = bool(row["enforced"])
+    if args.action == "status":
+        configured = _billing_settings(args.database_url).billing_configured
+        print(
+            f"enforcement: {'on' if before else 'off'}; billing configured here: "
+            f"{'yes' if configured else 'no'}; last change {row['changed_at'].isoformat()} "
+            f"by {_line(row['changed_by'])}",
+            file=out,
+        )
+        return
+    wanted = args.action == "on"
+    if wanted and not _billing_settings(args.database_url).billing_configured:
+        raise CliError(
+            "billing is not configured: OPENDONG_BAZAAR_API_TOKEN_FILE must name a non-empty "
+            "file, or the server would refuse to start; enforcement was not changed"
+        )
+    if wanted == before:
+        print(f"enforcement is already {'on' if before else 'off'}; nothing changed", file=out)
+        return
+    await conn.execute(_ENFORCE_SET, {"on": wanted, "by": _operator()})
+    print(
+        f"enforcement is now {'on' if wanted else 'off'} (was {'on' if before else 'off'}); "
+        "servers pick it up within a few seconds",
+        file=out,
+    )
+
+
+_COMMANDS = {"grant": _grant, "revoke": _revoke, "list": _list, "enforce": _enforce}
 
 _SWEEP_DUE = text("SELECT id, user_id, sku, kind, token, checked_at FROM billing_sweep_due(:limit)")
 # ``seen`` is the checked_at that _SWEEP_DUE returned: the row is written only if it is unchanged.
@@ -266,10 +335,7 @@ def _bazaar_from_settings(url: str) -> tuple[BazaarClient, BazaarCallCap]:
     """The Bazaar client of the server settings and the server-wide cap on calls (the same Redis
     counter as the API); ``CliError`` when billing or Redis is not set up. The database URL is
     only there because ``Settings`` needs one; it is not used."""
-    try:
-        settings = Settings(database_url=SecretStr(url))
-    except ValueError:  # pydantic's message can quote a value
-        raise CliError("the server settings are not valid (OPENDONG_* variables)") from None
+    settings = _billing_settings(url)
     if not settings.billing_configured:
         raise CliError(
             "billing is not configured: OPENDONG_BAZAAR_API_TOKEN_FILE must name a non-empty file"
@@ -374,6 +440,7 @@ async def execute(
     if not url:
         print(f"error: {URL_VARIABLE} is not set", file=err)
         return EXIT_INPUT
+    args.database_url = url  # for the commands that read the server settings (enforce)
     try:
         engine = make_engine(url, pooled=False)
     except (SQLAlchemyError, ValueError, ImportError) as exc:

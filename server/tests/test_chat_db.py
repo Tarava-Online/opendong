@@ -53,8 +53,13 @@ APP_FUNCTIONS = {
     "chat_react": "text, uuid, uuid, text, boolean",
     "chat_pin": "text, uuid, uuid",
     "chat_mark_read": "text, uuid, bigint",
+    # Migration 0020: stores the unlock of an event's conversation (the send path calls it).
+    "chat_unlock_event": "uuid",
 }
 NOT_FOR_APP = {
+    # Migration 0020: the one copy of the money rule and the validity of a stored unlock.
+    "chat_gate_reason": "uuid, uuid",
+    "chat_unlock_valid": "uuid",
     "chat_user_can_read": "text, uuid, uuid",
     "chat_audience": "text, uuid",
     "chat_user_name": "uuid",

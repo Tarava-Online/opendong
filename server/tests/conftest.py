@@ -78,6 +78,13 @@ async def _setup_roles(admin_url: str, owner_pw: str, app_pw: str) -> None:
 
 
 RESET_STATEMENTS = [
+    # 0020_chat_gating (its tables hold keys to the tables of 0018 and 0019, so they go first).
+    "DROP TABLE IF EXISTS event_chat_unlocks, billing_config CASCADE",
+    "DROP FUNCTION IF EXISTS chat_unlock_event(uuid)",
+    "DROP FUNCTION IF EXISTS chat_gate_reason(uuid, uuid)",
+    "DROP FUNCTION IF EXISTS chat_unlock_valid(uuid)",
+    "DROP FUNCTION IF EXISTS entitlement_active_in(uuid, text, uuid)",
+    "DROP FUNCTION IF EXISTS billing_enforced()",
     # 0019_billing; the trigger on users goes with its function.
     "DROP FUNCTION IF EXISTS billing_user_deleted() CASCADE",
     "DROP TABLE IF EXISTS billing_intents, billing_purchase_tokens, billing_purchases, "
@@ -264,6 +271,15 @@ RESET_STATEMENTS = [
 ]
 
 
+ENFORCEMENT_OFF = "UPDATE billing_config SET enforced = false"
+ENFORCEMENT_ON = "UPDATE billing_config SET enforced = true"
+
+
+async def set_enforcement(admin_url: str, on: bool) -> None:
+    """Flips the switch of ADR-0011 as the superuser (the operator's command does the same row)."""
+    await _admin_run(admin_url, [ENFORCEMENT_ON if on else ENFORCEMENT_OFF])
+
+
 def alembic_config(owner_url: str) -> Config:
     cfg = Config(str(SERVER_DIR / "alembic.ini"))
     cfg.set_main_option("script_location", str(SERVER_DIR / "migrations"))
@@ -338,14 +354,15 @@ def no_receipts(db_env: DbEnv) -> None:
     """For tests that downgrade: 0009 refuses while a receipt exists, 0010 while the ledger
     has a row, 0011 while the fund has one, 0012 while there is a debt and 0015 while a
     transfer has a receipt, 0017 while an event has a cover, 0018 while a chat message exists,
-    0019 while a purchase exists, and earlier tests leave some."""
+    0019 while a purchase exists, and earlier tests leave some. 0020 refuses nothing; its
+    unlock rows are cleared here because they hold keys to the purchases."""
     asyncio.run(
         wipe(
             db_env.admin_url,
             "TRUNCATE expense_receipts, event_guest_dues, ledger_lines, ledger_entries, "
             "ledger_transfers, fund_custodian_offers, ledger_debts, transfer_receipts, "
-            "event_covers, billing_intents, billing_purchase_tokens, billing_purchases, "
-            "entitlement_grants, "
+            "event_covers, event_chat_unlocks, billing_intents, billing_purchase_tokens, "
+            "billing_purchases, entitlement_grants, "
             "chat_former_senders, chat_reads, chat_hidden, chat_reactions, "
             "chat_mentions, chat_messages, chat_conversations",
         )
@@ -550,6 +567,8 @@ async def make_api(db_env: DbEnv, jwt_pem: str):
         db_env.admin_url,
         "TRUNCATE refresh_tokens, sessions, users, pending_object_deletes CASCADE",
     )
+    # The switch of ADR-0011 is a row of the shared database: every test starts with it off.
+    await _admin_run(db_env.admin_url, [ENFORCEMENT_OFF])
     opened: list = []
 
     async def factory(
@@ -599,6 +618,7 @@ async def make_api(db_env: DbEnv, jwt_pem: str):
         await client.aclose()
         await lifespan.__aexit__(None, None, None)
         await redis.aclose()
+    await _admin_run(db_env.admin_url, [ENFORCEMENT_OFF])
 
 
 @pytest.fixture

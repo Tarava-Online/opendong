@@ -226,6 +226,8 @@ class ChatService:
         async with self._open(caller, group_id, kind, subject_id, SEND_LIMIT) as s:
             stored = clean_body(body.body)
             mentions = map_mentions(body.body, _mentions(body.mentions))
+            # Before the posting right is checked, in this transaction (ADR-0011).
+            await self.access[kind].before_post(s, subject_id)
             row = (
                 await s.execute(
                     _SEND,

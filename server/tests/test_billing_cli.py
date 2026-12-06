@@ -30,7 +30,8 @@ async def clean_billing(db_env: DbEnv):
     yield
     await wipe(
         db_env.admin_url,
-        "TRUNCATE billing_intents, billing_purchase_tokens, billing_purchases, entitlement_grants",
+        "TRUNCATE event_chat_unlocks, billing_intents, billing_purchase_tokens, "
+        "billing_purchases, entitlement_grants",
     )
 
 
@@ -964,3 +965,113 @@ async def test_a_sweep_answer_that_is_stale_is_not_written(
     assert (code, out) == (0, "sweep: due=1 checked=1 refunded=0 failed=0\n")
     _, until, _ = await stored(db_env, "m1")
     assert until - datetime.now(UTC) > timedelta(days=29)
+
+
+# ---------------------------------------------------------------- enforce (the switch, DONG-106)
+async def switch(db_env: DbEnv) -> bool:
+    ((value,),) = await admin_query(db_env.admin_url, "SELECT billing_enforced()")
+    return value
+
+
+@pytest.fixture
+def token_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    path = tmp_path / "bazaar-token"
+    path.write_text(API_TOKEN)
+    monkeypatch.setenv("OPENDONG_BAZAAR_API_TOKEN_FILE", str(path))
+    return path
+
+
+@pytest.fixture(autouse=True)
+async def switch_off(db_env: DbEnv):
+    """The switch is a row of the shared database: every test of this file leaves it off."""
+    yield
+    await admin_query(
+        db_env.admin_url, "UPDATE billing_config SET enforced = false, changed_by = 'migration'"
+    )
+
+
+async def test_enforce_is_off_by_default_and_status_says_so(
+    db_env: DbEnv, token_file: Path, operator: str
+) -> None:
+    code, out, err = await run(db_env, "enforce", "status")
+    assert (code, err) == (0, "")
+    assert out.startswith("enforcement: off; billing configured here: yes; last change ")
+    assert "by migration" in out
+    assert await switch(db_env) is False
+
+
+async def test_enforce_on_and_off_flip_the_row_and_say_what_they_did(
+    db_env: DbEnv, token_file: Path, operator: str
+) -> None:
+    code, out, err = await run(db_env, "enforce", "on")
+    assert (code, err) == (0, "")
+    assert out.startswith("enforcement is now on (was off)")
+    assert await switch(db_env) is True
+    rows = await admin_query(db_env.admin_url, "SELECT changed_by FROM billing_config")
+    assert rows == [(operator,)]
+    code, out, _ = await run(db_env, "enforce", "status")
+    assert out.startswith("enforcement: on; billing configured here: yes;")
+    assert f"by {operator}" in out
+    assert await run(db_env, "enforce", "on") == (
+        0,
+        "enforcement is already on; nothing changed\n",
+        "",
+    )
+    code, out, err = await run(db_env, "enforce", "off")
+    assert (code, err) == (0, "")
+    assert out.startswith("enforcement is now off (was on)")
+    assert await switch(db_env) is False
+
+
+async def test_enforce_on_is_refused_without_billing_and_changes_nothing(
+    db_env: DbEnv, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    for value in (None, str(tmp_path / "absent"), ""):
+        if value is None:
+            monkeypatch.delenv("OPENDONG_BAZAAR_API_TOKEN_FILE", raising=False)
+        else:
+            monkeypatch.setenv("OPENDONG_BAZAAR_API_TOKEN_FILE", value)
+        code, out, err = await run(db_env, "enforce", "on")
+        assert (code, out) == (2, "")
+        assert "billing is not configured" in err and "enforcement was not changed" in err
+        assert await switch(db_env) is False
+    empty = tmp_path / "empty"
+    empty.write_text("")
+    monkeypatch.setenv("OPENDONG_BAZAAR_API_TOKEN_FILE", str(empty))
+    assert (await run(db_env, "enforce", "on"))[0] == 2
+    assert await switch(db_env) is False
+
+
+async def test_enforce_off_and_status_need_no_token_file(
+    db_env: DbEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("OPENDONG_BAZAAR_API_TOKEN_FILE", raising=False)
+    await admin_query(db_env.admin_url, "UPDATE billing_config SET enforced = true")
+    code, out, _ = await run(db_env, "enforce", "status")
+    assert (code, out.startswith("enforcement: on; billing configured here: no;")) == (0, True)
+    assert (await run(db_env, "enforce", "off"))[0] == 0
+    assert await switch(db_env) is False
+
+
+async def test_enforce_never_prints_a_secret(db_env: DbEnv, token_file: Path) -> None:
+    for action in ("on", "status", "off"):
+        code, out, err = await run(db_env, "enforce", action)
+        assert code == 0
+        for secret in (API_TOKEN, str(token_file), db_env.owner_url):
+            assert secret not in out + err
+    assert (await run(db_env, "enforce", "maybe"))[0] == 2  # argparse refuses it
+
+
+async def test_enforce_refuses_when_the_switch_row_is_missing(db_env: DbEnv) -> None:
+    """The owner cannot delete the row (no DELETE policy); the superuser can. The command does
+    not guess: no row is a wrong state, exit 2."""
+    await admin_query(db_env.admin_url, "DELETE FROM billing_config")
+    try:
+        code, out, err = await run(db_env, "enforce", "status")
+        assert (code, out) == (2, "")
+        assert "billing_config has no row" in err
+    finally:
+        await admin_query(
+            db_env.admin_url,
+            "INSERT INTO billing_config (singleton, enforced) VALUES (true, false)",
+        )

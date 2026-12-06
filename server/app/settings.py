@@ -83,9 +83,10 @@ class Settings(BaseSettings):
     bazaar_package_name: str = "io.github.opendong.dongino"
     bazaar_api_token_file: Path | None = None
     bazaar_base_url: str = "https://pardakht.cafebazaar.ir/devapi/v2/api"
-    # Off: every entitlement check passes (a self-hosted fork never meets a paywall). Refused at
-    # startup unless billing is configured (app.billing.setup).
-    entitlement_enforced: bool = False
+    # Whether the server acts on entitlements is NOT a setting: it is the row of the database
+    # table billing_config, read through billing_enforced() and changed with the owner CLI
+    # (python -m app.billing.cli enforce on|off|status; migration 0020). A per-process setting
+    # fails open and could differ between processes.
     # The irreversible day-15 deletion of an ended media entitlement stays off until confirmed.
     billing_delete_enabled: bool = False
     # Use the active-subscriptions endpoint (documented by Bazaar with OAuth only).
