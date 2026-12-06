@@ -25,6 +25,23 @@ services:
       OPENDONG_DATABASE_URL_FILE: /run/secrets/migration_database_url
     secrets: [migration_database_url]
 
+  # The refund sweep (ADR-0011): asks Cafe Bazaar about the purchases that are due and records
+  # refunds, as the schema owner, then exits. A bounded scheduled check, not continuous polling:
+  # run it hourly from cron, `docker compose --profile billing run --rm billing-sweep`
+  # (deploy/README.md, "Refund sweep"). It needs secrets/bazaar_api_token, and Redis: the
+  # server-wide cap on calls to Bazaar is one counter shared with the API.
+  billing-sweep:
+    <<: *server
+    profiles: [billing]
+    restart: "no"
+    command: ["python", "-m", "app.billing.cli", "sweep"]
+    environment:
+      OPENDONG_MIGRATION_DATABASE_URL_FILE: /run/secrets/migration_database_url
+      OPENDONG_DATABASE_URL_FILE: /run/secrets/migration_database_url
+      OPENDONG_REDIS_URL_FILE: /run/secrets/redis_url
+      OPENDONG_BAZAAR_API_TOKEN_FILE: /run/secrets/bazaar_api_token
+    secrets: [migration_database_url, redis_url, bazaar_api_token]
+
   api:
     <<: *server
     # The image's default command. Client addresses come from X-Forwarded-For through
@@ -159,6 +176,11 @@ secrets:
   s3_access_key: { file: ./secrets/s3_access_key }
   s3_secret_key: { file: ./secrets/s3_secret_key }
   smtp_password: { file: ./secrets/smtp_password }
+  # The per-app Cafe Bazaar API token (./set-secret.sh bazaar_api_token). Only the `billing`
+  # profile uses it for now. Compose may refuse every service when a top-level secret's file is
+  # missing, so ./set-secret.sh creates an EMPTY placeholder here (an empty file means billing
+  # is not configured) and `docker compose config -q` must pass before an update.
+  bazaar_api_token: { file: ./secrets/bazaar_api_token }
 
 volumes:
   pgdata:

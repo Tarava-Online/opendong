@@ -291,6 +291,83 @@ HTTP API of the `chat` tag of the contract and the realtime gateway of
   data export has `chat_messages`.
 - The downgrade of `0018_chat` refuses while a message exists.
 
+## Paid modules (Cafe Bazaar)
+
+Design: [ADR-0011](../docs/adr/0011-paid-modules-bazaar.md); migration `0019_billing`; code in
+`app/billing`. Routes (tag `billing`): `GET /v1/billing/products`, `GET /v1/billing/entitlements`,
+`POST /v1/billing/intents`, `POST /v1/billing/purchases`, `POST /v1/billing/refresh`.
+
+- Settings (all optional; a fork without them sells nothing and checks nothing):
+  `OPENDONG_BAZAAR_API_TOKEN_FILE` (file with the per-app Bazaar token; billing is "configured"
+  only when it exists and is not empty), `OPENDONG_BAZAAR_PACKAGE_NAME`,
+  `OPENDONG_BAZAAR_BASE_URL`, `OPENDONG_ENTITLEMENT_ENFORCED` (default off; the server then
+  refuses to start without the token file), `OPENDONG_BAZAAR_USE_ACTIVE_SUBSCRIPTIONS` (default
+  off; fallback for a restore with a renewal token, unverified, see the ADR),
+  `OPENDONG_BAZAAR_CALLS_PER_HOUR` (default 300: the most calls to Bazaar per hour for the whole
+  server, one Redis counter shared by the purchase and refresh routes and the sweep; past it the
+  routes answer 503 `billing_unavailable` with `Retry-After: 300` and the sweep ends with
+  `stopped=cap`). The API token is never logged or returned.
+- `linkedSubscriptionToken` (first token or previous one) is **still to be verified with real
+  calls**. A subscription bound from the initial token (the status API answered) is stored with
+  no linked token, so the refresh asks Bazaar about that token; only a binding through the
+  active-subscriptions fallback stores the linked token and asks about it.
+- No database transaction is open while Bazaar is called: the writing functions lock the user's
+  row. A purchase is bound in three steps (look up the payload, ask Bazaar, bind), a refresh in
+  three (read what is due, ask Bazaar for at most 5 rows, write).
+- `payload` of `POST /v1/billing/purchases` is optional. A payload this account issued is the
+  normal path. With none, or one this account did not issue, the purchase is restored
+  automatically: a paid purchase that is bound to no account is bound to the account that asks
+  (owner decision 2026-12-05). Bazaar must confirm it is paid (a refunded one-time purchase is
+  422 `purchase_not_valid`; a subscription must end in the future), for the SKU sent, and no
+  other account may hold the token (409). So a deleted and re-created account gets its purchase
+  back without a grant. Two accounts that share one Bazaar account can claim each other's
+  unbound purchase; the grant command below settles disputes.
+- `POST /v1/billing/purchases` is limited to 20 per hour per account and 60 per hour per
+  address (an IPv6 address counts as its /64 network), counted before any Bazaar call on both
+  paths. A refund is noticed when the app
+  refreshes and by the hourly sweep below.
+
+### Refund sweep (operator command, run hourly)
+
+```sh
+python -m app.billing.cli sweep [--limit N] [--dry-run]
+```
+
+A bounded scheduled check, not continuous polling. It runs as the owner (same connection as the
+grant command) and needs the Bazaar token file (`OPENDONG_BAZAAR_API_TOKEN_FILE`) and the Redis
+URL (the call cap is shared with the API). It reads the
+purchases that are due, of every account, in one short transaction (a one-time purchase daily for
+its first 30 days and then every 30 days; a subscription by the rules of `/refresh`; at most
+`--limit` rows, default 200, at most 1000), then asks Bazaar about each one in turn (0.2 s
+apart, no transaction open) and writes each answer in its own short transaction. It stops at the
+first Bazaar outage, refusal of our API token or when the hourly call cap is reached. A row is
+written only if it was not renewed or refreshed meanwhile. `--dry-run` asks Bazaar and writes nothing. The
+output is one line, `sweep: due=N checked=N refunded=N failed=N` (plus `stopped=<reason>` when it
+ended early); never a token. Exit codes: `0` done, `1` the database failed or Bazaar was
+unavailable, refused our token or the cap was reached, `2` bad input, no token file or no
+Redis URL. `deploy/README.md` has the
+compose service and the cron line.
+
+### Grants (operator command)
+
+Run on the server, with the owner connection (`OPENDONG_MIGRATION_DATABASE_URL`, the variable
+that Alembic uses; or `OPENDONG_MIGRATION_DATABASE_URL_FILE` with a secret file). There is no
+HTTP route for it.
+
+```sh
+python -m app.billing.cli grant --kind chat|media (--phone <number> | --group-id <uuid>) \
+    --reason <text> [--until YYYY-MM-DD]
+python -m app.billing.cli revoke <grant-id>
+python -m app.billing.cli list [--all]
+```
+
+- The phone is read like at sign-up (`09121234567` and `+989121234567` are the same). A group
+  grant covers every active member, those who join later too. `--until` is the last day, through
+  its end (UTC). `granted_by` is `cli:<operating-system user>`.
+- Exit codes: `0` done, `2` wrong input (unknown phone or group, bad date, no such grant, no
+  database URL), `1` the database failed. The connection URL is never printed.
+- Do not sell grants: what users pay for goes through Bazaar.
+
 ## Run
 
 ```sh

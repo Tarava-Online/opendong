@@ -10,3 +10,7 @@ paths = ['''^app/third_party/sqlite3mc/''']
 [[allowlists]]
 description = "Fixed throwaway test key of the erasure test, not a credential"
 regexes = ['''00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff''']
+
+[[allowlists]]
+description = "Fake purchase tokens of the billing log test, not credentials"
+regexes = ['''SECRET-(chat-token-1|sub-token-2|linked-3|other-4)''']

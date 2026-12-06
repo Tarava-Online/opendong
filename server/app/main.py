@@ -14,6 +14,9 @@ from sqlalchemy import text
 
 from app.auth import routes as auth_routes
 from app.auth.setup import build_auth
+from app.billing import routes as billing_routes
+from app.billing.service import BillingService
+from app.billing.setup import check_billing
 from app.chat import routes as chat_routes
 from app.chat.gateway import ChatGateway
 from app.chat.redis_publisher import RedisChatPublisher
@@ -83,7 +86,9 @@ def create_app(
         sender = None
         sending = None
         gateway = None
+        billing = None
         try:
+            check_billing(settings)
             app.state.auth, created_redis = build_auth(
                 settings,
                 sessionmaker,
@@ -119,6 +124,8 @@ def create_app(
                 deletes,
                 decoder,
             )
+            # The Bazaar client is created on first use, and only when billing is configured.
+            billing = app.state.billing = BillingService(app.state.auth, settings)
             # Realtime: the publisher writes to the Redis of the API, the gateway of this process
             # reads it. Both share the identity, so access is the same as over HTTP.
             chat_redis = app.state.auth.limiter.redis
@@ -156,6 +163,8 @@ def create_app(
                 await sender.aclose()
             if gateway is not None:
                 await gateway.stop()
+            if billing is not None:
+                await billing.aclose()
             if created_redis is not None:
                 await created_redis.aclose()
             await engine.dispose()
@@ -179,6 +188,7 @@ def create_app(
     app.include_router(event_routes.router)
     app.include_router(expense_routes.router)
     app.include_router(ledger_routes.router)
+    app.include_router(billing_routes.router)
     app.include_router(chat_routes.router)
     app.include_router(chat_routes.ws_router)
 
