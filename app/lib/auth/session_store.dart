@@ -11,6 +11,9 @@ abstract interface class SecureKeyValueStore {
   Future<String?> read(String key);
   Future<void> write(String key, String value);
   Future<void> delete(String key);
+
+  /// The names of every stored entry (never their values).
+  Future<Set<String>> keyNames();
 }
 
 /// Android Keystore-backed storage (flutter_secure_storage).
@@ -30,6 +33,10 @@ class FlutterSecureKeyValueStore implements SecureKeyValueStore {
 
   @override
   Future<void> delete(String key) => _storage.delete(key: key);
+
+  @override
+  Future<Set<String>> keyNames() async =>
+      (await _storage.readAll()).keys.toSet();
 }
 
 /// Holds the session secrets.

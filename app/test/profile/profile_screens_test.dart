@@ -172,7 +172,9 @@ void main() {
       final fakes = ProfileFakes((r) => errorBody(500, 'x'));
       await openProfile(tester, fakes);
       await tapVisible(tester, find.text(_editTile));
-      containerOf(tester).read(authControllerProvider.notifier).sessionExpired();
+      unawaited(
+        containerOf(tester).read(authControllerProvider.notifier).sessionExpired(),
+      );
       await tester.pumpAndSettle();
       expect(find.text('ورود به دونگینو'), findsOneWidget);
       expect(secure, [true, false]);

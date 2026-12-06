@@ -98,6 +98,39 @@ flutter build apk --debug   --flavor play --dart-define-from-file=env.example.js
 flutter build apk --release --flavor foss --dart-define-from-file=env.dev.json
 ```
 
+## Event chat (phase 1: text, delete, realtime)
+
+Each event has a chat, opened from the «گفت‌وگو» tab of the event screen
+(`/events/:eventId/chat`). The client is the reusable package
+`packages/chat_kit` (ADR-0010); the app only supplies what the package asks for,
+in `lib/chat/`:
+
+| file | what it is |
+| --- | --- |
+| `chat_transport.dart` | `ChatTransport` on the app's Dio client (so the auth interceptor adds the bearer token and refreshes it). Every HTTP failure becomes a `ChatFailure`; no token or text is ever put in a URL |
+| `chat_socket.dart` | `wss://<api host>/v1/chat/ws` on the kit's `WebSocketChannelFactory`. The one-time ticket is requested over HTTPS and sent in the first frame |
+| `chat_auth.dart` | `ChatAuth`: user id, `sessionEnded`, `refresh()` through the interceptor |
+| `chat_providers.dart` | Riverpod: `chatSessionProvider` (one socket manager per signed-in session), `chatControllerProvider` (one `ChatController` per `ConversationRef(tenantId: groupId, kind: 'event', subjectId: eventId)`) |
+| `chat_strings.dart`, `chat_theme.dart` | `ChatStrings` from the ARB files (Persian first, Jalali dates) and a `ChatTheme` from the app's tokens, light and dark |
+
+The screen is `lib/features/chat/event_chat_screen.dart`.
+
+Seams:
+
+- **`chatStoreProvider`** is the one place that decides where messages and the
+  outbox are kept. Phase 1 returns `MemoryChatStore`: nothing is written to disk
+  and the queue does not survive a restart. The encrypted store (E8-5c) replaces
+  this provider only; call `store.conversationsWithOutbox()` at start-up there to
+  resume queued sends.
+- **`chatCacheEvictorProvider`** is a no-op until images (phase 2).
+- **`chatSocketFactoryProvider`** is what tests override.
+
+The session ends in three ways (logout, expiry or revocation, account
+deletion), all of which move `authControllerProvider` out of `signedIn`.
+`chatSessionProvider` watches that, so the socket is closed, the controllers are
+told the session is over and the store is wiped without changing those paths.
+The chat never logs or prints message text, names or drafts.
+
 ## Release signing
 
 Copy `android/key.properties.example` to `android/key.properties` (git-ignored) and fill

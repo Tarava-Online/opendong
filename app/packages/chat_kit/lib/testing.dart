@@ -237,6 +237,32 @@ void chatStoreContractTests(
       expect(r.replyTo!.excerpt, isNull);
     });
 
+    test('a live copy of a tombstoned id is dropped, whatever its rev',
+        () async {
+      // Known from a stored tombstone message.
+      await store.apply(
+          ref, ChatStoreBatch()..putMessages.add(_msg('q', 1, 3, tombstone: true)));
+      await store.apply(
+          ref,
+          ChatStoreBatch()
+            ..putMessages.add(_msg('q', 1, 9, body: _marker)));
+      var q = (await store.messages(ref, limit: 5)).single;
+      expect(q.isTombstone, isTrue);
+      expect(q.body, isNull);
+
+      // Known only from the id set (the delete arrived as an id).
+      await store.apply(ref, ChatStoreBatch()..addTombstoneIds.add('w'));
+      await store.apply(
+          ref,
+          ChatStoreBatch()
+            ..putMessages.add(_msg('w', 2, 4, body: _marker)));
+      final all = await store.messages(ref, limit: 5);
+      expect(all.map((m) => m.id), ['q']);
+      expect(await store.tombstoneIds(ref), {'q', 'w'});
+      q = (await reload(store).then((s) => s.messages(ref, limit: 5))).single;
+      expect(q.body, isNull);
+    });
+
     test('hiding removes the message, hides previews and the pin, and sticks',
         () async {
       final target = _msg('h', 1, 1, body: _marker);
