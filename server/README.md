@@ -351,9 +351,12 @@ counts only for the events of its own group.
   ```
 
   `on` is refused when billing is not configured here (no token file); a server whose database
-  says "on" and has no token file refuses to start. A flip reaches every API process within about
-  five seconds (`ENFORCED_TTL_SECONDS`), with no restart. With it off, everything answers as
-  before the migration.
+  says "on" and has no token file refuses to start; so does one whose database says "off" while
+  the retired `OPENDONG_ENTITLEMENT_ENFORCED` is set to a true value (run `enforce on` first,
+  then unset it). The SQL gate reads the row on every call, so a flip counts at once, with no
+  restart; only the `enforced` flag that `/billing/products`, `/billing/entitlements` and the
+  Python helper report is cached for five seconds in each process (`ENFORCED_TTL_SECONDS`). With
+  it off, everything answers as before the migration.
 
 ### Refund sweep (operator command, run hourly)
 

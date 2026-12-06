@@ -17,6 +17,9 @@ RETIRED_VARIABLE = f"{ENV_PREFIX}ENTITLEMENT_ENFORCED"
 
 _ENFORCED = text("SELECT billing_enforced()")
 
+# What the old variable could say "on" with (any other value counts as off).
+_TRUE_VALUES = frozenset({"1", "true", "yes", "on", "t", "y"})
+
 
 async def read_enforced(sessionmaker: async_sessionmaker[AsyncSession]) -> bool:
     """The switch as the database has it (``billing_enforced()``, migration 0020). Fails the
@@ -39,12 +42,25 @@ def check_billing(settings: Settings, enforced: bool) -> None:
     """Refuse to start when enforcement is on (``enforced``, from the database) but billing
     cannot work, or when the token file or base URL is unusable. No token file and enforcement
     off is the normal state of a self-hosted server."""
-    if os.environ.get(RETIRED_VARIABLE) is not None:
+    retired = os.environ.get(RETIRED_VARIABLE)
+    if retired is not None:
         logger.warning(
             "%s is set but no longer used: the switch is in the database "
             "(python -m app.billing.cli enforce on|off|status)",
             RETIRED_VARIABLE,
         )
+        # An operator who still sets the old variable to true expects enforcement. The database
+        # says off, so the server would run without it: refuse to start instead of failing open.
+        if retired.strip().lower() in _TRUE_VALUES and not enforced:
+            logger.error(
+                "%s asks for enforcement but the database switch is off; refusing to start",
+                RETIRED_VARIABLE,
+            )
+            raise StartupConfigError(
+                f"{RETIRED_VARIABLE} is set to a true value but it has no effect any more and "
+                "the database switch is off: run `python -m app.billing.cli enforce on` first "
+                f"(then unset {RETIRED_VARIABLE}), or unset it to run without enforcement"
+            )
     if not settings.billing_configured:
         if enforced:
             logger.error(

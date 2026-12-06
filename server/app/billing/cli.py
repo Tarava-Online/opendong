@@ -8,8 +8,10 @@
 
 **enforce** shows or flips the switch that makes the server act on entitlements (ADR-0011, "Chat
 rules"). The switch is the one row of the table ``billing_config`` (default off), which the
-server reads through ``billing_enforced()``: a flip shows in every server process within about
-five seconds, with no restart, and no setting or environment variable can override it.
+server reads through ``billing_enforced()``: the SQL gate reads the row on every call, so a flip
+counts at once and with no restart (only the ``enforced`` flag that ``/billing/products`` and
+``/billing/entitlements`` report is cached for five seconds in each process), and no setting or
+environment variable can override it.
 ``enforce on`` is refused (exit 2, nothing changed) unless billing is configured in this
 environment (``OPENDONG_BAZAAR_API_TOKEN_FILE`` names a non-empty file): a server whose database
 says "on" and has no token file refuses to start. It prints what it did (the new and the old
@@ -270,10 +272,11 @@ _ENFORCE_SET = text(
 
 async def _enforce(conn: AsyncConnection, args: argparse.Namespace, out: TextIO) -> None:
     """``enforce status|on|off``: the switch of ADR-0011 is a row of ``billing_config`` (the
-    server reads it through ``billing_enforced()``; a flip shows in every process within a few
-    seconds, no restart). ``on`` is refused unless billing is configured here (the token file
-    named by ``OPENDONG_BAZAAR_API_TOKEN_FILE``): the server refuses to start in that state.
-    Prints what it did; never a token, a path or the database URL."""
+    server reads it through ``billing_enforced()``; the SQL gate sees a flip at once, no restart;
+    only the flag the billing routes report is cached for a few seconds). ``on`` is refused
+    unless billing is configured here (the token file named by
+    ``OPENDONG_BAZAAR_API_TOKEN_FILE``): the server refuses to start in that state. Prints what
+    it did; never a token, a path or the database URL."""
     row = (await conn.execute(_ENFORCE_ROW)).mappings().first()
     if row is None:
         raise CliError("billing_config has no row: is migration 0020_chat_gating applied?")
@@ -299,7 +302,7 @@ async def _enforce(conn: AsyncConnection, args: argparse.Namespace, out: TextIO)
     await conn.execute(_ENFORCE_SET, {"on": wanted, "by": _operator()})
     print(
         f"enforcement is now {'on' if wanted else 'off'} (was {'on' if before else 'off'}); "
-        "servers pick it up within a few seconds",
+        "the database gate follows at once; the billing routes report it within a few seconds",
         file=out,
     )
 

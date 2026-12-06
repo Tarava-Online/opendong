@@ -242,9 +242,12 @@ docker compose --profile billing run --rm billing-sweep python -m app.billing.cl
 ```
 
 `enforce on` is refused (exit `2`, nothing changed) while `secrets/bazaar_api_token` is empty: a
-server whose database says "on" and has no token refuses to start. The flip reaches every API
-process within about five seconds, with no restart. An old `OPENDONG_ENTITLEMENT_ENFORCED` in the
-environment has no effect any more; the API logs a warning if it is still set. Turn it on only on
+server whose database says "on" and has no token refuses to start. The database gate reads the
+flag on every call, so the flip counts at once, with no restart; only the `enforced` flag that
+`/billing/products` and `/billing/entitlements` report is cached for five seconds in each API
+process. An old `OPENDONG_ENTITLEMENT_ENFORCED` in the environment has no effect any more; the
+API logs a warning if it is still set, and **refuses to start** if it is set to a true value
+while the database says off (run `enforce on` first, then unset it). Turn it on only on
 the pilot, after the apps that sell chat are out. Turning it off again makes every conversation
 postable as before (the stored unlocks stay and apply again the next time it is on).
 

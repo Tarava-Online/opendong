@@ -180,9 +180,38 @@ async def test_an_organizer_purchase_unlocks_and_the_first_post_stores_it(
     assert error(await chat.send(world.carol, "I have not paid")) == READ_ONLY
     await chat.say(world.alice, "hello")
     assert await unlock_row(db_env, chat) == (world.alice.id, purchase, None)
-    # The member list and the state agree.
+    # The member list says who may post into this conversation, not who has paid: Carol, who is
+    # not_paid, looks like Alice there. Her own state is the answer that holds for her.
     members = {m["user_id"]: m["can_post"] for m in (await chat.members(world.alice)).json()}
-    assert members == {world.alice.id: True, world.carol.id: False}
+    assert members == {world.alice.id: True, world.carol.id: True}
+
+
+async def test_the_member_list_does_not_show_who_has_paid(
+    world: World, enforced: None, db_env: DbEnv
+) -> None:
+    """``can_post`` of the list follows the status and the locked state only. In an unlocked
+    conversation a member who has paid and one who has not look the same; the difference is in
+    each member's own state. Locked: false for all."""
+    chat = await open_chat(world, ("alice", "carol", "dan"))
+    for user in (world.alice, world.carol):
+        members = (await chat.members(user)).json()
+        assert [m["can_post"] for m in members] == [False, False, False]  # locked
+    await buy_chat(db_env, world.alice)  # unlocks it
+    await buy_chat(db_env, world.dan)  # Dan has paid for himself, Carol has not
+    assert await seen(chat, world.dan) == (True, None)
+    assert await seen(chat, world.carol) == (False, "not_paid")
+    for user in (world.alice, world.carol, world.dan):
+        members = {m["user_id"]: m["can_post"] for m in (await chat.members(user)).json()}
+        assert members[world.carol.id] == members[world.dan.id] == members[world.alice.id] is True
+
+
+async def test_the_member_list_of_a_draft_or_cancelled_event_is_false_for_all(
+    world: World, enforced: None, db_env: DbEnv
+) -> None:
+    await buy_chat(db_env, world.alice)
+    cancelled = await open_chat(world, ("alice", "carol"), status="cancelled")
+    members = (await cancelled.members(world.alice)).json()
+    assert [m["can_post"] for m in members] == [False, False]
 
 
 async def test_a_member_with_an_own_purchase_posts(
@@ -246,20 +275,168 @@ async def test_the_stored_unlock_survives_the_organizer_being_replaced(
     await chat.say(world.alice, "still here")
 
 
-async def test_an_unlock_that_was_never_stored_follows_the_organizer(
-    world: World, enforced: None, db_env: DbEnv
-) -> None:
-    """Before a write stored it, "unlocked" is what the organizer holds now."""
-    chat = await open_chat(world, ("alice", "carol"))
-    await buy_chat(db_env, world.alice)
-    assert await seen(chat, world.carol) == (False, "not_paid")
+async def move_organizer(world: World, chat: Chat, to: str) -> None:
     r = await world.alice.call(
-        "PUT", world.url(chat.event, "/organizer"), {"organizer_person_id": world.pid["carol"]}
+        "PUT", world.url(chat.event, "/organizer"), {"organizer_person_id": world.pid[to]}
     )
     assert r.status_code == 204, r.text
-    assert await seen(chat, world.carol) == (False, "locked")  # nothing was stored
+
+
+# ---------------------------------------------------------------- stored at the change
+async def test_the_unlock_is_stored_when_the_role_moves_before_any_post(
+    world: World, enforced: None, db_env: DbEnv
+) -> None:
+    """The organizer bought the module and hands the role to a member who holds nothing, before
+    anyone posted: the unlock is stored by the change, so the conversation stays unlocked for
+    everyone (it used to lock, because nothing had been stored yet)."""
+    chat = await open_chat(world, ("alice", "carol", "dan"))
+    purchase = await buy_chat(db_env, world.alice)
+    assert await unlock_row(db_env, chat) is None  # nothing before the change
+    await move_organizer(world, chat, "carol")
+    assert await unlock_row(db_env, chat) == (world.alice.id, purchase, None)
+    assert await seen(chat, world.alice) == (True, None)
+    for user in (world.carol, world.dan):  # the new organizer holds nothing: a reader like Dan
+        assert await seen(chat, user) == (False, "not_paid")
+    members = {m["user_id"]: m["can_post"] for m in (await chat.members(world.dan)).json()}
+    assert set(members.values()) == {True}  # unlocked for everyone
+    await chat.say(world.alice, "still unlocked")
+    # The new organizer buys: the stored row is kept, and they post.
     await buy_chat(db_env, world.carol)
     assert await seen(chat, world.carol) == (True, None)
+    assert (await unlock_row(db_env, chat))[0] == world.alice.id
+
+
+async def test_a_grant_of_the_outgoing_organizer_is_stored_at_the_change(
+    world: World, enforced: None, db_env: DbEnv
+) -> None:
+    chat = await open_chat(world, ("alice", "carol"))
+    grant = await give(db_env, user=world.alice)
+    await move_organizer(world, chat, "carol")
+    assert await unlock_row(db_env, chat) == (world.alice.id, None, grant)
+    assert await seen(chat, world.carol) == (False, "not_paid")
+
+
+async def test_no_entitlement_at_the_change_stays_locked_and_stores_nothing(
+    world: World, enforced: None, db_env: DbEnv
+) -> None:
+    chat = await open_chat(world, ("alice", "carol"))
+    await move_organizer(world, chat, "carol")
+    assert await unlock_row(db_env, chat) is None
+    for user in (world.alice, world.carol):
+        assert await seen(chat, user) == (False, "locked")
+    # What the new organizer buys later unlocks it (and the first post stores it).
+    await buy_chat(db_env, world.carol)
+    assert await seen(chat, world.carol) == (True, None)
+    assert await seen(chat, world.alice) == (False, "not_paid")
+
+
+async def test_a_valid_row_is_kept_and_an_invalid_one_replaced_at_the_change(
+    world: World, enforced: None, db_env: DbEnv
+) -> None:
+    chat = await open_chat(world, ("alice", "carol", "dan"))
+    first = await buy_chat(db_env, world.alice)
+    await chat.say(world.alice, "unlocks it")
+    await buy_chat(db_env, world.alice)  # a second purchase does not replace a valid row
+    await move_organizer(world, chat, "carol")
+    assert await unlock_row(db_env, chat) == (world.alice.id, first, None)
+    # Refunded, and the organizer (Carol now) hands the role to Dan holding a purchase of their
+    # own: the change stores the outgoing organizer's entitlement, replacing the invalid row.
+    await admin_query(
+        db_env.admin_url,
+        "UPDATE billing_purchases SET state = 'refunded' WHERE id = :p",
+        p=first,
+    )
+    second = await buy_chat(db_env, world.carol)
+    r = await world.carol.call(
+        "PUT", world.url(chat.event, "/organizer"), {"organizer_person_id": world.pid["dan"]}
+    )
+    assert r.status_code == 204, r.text
+    assert await unlock_row(db_env, chat) == (world.carol.id, second, None)
+
+
+async def test_nothing_is_stored_at_the_change_when_enforcement_is_off(
+    world: World, db_env: DbEnv
+) -> None:
+    chat = await open_chat(world, ("alice", "carol"))
+    await buy_chat(db_env, world.alice)
+    await give(db_env, group=world.group["id"])
+    await move_organizer(world, chat, "carol")
+    assert (await world.carol.leave(world.group)).status_code in (200, 204)  # the new one leaves
+    assert await unlock_row(db_env, chat) is None
+    assert await admin_query(db_env.admin_url, "SELECT count(*) FROM event_chat_unlocks") == [(0,)]
+
+
+async def test_a_refund_after_the_move_locks_it_again(
+    world: World, enforced: None, db_env: DbEnv
+) -> None:
+    chat = await open_chat(world, ("alice", "carol"))
+    purchase = await buy_chat(db_env, world.alice)
+    await move_organizer(world, chat, "carol")
+    assert await seen(chat, world.alice) == (True, None)
+    await admin_query(
+        db_env.admin_url,
+        "UPDATE billing_purchases SET state = 'refunded' WHERE id = :p",
+        p=purchase,
+    )
+    for user in (world.alice, world.carol):
+        assert await seen(chat, user) == (False, "locked")
+    assert error(await chat.send(world.alice, "refunded")) == READ_ONLY
+
+
+async def test_a_member_who_has_not_paid_still_cannot_post_after_the_move(
+    world: World, enforced: None, db_env: DbEnv
+) -> None:
+    chat = await open_chat(world, ("alice", "carol", "dan"))
+    await buy_chat(db_env, world.alice)
+    await move_organizer(world, chat, "carol")
+    assert error(await chat.send(world.dan, "no")) == READ_ONLY
+    assert error(await chat.send(world.carol, "no")) == READ_ONLY  # the organizer too
+    await chat.say(world.alice, "yes")
+
+
+async def test_the_unlock_is_stored_when_the_organizer_leaves_before_any_post(
+    world: World, enforced: None, db_env: DbEnv
+) -> None:
+    chat = Chat(world, await world.event(world.dan, ("dan", "carol")))
+    purchase = await buy_chat(db_env, world.dan)
+    assert await unlock_row(db_env, chat) is None
+    assert (await world.dan.leave(world.group)).status_code in (200, 204)
+    assert await unlock_row(db_env, chat) == (world.dan.id, purchase, None)
+    assert await gate(db_env, chat, world.carol) == "not_paid"  # not locked
+    await buy_chat(db_env, world.carol)
+    await chat.say(world.carol, "still here")
+
+
+async def test_a_group_grant_that_covered_the_organizer_is_stored_when_they_leave(
+    world: World, enforced: None, db_env: DbEnv
+) -> None:
+    chat = Chat(world, await world.event(world.dan, ("dan", "carol")))
+    grant = await give(db_env, group=world.group["id"])
+    assert (await world.dan.leave(world.group)).status_code in (200, 204)
+    assert await unlock_row(db_env, chat) == (world.dan.id, None, grant)
+
+
+async def test_an_organizer_who_leaves_without_an_entitlement_leaves_it_locked(
+    world: World, enforced: None, db_env: DbEnv
+) -> None:
+    chat = Chat(world, await world.event(world.dan, ("dan", "carol")))
+    assert (await world.dan.leave(world.group)).status_code in (200, 204)
+    assert await unlock_row(db_env, chat) is None
+    assert await gate(db_env, chat, world.carol) == "locked"
+
+
+async def test_leaving_stores_nothing_for_a_cancelled_event_or_an_event_of_somebody_else(
+    world: World, enforced: None, db_env: DbEnv
+) -> None:
+    cancelled = Chat(world, await world.event(world.dan, ("dan", "carol"), status="cancelled"))
+    scheduled = Chat(world, await world.event(world.dan, ("dan", "carol")))
+    others = await open_chat(world, ("alice", "carol"))
+    await buy_chat(db_env, world.dan)
+    await buy_chat(db_env, world.alice)
+    assert (await world.dan.leave(world.group)).status_code in (200, 204)
+    assert await unlock_row(db_env, scheduled) is not None
+    assert await unlock_row(db_env, cancelled) is None
+    assert await unlock_row(db_env, others) is None  # Alice organizes it and did not leave
 
 
 async def test_the_stored_unlock_survives_the_organizer_leaving_the_group(

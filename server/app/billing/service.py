@@ -57,8 +57,9 @@ PURCHASE_PER_IP = (60, 3600)
 # Bazaar is asked about at most this many due purchases per refresh call.
 MAX_REFRESH_ROWS = 5
 RETRY_AFTER_SECONDS = 60
-# How long a process keeps the answer of billing_enforced(): a flip with the owner CLI shows in
-# every process within this time, without a restart.
+# How long a process keeps the answer of billing_enforced() for the flag the billing routes
+# report (/billing/products, /billing/entitlements). The SQL gate of the chat does not use this
+# cache: it reads the row on every call, so a flip counts there at once.
 ENFORCED_TTL_SECONDS = 5.0
 _SECONDS_PER_DAY = 86400
 
@@ -179,9 +180,9 @@ class BillingService:
         self.client = client
         # The server-wide hourly cap on calls to Bazaar, in the Redis of the rate limiter.
         self.cap = BazaarCallCap(auth.limiter.redis, settings.bazaar_calls_per_hour)
-        # The switch (billing_enforced(), migration 0020) as last read, and when. The cache only
-        # saves a query per request: a flip with the owner CLI shows within ENFORCED_TTL_SECONDS
-        # in every process. Tests set the TTL to 0.
+        # The switch (billing_enforced(), migration 0020) as last read, and when. It saves a query
+        # per request for the flag the routes report: a flip with the owner CLI shows there within
+        # ENFORCED_TTL_SECONDS (the SQL gate does not use it). Tests set the TTL to 0.
         self.enforced_ttl = ENFORCED_TTL_SECONDS
         self._enforced: bool | None = None
         self._enforced_at = 0.0

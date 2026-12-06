@@ -498,14 +498,40 @@ def test_startup_allows_the_normal_states(clean_env: None, tmp_path: Path) -> No
     check_billing(settings_for(bazaar_api_token_file=token_file), enforced=True)
 
 
-def test_the_retired_environment_variable_changes_nothing_and_is_reported(
-    clean_env: None, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+@pytest.mark.parametrize("value", ["true", "1", "TRUE", " yes ", "on"])
+def test_the_retired_variable_set_to_true_with_the_database_off_refuses_to_start(
+    clean_env: None, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, value: str
 ) -> None:
-    """OPENDONG_ENTITLEMENT_ENFORCED was the first switch. It has no effect, so a start with it
-    set and the database off passes, and the operator is told why nothing happens."""
-    monkeypatch.setenv("OPENDONG_ENTITLEMENT_ENFORCED", "true")
-    with caplog.at_level(logging.WARNING):
+    """OPENDONG_ENTITLEMENT_ENFORCED was the first switch and has no effect any more. An operator
+    who still sets it to true expects enforcement: with the database off the server must not
+    start and run unenforced. The message names the fix and holds no secret."""
+    monkeypatch.setenv("OPENDONG_ENTITLEMENT_ENFORCED", value)
+    with pytest.raises(StartupConfigError) as caught, caplog.at_level(logging.WARNING):
         check_billing(settings_for(), enforced=False)
+    message = error_text(caught.value)
+    assert "enforce on" in message and "OPENDONG_ENTITLEMENT_ENFORCED" in message
+    assert any(r.levelno == logging.ERROR for r in caplog.records)
+
+
+@pytest.mark.parametrize(
+    ("value", "enforced"),
+    [("true", True), ("false", False), ("0", False), ("", False), ("off", False)],
+)
+def test_the_retired_variable_is_only_reported_when_it_asks_for_nothing_or_is_satisfied(
+    clean_env: None,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
+    value: str,
+    enforced: bool,
+) -> None:
+    """Database on, or a value that is not true: the start passes and the operator is told why
+    the variable does nothing."""
+    monkeypatch.setenv("OPENDONG_ENTITLEMENT_ENFORCED", value)
+    token_file = tmp_path / "t"
+    token_file.write_text(API_TOKEN)
+    with caplog.at_level(logging.WARNING):
+        check_billing(settings_for(bazaar_api_token_file=token_file), enforced=enforced)
     assert any("no longer used" in r.getMessage() for r in caplog.records)
 
 
