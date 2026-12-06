@@ -159,7 +159,8 @@ def test_keys_are_secret_in_settings_repr() -> None:
 async def test_the_example_env_file_is_enough_to_start(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Only the placeholders are replaced; no connection is made at startup."""
+    """Only the placeholders are replaced; no connection is made at startup (the read of the
+    entitlement switch is stubbed, the database of the example file does not exist)."""
     from app.main import create_app
     from tests.conftest import SERVER_DIR, new_ed25519_pem
 
@@ -172,6 +173,11 @@ async def test_the_example_env_file_is_enough_to_start(
     for name in [n for n in os.environ if n.startswith("OPENDONG_")]:
         monkeypatch.delenv(name)
     monkeypatch.setenv("OPENDONG_ENV_FILE", str(env_file))
+
+    async def enforced_off(_sessionmaker: object) -> bool:
+        return False
+
+    monkeypatch.setattr("app.main.read_enforced", enforced_off)
 
     app = create_app()
     async with app.router.lifespan_context(app):
