@@ -14,6 +14,7 @@ We use the format described by Michael Nygard: one short file per decision.
 | [0008](0008-push-notifications.md) | Push notifications over UnifiedPush | Accepted | 2026-12-02 |
 | [0010](0010-chat-module.md) | Chat as a reusable module | Accepted | 2026-12-04 |
 | [0011](0011-paid-modules-bazaar.md) | Paid modules on Cafe Bazaar: purchases and entitlements | Proposed | 2026-12-05 |
+| [0012](0012-event-guest.md) | Event guest with an account: one event, no group membership | Proposed | 2026-12-06 |
 
 ## Adding an ADR
 
