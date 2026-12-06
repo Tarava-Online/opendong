@@ -9,7 +9,15 @@ import '../theme.dart';
 /// Multi-line composer with reply/edit bar, mention picker and send button.
 /// Read-only conversations (draft, cancelled) show the reason instead.
 class ChatComposer extends StatelessWidget {
-  const ChatComposer({super.key, required this.chat, required this.composer});
+  const ChatComposer({
+    super.key,
+    required this.chat,
+    required this.composer,
+    this.readOnlyBuilder,
+  });
+
+  /// See [ChatView.readOnlyBuilder].
+  final Widget? Function(BuildContext context, String? reason)? readOnlyBuilder;
 
   final ChatController chat;
   final ChatComposerController composer;
@@ -40,6 +48,8 @@ class ChatComposer extends StatelessWidget {
       listenable: Listenable.merge([chat, composer]),
       builder: (context, _) {
         if (!chat.canPost) {
+          final custom = readOnlyBuilder?.call(context, chat.readOnlyReason);
+          if (custom != null) return custom;
           final reason = switch (chat.readOnlyReason) {
             'draft' => strings.readOnlyDraft,
             'cancelled' => strings.readOnlyCancelled,

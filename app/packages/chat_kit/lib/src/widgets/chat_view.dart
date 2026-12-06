@@ -20,9 +20,14 @@ class ChatView extends StatefulWidget {
     required this.controller,
     this.strings,
     this.theme,
+    this.readOnlyBuilder,
   });
 
   final ChatController controller;
+
+  /// Replaces the composer's read-only banner. Called with the server's
+  /// `read_only_reason` (null when none); returning null keeps the banner.
+  final Widget? Function(BuildContext context, String? reason)? readOnlyBuilder;
 
   /// Wraps the view in a [ChatKitScope] when given.
   final ChatStrings? strings;
@@ -93,7 +98,11 @@ class _ChatViewState extends State<ChatView> {
         if (_chat.pin != null) ChatPinnedBar(pin: _chat.pin!),
         Expanded(child: _buildBody(context)),
         ChatTypingIndicator(chat: _chat),
-        ChatComposer(chat: _chat, composer: _composer),
+        ChatComposer(
+          chat: _chat,
+          composer: _composer,
+          readOnlyBuilder: widget.readOnlyBuilder,
+        ),
       ]),
     );
     if (widget.strings == null && widget.theme == null) return body;

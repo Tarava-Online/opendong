@@ -772,5 +772,14 @@
   "billingPending": "Your purchase is kept in Cafe Bazaar and is not lost. It is checked again the next time you open the paid features screen or the app. You do not need to pay again.",
   "billingErrorRejected": "This purchase could not be confirmed. If money was taken from your account, contact support.",
   "billingErrorOtherAccount": "This purchase is linked to another account on this server. Sign in with that account.",
-  "billingErrorFailed": "The purchase did not go through; try again"
+  "billingErrorFailed": "The purchase did not go through; try again",
+  "chatGateTitle": "This event's chat is locked",
+  "chatGateOrganizerBody": "One purchase opens the chat of this event for every member. You can still read earlier messages.",
+  "chatGateMemberBody": "The organizer has not opened this event's chat yet. Until then you can only read.",
+  "chatGateNotPaidBody": "The chat is open and you can read the messages. To write, unlock the chat for your own account too.",
+  "chatGateUnlock": "Unlock chat",
+  "chatGateUnlockPrice": "Unlock chat ({price})",
+  "chatGateNeedsBazaar": "Writing in the chat needs the Cafe Bazaar version of the app.",
+  "chatGateChecking": "We are checking your purchase; it will finish in a moment.",
+  "chatGateCheckAgain": "Check again"
 }
