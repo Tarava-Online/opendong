@@ -1,6 +1,7 @@
 # 0012. Event guest with an account
 
-- Status: Proposed (draft for the owner; DONG-113, design only: no code and no migration come with it)
+- Status: Proposed (DONG-113, design only: no code and no migration come with it). The owner decided
+  open questions 1, 3 and 5 on 2026-12-06, as recommended; the rest waits for acceptance.
 - Date: 2026-12-06
 - Amends: [0004](0004-groups-households-invites.md) (a second kind of invite, for one event),
   [0005](0005-events-attendance-lifecycle.md) ("Guests have no account and see nothing" stays true
@@ -363,11 +364,11 @@ New routes (names provisional; all `/v1`, all 404 `not_found` for what the calle
 
 | # | Question | Recommended answer |
 | --- | --- | --- |
-| 1 | How long after the event may a guest keep reading? | 30 days after the last day of the event (after `cancelled_at` for a cancelled one), then 404. The owner may choose 14 (the day 15 deletion of media) or "while the event exists" |
+| 1 | How long after the event may a guest keep reading? | Decided by the owner 2026-12-06 as recommended. 30 days after the last day of the event (after `cancelled_at` for a cancelled one), then 404. The owner may choose 14 (the day 15 deletion of media) or "while the event exists" |
 | 2 | May a guest see attending members' names and photos? | Yes for members; dependents and account-less guests only as a count |
-| 3 | Cap per event | 20 (active guests plus unused codes), and 30 guest events per account |
+| 3 | Cap per event | Decided by the owner 2026-12-06 as recommended: 20 (active guests plus unused codes), and 30 guest events per account |
 | 4 | May the guest read the chat history from before they joined? | Yes (the rule for a person added later, ADR-0010 and the threat model); the invite screen tells the organizer |
-| 5 | Who may invite? | The organizer of a scheduled event only; invites by a group admin or by a guest are not offered |
+| 5 | Who may invite? | Decided by the owner 2026-12-06 as recommended: The organizer of a scheduled event only; invites by a group admin or by a guest are not offered |
 | 6 | Do invitations stop when the event is finalized? | Yes: only `scheduled` events take new guests; existing guests stay until their access ends |
 | 7 | Should a guest be able to join by phone invite as well? | No: link or code only, as above |
 | 8 | When the organizer's account is deleted and the event is cancelled by the release, do guests lose the files at once? | No: they keep read access until the access end; deleting files is the day 15 rule of ADR-0011, unchanged |
