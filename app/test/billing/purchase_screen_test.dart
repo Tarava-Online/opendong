@@ -98,6 +98,27 @@ void main() {
     );
     await pumpScreen(tester, const PurchaseScreen(), overrides: fakes.overrides);
     expect(find.textContaining('فعال تا'), findsOneWidget);
+    // One media subscription at a time: no other plan is offered.
+    expect(find.text('خرید (۲۳۹٬۰۰۰ تومان)'), findsNothing);
+    expect(find.text('خرید (۱۰۵٬۰۰۰ تومان)'), findsNothing);
+    // The chat unlock is a different product and stays buyable.
+    expect(find.text('خرید (۱۳۵٬۰۰۰ تومان)'), findsOneWidget);
+  });
+
+  testWidgets('a media subscription the store reports hides the plans', (
+    tester,
+  ) async {
+    final fakes = BillingFakes();
+    fakes.client.owned.add(
+      const BillingPurchase(sku: BillingSku.media90, token: 'sub-token'),
+    );
+    // The server cannot confirm it yet, so the entitlement is not active.
+    fakes.api.bindErrors.add(
+      const ApiException(ApiErrorCode.billingUnavailable, statusCode: 503),
+    );
+    await pumpScreen(tester, const PurchaseScreen(), overrides: fakes.overrides);
+    expect(find.text('خرید (۲۳۹٬۰۰۰ تومان)'), findsNothing);
+    expect(find.text('خرید (۱۰۵٬۰۰۰ تومان)'), findsNothing);
   });
 
   testWidgets('without the store the screen says buying is not possible', (

@@ -769,7 +769,7 @@
   "billingRetry": "Try again",
   "billingDone": "Done; the feature is active",
   "billingCancelled": "Purchase cancelled",
-  "billingPending": "Your purchase is recorded and kept in Cafe Bazaar; its confirmation will finish in a few minutes. You do not need to pay again.",
+  "billingPending": "Your purchase is kept in Cafe Bazaar and is not lost. It is checked again the next time you open the paid features screen or the app. You do not need to pay again.",
   "billingErrorRejected": "This purchase could not be confirmed. If money was taken from your account, contact support.",
   "billingErrorOtherAccount": "This purchase is linked to another account on this server. Sign in with that account.",
   "billingErrorFailed": "The purchase did not go through; try again"

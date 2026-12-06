@@ -3,6 +3,7 @@ import 'package:dongino/billing/billing_api.dart';
 import 'package:dongino/billing/billing_client.dart';
 import 'package:dongino/billing/billing_providers.dart';
 import 'package:dongino/billing/purchase_controller.dart';
+import 'package:dongino/config/app_config.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -265,6 +266,16 @@ void main() {
       expect(container.read(billingClientProvider).supported, isFalse);
     });
 
+    test('billing needs the bazaar flavor and the BILLING define', () {
+      bool on(String? flavor, String billing) =>
+          AppConfig.bazaarBillingFor(flavor: flavor, billing: billing);
+      expect(on('bazaar', 'bazaar'), isTrue);
+      expect(on('play', 'bazaar'), isFalse);
+      expect(on('foss', 'bazaar'), isFalse);
+      expect(on(null, 'bazaar'), isFalse);
+      expect(on('bazaar', ''), isFalse);
+    });
+
     test('a server without products sells nothing', () async {
       final rig = _Rig();
       rig.api.sold = {};
@@ -319,6 +330,149 @@ void main() {
       expect(rig.state.phase, PurchasePhase.pending);
       await rig.controller.retry();
       expect(rig.state.phase, PurchasePhase.done);
+    });
+  });
+
+  group('one media subscription at a time', () {
+    test('buy refuses a second plan and restores the one the store has', () async {
+      final rig = _Rig();
+      rig.client.owned.add(
+        const BillingPurchase(sku: BillingSku.media30, token: 'sub-token'),
+      );
+      rig.api.afterBind = const Entitlements(
+        loaded: true,
+        enforced: true,
+        mediaActive: true,
+      );
+      await rig.controller.buy(BillingSku.media365);
+
+      expect(rig.api.intents, isEmpty);
+      expect(rig.client.purchaseCalls, isEmpty);
+      expect(rig.api.binds.single.sku, BillingSku.media30);
+      expect(rig.api.binds.single.token, 'sub-token');
+      expect(rig.state.storeHasMedia, isTrue);
+    });
+
+    test('buy refuses a plan while the entitlement is active', () async {
+      final rig = _Rig();
+      rig.api.current = const Entitlements(
+        loaded: true,
+        enforced: true,
+        mediaActive: true,
+      );
+      await rig.container.read(entitlementsProvider.notifier).refresh();
+      await rig.controller.buy(BillingSku.media90);
+
+      expect(rig.api.intents, isEmpty);
+      expect(rig.client.purchaseCalls, isEmpty);
+      expect(rig.api.binds, isEmpty);
+    });
+
+    test('the chat unlock is not blocked by a media subscription', () async {
+      final rig = _Rig();
+      rig.client.owned.add(
+        const BillingPurchase(sku: BillingSku.media30, token: 'sub-token'),
+      );
+      await rig.controller.buy(BillingSku.chatUnlock);
+      expect(rig.client.purchaseCalls, [BillingSku.chatUnlock]);
+    });
+  });
+
+  group('the quiet restore costs the server nothing it can avoid', () {
+    const conflict = ApiException(
+      ApiErrorCode.purchaseBoundToAnotherAccount,
+      statusCode: 409,
+    );
+    const invalid = ApiException(
+      ApiErrorCode.purchaseNotValid,
+      statusCode: 422,
+    );
+
+    test('does not run before the entitlements have loaded', () async {
+      final rig = _Rig();
+      rig.api.refreshError = _busy;
+      rig.api.entitlementsError = _busy;
+      rig.client.owned.add(
+        const BillingPurchase(sku: BillingSku.chatUnlock, token: 't'),
+      );
+      await rig.controller.restoreQuietly();
+      expect(rig.entitlements.loaded, isFalse);
+      expect(rig.api.binds, isEmpty);
+
+      await rig.controller.open();
+      expect(rig.entitlements.loaded, isFalse);
+      expect(rig.api.binds, isEmpty);
+    });
+
+    test('a 409 or 422 is never sent again and shows no banner', () async {
+      final rig = _Rig();
+      rig.client.owned.addAll(const [
+        BillingPurchase(sku: BillingSku.chatUnlock, token: 'a'),
+        BillingPurchase(sku: BillingSku.media30, token: 'b'),
+      ]);
+      rig.api.bindErrors
+        ..add(conflict)
+        ..add(invalid);
+      await rig.controller.open();
+
+      expect(rig.api.binds.map((b) => b.token), ['a', 'b']);
+      expect(rig.state.phase, PurchasePhase.idle);
+
+      await rig.controller.open();
+      await rig.controller.restoreQuietly();
+      expect(rig.api.binds, hasLength(2));
+      expect(rig.state.phase, PurchasePhase.idle);
+    });
+
+    test('an explicit restore tap may show the answer, still without a call', () async {
+      final rig = _Rig();
+      rig.client.owned.add(
+        const BillingPurchase(sku: BillingSku.chatUnlock, token: 'a'),
+      );
+      rig.api.bindErrors.add(conflict);
+      await rig.controller.open();
+      expect(rig.state.phase, PurchasePhase.idle);
+
+      await rig.controller.retry();
+      expect(rig.state.phase, PurchasePhase.conflict);
+      expect(rig.api.binds, hasLength(1));
+    });
+
+    test('a refused purchase does not stop the next one', () async {
+      final rig = _Rig();
+      rig.client.owned.addAll(const [
+        BillingPurchase(sku: BillingSku.chatUnlock, token: 'a'),
+        BillingPurchase(sku: BillingSku.media30, token: 'b'),
+      ]);
+      rig.api.bindErrors.add(conflict);
+      rig.api.afterBind = const Entitlements(
+        loaded: true,
+        enforced: true,
+        mediaActive: true,
+      );
+      await rig.controller.open();
+      expect(rig.api.binds.map((b) => b.token), ['a', 'b']);
+      expect(rig.entitlements.mediaActive, isTrue);
+    });
+
+    test('a user purchase still gets its banner', () async {
+      final rig = _Rig();
+      rig.api.bindErrors.add(conflict);
+      await rig.controller.buy(BillingSku.chatUnlock);
+      expect(rig.state.phase, PurchasePhase.conflict);
+    });
+
+    test('the app start restores once the entitlements have loaded', () async {
+      final rig = _Rig();
+      rig.client.owned.add(
+        const BillingPurchase(sku: BillingSku.chatUnlock, token: 't'),
+      );
+      rig.container.listen(billingStartupProvider, (_, _) {});
+      await rig.container.read(entitlementsProvider.notifier).refresh();
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      expect(rig.api.binds.map((b) => b.token), ['t']);
+      expect(rig.entitlements.chatActive, isTrue);
     });
   });
 

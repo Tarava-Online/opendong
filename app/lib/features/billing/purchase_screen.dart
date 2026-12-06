@@ -90,6 +90,9 @@ class _PurchaseScreenState extends ConsumerState<PurchaseScreen> {
           _MediaCard(
             details: purchase.details,
             entitlements: entitlements,
+            // One media subscription at a time: while one is active (or the
+            // store reports one) no other plan is offered.
+            plansLocked: entitlements.mediaActive || purchase.storeHasMedia,
             busy: purchase.busy,
             onBuy: controller.buy,
           ),
@@ -209,12 +212,14 @@ class _MediaCard extends StatelessWidget {
   const _MediaCard({
     required this.details,
     required this.entitlements,
+    required this.plansLocked,
     required this.busy,
     required this.onBuy,
   });
 
   final Map<String, SkuDetail> details;
   final Entitlements entitlements;
+  final bool plansLocked;
   final bool busy;
   final void Function(String sku) onBuy;
 
@@ -244,8 +249,9 @@ class _MediaCard extends StatelessWidget {
                 style: AppTypography.labelLg,
               ),
             ],
-            for (final sku in BillingSku.mediaPlans)
-              if (details[sku] case final detail?)
+            if (!plansLocked)
+              for (final sku in BillingSku.mediaPlans)
+                if (details[sku] case final detail?)
                 _PlanTile(
                   sku: sku,
                   detail: detail,

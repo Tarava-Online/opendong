@@ -25,6 +25,16 @@ import ir.cafebazaar.poolakey.request.PurchaseRequest
  * stores or puts it in an error message; errors cross the channel as a code.
  */
 object BillingBridge {
+    /** The only products this app sells (ADR-0011); anything else is refused. */
+    val knownSkus = setOf("chat_unlock", "media_30d", "media_90d", "media_180d", "media_365d")
+
+    /** The server's limit for an intent payload (server/app/billing/schemas.py). */
+    const val MAX_PAYLOAD = 256
+
+    /** Printable ASCII only, 1..MAX_PAYLOAD characters. */
+    fun validPayload(payload: String): Boolean =
+        payload.length in 1..MAX_PAYLOAD && payload.all { it.code in 0x20..0x7e }
+
     private var bridge: Bridge? = null
 
     fun attach(activity: Activity, engine: FlutterEngine) {
@@ -100,11 +110,22 @@ private class Bridge(private val activity: Activity) {
         val reply = Once(result)
         when (call.method) {
             "connect" -> connect(reply)
-            "skuDetails" -> skuDetails(call.argument<List<String>>("skus").orEmpty(), reply)
+            "skuDetails" -> {
+                val raw = call.argument<Any>("skus")
+                val skus = (raw as? List<*>)?.filterIsInstance<String>().orEmpty()
+                    .filter { it in BillingBridge.knownSkus }.distinct()
+                if (skus.isEmpty()) reply.error("failed") else skuDetails(skus, reply)
+            }
             "purchase" -> {
-                val sku = call.argument<String>("sku")
-                val payload = call.argument<String>("payload")
-                if (sku == null || payload == null) reply.error("failed") else purchase(sku, payload, reply)
+                val sku = call.argument<Any>("sku") as? String
+                val payload = call.argument<Any>("payload") as? String
+                if (sku == null || payload == null ||
+                    sku !in BillingBridge.knownSkus || !BillingBridge.validPayload(payload)
+                ) {
+                    reply.error("failed")
+                } else {
+                    purchase(sku, payload, reply)
+                }
             }
             "ownedPurchases" -> ownedPurchases(reply)
             "disconnect" -> {
@@ -120,6 +141,11 @@ private class Bridge(private val activity: Activity) {
             reply.success(null)
             return
         }
+        // A connection that is not up yet is still connecting: never open a second one.
+        if (connection != null) {
+            reply.error("failed")
+            return
+        }
         connection = payment.connect {
             connectionSucceed {
                 connected = true
@@ -127,12 +153,14 @@ private class Bridge(private val activity: Activity) {
             }
             connectionFailed { t ->
                 connected = false
+                connection = null
                 // Bazaar missing or too old: nothing can be bought on this phone.
                 val name = t.javaClass.simpleName
                 reply.error(if (name.startsWith("BazaarNot")) "not_available" else "failed")
             }
             disconnected {
                 connected = false
+                connection = null
             }
         }
     }

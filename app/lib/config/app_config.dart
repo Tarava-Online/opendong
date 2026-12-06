@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show appFlavor;
 
 /// Build-time configuration, passed with `--dart-define-from-file=env.json`.
 ///
@@ -25,7 +26,16 @@ abstract final class AppConfig {
   /// True only in the `bazaar` flavor (`--dart-define=BILLING=bazaar`): the
   /// purchase screen talks to Cafe Bazaar through the native bridge. Any
   /// other value, and every other flavor, has no way to buy (ADR-0011).
-  static bool get useBazaarBilling => _rawBilling == 'bazaar';
+  static bool get useBazaarBilling => bazaarBillingFor(
+    flavor: appFlavor,
+    billing: _rawBilling,
+  );
+
+  /// Both the flavor and the define must say `bazaar`: a define alone on
+  /// another flavor (whose manifest has no Bazaar) sells nothing.
+  @visibleForTesting
+  static bool bazaarBillingFor({String? flavor, required String billing}) =>
+      flavor == 'bazaar' && billing == 'bazaar';
 
   static const String _rawMapTileUrl = String.fromEnvironment('MAP_TILE_URL');
 

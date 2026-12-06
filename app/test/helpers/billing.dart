@@ -96,6 +96,7 @@ class FakeBillingApi implements BillingApi {
   final List<ApiException> bindErrors = [];
   ApiException? intentError;
   ApiException? refreshError;
+  ApiException? entitlementsError;
 
   final List<({String sku, String token, String? payload})> binds = [];
   final List<String> intents = [];
@@ -108,6 +109,8 @@ class FakeBillingApi implements BillingApi {
   @override
   Future<Entitlements> entitlements() async {
     reads++;
+    final error = entitlementsError;
+    if (error != null) throw error;
     return current;
   }
 

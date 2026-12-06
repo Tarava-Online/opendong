@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/api_error.dart';
@@ -58,6 +60,7 @@ class PurchaseState {
     this.phase = PurchasePhase.idle,
     this.sku,
     this.error,
+    this.storeHasMedia = false,
   });
 
   final CatalogStatus catalog;
@@ -72,6 +75,10 @@ class PurchaseState {
   /// Why [PurchasePhase.failed] happened.
   final ApiErrorCode? error;
 
+  /// The store reports a media subscription of this user: no other media
+  /// plan may be bought while it lasts.
+  final bool storeHasMedia;
+
   bool get busy => phase == PurchasePhase.working;
 
   PurchaseState copyWith({
@@ -80,12 +87,14 @@ class PurchaseState {
     PurchasePhase? phase,
     String? sku,
     ApiErrorCode? error,
+    bool? storeHasMedia,
   }) => PurchaseState(
     catalog: catalog ?? this.catalog,
     details: details ?? this.details,
     phase: phase ?? this.phase,
     sku: sku ?? this.sku,
     error: phase == null ? (error ?? this.error) : error,
+    storeHasMedia: storeHasMedia ?? this.storeHasMedia,
   );
 }
 
@@ -107,7 +116,15 @@ class PurchaseController extends Notifier<PurchaseState> {
   /// lives besides the call that carries it.
   ({BillingPurchase purchase, String? payload})? _unconfirmed;
 
+  /// Hashes (never the tokens) of purchases the server refused with 409 or
+  /// 422 in this session, with the answer. Memory only. A refused purchase is
+  /// never sent again: every bind costs the server-wide Bazaar call cap.
+  final Map<String, PurchasePhase> _refused = {};
+
   int _epoch = 0;
+
+  static String _tokenHash(String token) =>
+      sha256.convert(utf8.encode(token)).toString();
 
   @override
   PurchaseState build() {
@@ -134,6 +151,7 @@ class PurchaseController extends Notifier<PurchaseState> {
     PurchasePhase? phase,
     String? sku,
     ApiErrorCode? error,
+    bool? storeHasMedia,
   }) {
     if (!ref.mounted) return;
     state = state.copyWith(
@@ -142,8 +160,13 @@ class PurchaseController extends Notifier<PurchaseState> {
       phase: phase,
       sku: sku,
       error: error,
+      storeHasMedia: storeHasMedia,
     );
   }
+
+  /// Notes whether the store reports a media subscription.
+  void _noteOwned(List<BillingPurchase> owned) =>
+      _set(storeHasMedia: _ownedMedia(owned) != null);
 
   /// Opens the screen: store details, the server's state, and the restore of
   /// whatever the store says the user owns and the server does not know.
@@ -194,12 +217,28 @@ class PurchaseController extends Notifier<PurchaseState> {
       return;
     }
     try {
-      // Already owned (a reinstall, a second phone): restore, do not buy.
-      final owned = await _owned(sku);
+      final owned = await _client.ownedPurchases();
       if (!_isCurrent(epoch)) return;
-      if (owned != null) {
-        await _bind(epoch, owned, null);
+      _noteOwned(owned);
+      // Already owned (a reinstall, a second phone): restore, do not buy.
+      final same = _ownedSku(owned, sku);
+      if (same != null) {
+        await _bind(epoch, same, null);
         return;
+      }
+      // One media subscription at a time: a second plan would be a second
+      // charge for time the user already has. Restore the one the store
+      // reports instead.
+      if (BillingSku.isSubscription(sku)) {
+        final media = _ownedMedia(owned);
+        if (media != null) {
+          await _bind(epoch, media, null);
+          return;
+        }
+        if (ref.read(entitlementsProvider).mediaActive) {
+          _set(phase: PurchasePhase.idle);
+          return;
+        }
       }
       final intent = await _api.createIntent(sku);
       if (!_isCurrent(epoch)) return;
@@ -257,18 +296,45 @@ class PurchaseController extends Notifier<PurchaseState> {
   }
 
   /// The store's record of [sku], if the user owns it.
-  Future<BillingPurchase?> _owned(String sku) async {
-    final owned = await _client.ownedPurchases();
+  Future<BillingPurchase?> _owned(String sku) async =>
+      _ownedSku(await _client.ownedPurchases(), sku);
+
+  static BillingPurchase? _ownedSku(List<BillingPurchase> owned, String sku) {
     for (final p in owned) {
       if (p.sku == sku) return p;
     }
     return null;
   }
 
+  /// Any media subscription the store reports.
+  static BillingPurchase? _ownedMedia(List<BillingPurchase> owned) {
+    for (final p in owned) {
+      if (BillingSku.isSubscription(p.sku)) return p;
+    }
+    return null;
+  }
+
+  /// The quiet restore of the app start: connects by itself and leaves the
+  /// screen as it is when there is nothing to do.
+  Future<void> restoreQuietly() async {
+    final epoch = _epoch;
+    try {
+      await _client.connect();
+    } on BillingException {
+      return;
+    }
+    if (!_isCurrent(epoch)) return;
+    await _restore(epoch, quiet: true);
+  }
+
   /// Binds what the store says is owned and the entitlements do not cover.
-  /// [quiet]: nothing to restore leaves the screen as it is.
+  /// [quiet]: nothing to restore leaves the screen as it is, and a refusal
+  /// by the server is remembered without a banner. A quiet restore does not
+  /// run before the entitlements have loaded: it would send purchases the
+  /// server already knows, and every call costs the Bazaar call cap.
   Future<void> _restore(int epoch, {required bool quiet}) async {
     if (state.busy) return;
+    if (quiet && !ref.read(entitlementsProvider).loaded) return;
     final List<BillingPurchase> owned;
     try {
       owned = await _client.ownedPurchases();
@@ -277,13 +343,15 @@ class PurchaseController extends Notifier<PurchaseState> {
       return;
     }
     if (!_isCurrent(epoch)) return;
+    _noteOwned(owned);
     final have = ref.read(entitlementsProvider);
     final missing = [
       for (final p in owned)
         if (BillingSku.all.contains(p.sku) &&
             !(p.sku == BillingSku.chatUnlock
                 ? have.chatActive
-                : have.mediaActive))
+                : have.mediaActive) &&
+            !(quiet && _refused.containsKey(_tokenHash(p.token))))
           p,
     ];
     if (missing.isEmpty) {
@@ -292,9 +360,16 @@ class PurchaseController extends Notifier<PurchaseState> {
     }
     _set(phase: PurchasePhase.working);
     for (final purchase in missing) {
-      final done = await _bind(epoch, purchase, null);
-      // Stop at the first answer that needs the user or a later retry.
-      if (!done) return;
+      final done = await _bind(epoch, purchase, null, quiet: quiet);
+      if (done) continue;
+      if (!_isCurrent(epoch)) return;
+      // A refusal does not stop a quiet restore; any other answer needs the
+      // user or a later retry.
+      if (quiet && _refused.containsKey(_tokenHash(purchase.token))) continue;
+      return;
+    }
+    if (quiet && state.phase == PurchasePhase.working) {
+      _set(phase: PurchasePhase.idle);
     }
   }
 
@@ -302,8 +377,17 @@ class PurchaseController extends Notifier<PurchaseState> {
   Future<bool> _bind(
     int epoch,
     BillingPurchase purchase,
-    String? payload,
-  ) async {
+    String? payload, {
+    bool quiet = false,
+  }) async {
+    final hash = _tokenHash(purchase.token);
+    final refused = _refused[hash];
+    if (refused != null) {
+      // The server already said no to this one: no call, same answer.
+      _unconfirmed = null;
+      _set(phase: quiet ? PurchasePhase.idle : refused, sku: purchase.sku);
+      return false;
+    }
     _unconfirmed = (purchase: purchase, payload: payload);
     _set(phase: PurchasePhase.working, sku: purchase.sku);
     try {
@@ -322,13 +406,15 @@ class PurchaseController extends Notifier<PurchaseState> {
       switch (e.code) {
         case ApiErrorCode.purchaseBoundToAnotherAccount:
           _unconfirmed = null;
-          _set(phase: PurchasePhase.conflict);
+          _refused[hash] = PurchasePhase.conflict;
+          _set(phase: quiet ? PurchasePhase.idle : PurchasePhase.conflict);
         case ApiErrorCode.purchaseNotValid:
         case ApiErrorCode.purchaseNotFound:
         case ApiErrorCode.unknownSku:
         case ApiErrorCode.validation:
           _unconfirmed = null;
-          _set(phase: PurchasePhase.rejected);
+          _refused[hash] = PurchasePhase.rejected;
+          _set(phase: quiet ? PurchasePhase.idle : PurchasePhase.rejected);
         default:
           // 503, 429, no network, anything unexpected: the purchase is paid
           // and kept; the server answers later. Never "failed".
@@ -338,3 +424,24 @@ class PurchaseController extends Notifier<PurchaseState> {
     }
   }
 }
+
+/// Once per sign-in, when the entitlements have loaded: restores what the
+/// store says is owned and the server does not know (a reinstall, a second
+/// phone), without a screen. Only a build that can sell does anything. Keep
+/// it alive from the app root.
+final billingStartupProvider = Provider<void>((ref) {
+  if (!ref.read(billingClientProvider).supported) return;
+  ref.listen(entitlementsProvider.select((e) => e.loaded), (_, loaded) {
+    if (!loaded) return;
+    // The controller disposes itself (and the store connection) when this
+    // subscription closes and no screen is using it.
+    final hold = ref.listen(purchaseControllerProvider, (_, _) {});
+    unawaited(
+      ref
+          .read(purchaseControllerProvider.notifier)
+          .restoreQuietly()
+          .catchError((Object _) {})
+          .whenComplete(hold.close),
+    );
+  }, fireImmediately: true);
+});

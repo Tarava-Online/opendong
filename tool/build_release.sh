@@ -113,6 +113,15 @@ for flavor in "${FLAVORS[@]}"; do
   # Only the bazaar build turns the purchase screen on.
   billing=()
   [ "$flavor" = bazaar ] && billing=(--dart-define=BILLING=bazaar)
+  # The app turns purchases on only when the flavor and BILLING agree. Refuse a
+  # mismatch, including a BILLING key smuggled in through the env file.
+  env_billing="$(jq -r 'if has("BILLING") then (.BILLING | tostring) else "" end' "$ENV_FILE")"
+  if [ "$flavor" = bazaar ]; then
+    [ -z "$env_billing" ] || [ "$env_billing" = bazaar ] \
+      || die "BILLING in the env file is '$env_billing'; the bazaar flavor needs BILLING=bazaar"
+  else
+    [ -z "$env_billing" ] || die "BILLING is set in the env file but the $flavor flavor never sells"
+  fi
   (cd "$ROOT/app" && flutter build apk --release --flavor "$flavor" ${billing[@]+"${billing[@]}"} --dart-define-from-file="$ENV_FILE")
   built="$ROOT/app/build/app/outputs/flutter-apk/app-$flavor-release.apk"
   [ -f "$built" ] || die "expected APK not found: $built"
