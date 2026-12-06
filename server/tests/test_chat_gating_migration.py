@@ -103,9 +103,10 @@ _MEMBER_LEFT_DEF = (
 def test_member_left_locks_the_events_in_id_order_and_the_downgrade_restores_it(
     db_env: DbEnv,
 ) -> None:
-    """0021: the loop over the member's events locks them ``ORDER BY id FOR UPDATE`` (so an organizer
-    change that does not take locked_roster cannot cross it); owner, SECURITY DEFINER, search_path
-    (pg_temp last) and grants are those of 0020, and the downgrade puts the 0020 body back."""
+    """0021: the loop over the member's events locks them ``ORDER BY id FOR UPDATE`` (so an
+    organizer change that does not take locked_roster cannot cross it); owner,
+    SECURITY DEFINER, search_path (pg_temp last) and grants are those of 0020, and the
+    downgrade puts the 0020 body back."""
     url = db_env.admin_url
     cfg = alembic_config(db_env.owner_url)
 
