@@ -1,11 +1,14 @@
 """Chat gating follow-up (DONG-106, LOW finding L1 of the review of PR 54).
 
 ``chat_unlock_member_left`` (the ``group_people`` trigger of 0020) reads the events of the
-group's member and stores an unlock for each. It read them in id order but did not lock them, so an
-organizer change on one of those events (which does not take ``locked_roster`` first) could run
-between the read and the write and the two transactions could wait for each other. The loop now
-locks the events with ``ORDER BY e.id FOR UPDATE OF e``: every transaction that touches several of
-them takes the locks in the same order, and a single organizer change waits instead of crossing.
+group's member and stores an unlock for each. It read them in id order but did not lock them, so a
+concurrent change of one of those events could run between the read and the write. Every organizer
+change found today already holds the group row lock, so this is extra protection for any future
+path or owner SQL that changes the organizer, or leaves a person, without taking that lock. The loop
+now locks the events with ``ORDER BY e.id FOR NO KEY UPDATE OF e``: every transaction that touches
+several of them takes the locks in the same order, and an organizer UPDATE (which takes NO KEY
+UPDATE) still conflicts and waits instead of crossing. ``FOR UPDATE`` would also block the foreign
+key checks (KEY SHARE locks) of unrelated writers, so the weaker lock is used, as in membership.py.
 
 Only the body changes. ``CREATE OR REPLACE`` keeps the owner, the grants (no PUBLIC, no
 application role, execute for ``opendong_owner``) and the table level privileges; the
@@ -56,7 +59,7 @@ BEGIN
     WHERE e.group_id = OLD.group_id AND e.organizer_person_id = OLD.id
       AND e.status <> 'cancelled'
     ORDER BY e.id
-    FOR UPDATE OF e
+    FOR NO KEY UPDATE OF e
   LOOP
     PERFORM public.chat_unlock_store(v_event, OLD.user_id);
   END LOOP;

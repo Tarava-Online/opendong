@@ -103,25 +103,32 @@ _MEMBER_LEFT_DEF = (
 def test_member_left_locks_the_events_in_id_order_and_the_downgrade_restores_it(
     db_env: DbEnv,
 ) -> None:
-    """0021: the loop over the member's events locks them ``ORDER BY id FOR UPDATE`` (so an
-    organizer change that does not take locked_roster cannot cross it); owner,
-    SECURITY DEFINER, search_path (pg_temp last) and grants are those of 0020, and the
-    downgrade puts the 0020 body back."""
+    """0021: the loop over the member's events locks them ``ORDER BY id FOR NO KEY UPDATE`` (extra
+    protection for any future path or owner SQL that changes the organizer or leaves a person
+    without the group lock); owner, SECURITY DEFINER, search_path (pg_temp last) and grants stay
+    those of 0020, captured at 0020 before the upgrade, and the downgrade puts the 0020 body back.
+    """
     url = db_env.admin_url
     cfg = alembic_config(db_env.owner_url)
 
     def definition() -> tuple:
         return asyncio.run(admin_query(url, _MEMBER_LEFT_DEF))[0]
 
-    new = definition()
-    body = " ".join(new[0].split())
-    assert "ORDER BY e.id FOR UPDATE OF e LOOP" in body
     command.downgrade(cfg, "0020_chat_gating")
     old = definition()
-    assert "FOR UPDATE" not in old[0] and "ORDER BY e.id LOOP" in " ".join(old[0].split())
-    # Same attributes: SECURITY DEFINER, the search_path, the grants and the owner.
-    assert new[1:] == old[1:]
-    assert new[1] is True and new[2] == ["search_path=pg_catalog, public, pg_temp"]
+    assert "UPDATE OF e" not in old[0] and "ORDER BY e.id LOOP" in " ".join(old[0].split())
+    attributes_0020 = old[1:]
+    # The 0020 attributes: SECURITY DEFINER, search_path, ACL of the owner only (no PUBLIC).
+    assert old[1] is True and old[2] == ["search_path=pg_catalog, public, pg_temp"]
+    owner = old[4]
+    assert old[3] is not None and "opendong_app" not in old[3]
+    assert all(entry.startswith(f"{owner}=") for entry in old[3].strip("{}").split(","))
+    command.upgrade(cfg, "head")
+    new = definition()
+    assert "ORDER BY e.id FOR NO KEY UPDATE OF e LOOP" in " ".join(new[0].split())
+    assert new[1:] == attributes_0020
+    command.downgrade(cfg, "0020_chat_gating")
+    assert definition() == old
     command.upgrade(cfg, "head")
     assert definition() == new
 

@@ -200,7 +200,10 @@ How it is built (DONG-106, migration `0020_chat_gating`):
   left_at, kind` trigger on `group_people` for a member who stops being an active member (every
   event of theirs that is not cancelled). The triggers write nothing with enforcement off, never
   raise, and take no lock on the account row, so they can neither block the change nor deadlock
-  with an account deletion (which holds that row first). No new route.
+  with an account deletion (which holds that row first). One exception to "no waiting" (0021): the
+  member-left trigger takes a `FOR NO KEY UPDATE` row lock on the leaver's events, in id order, and
+  can wait on them (for example behind a `FOR SHARE` or a foreign key check on an event row). No
+  new route.
 - **When a stored unlock is valid.** While its source is: a purchase is valid while its state is
   `active` (not `refunded`); a grant while it is not revoked and not expired. The organizer
   leaving, being replaced or losing the role changes nothing. **The deletion of the account that
@@ -213,10 +216,14 @@ How it is built (DONG-106, migration `0020_chat_gating`):
   holds an entitlement; reading never stops. The alternative, keeping the unlock for good after the
   deletion, needs the unlock to hold its own record of the purchase and is a decision for the
   owner. **Account deletion ends the unlock of the deleted person's own purchase** is an
-  owner-confirmed decision (owner, 2026-12-06), no longer open. A **group-grant unlock survives
-  the deletion of the organizer's account**: a group grant belongs to the group, not to the
-  organizer (0019 deletes only the grants of the deleted user), so the conversation stays open
-  for the group's members after the organizer is gone.
+  owner-confirmed decision (owner, 2026-12-06), no longer open. Only an unlock **stored from a group
+  grant** survives the deletion of the organizer's account: a group grant belongs to the group, not
+  to the organizer (0019 deletes only the grants of the deleted user), so such a conversation
+  stays open for the group's members after the organizer is gone. `chat_unlock_store` prefers the
+  organizer's own purchase over a group grant, so an organizer who holds both stores the
+  purchase-backed unlock, and that unlock ends with the account (0019 deletes the purchases and the
+  unlock cascades). In a finalized or settled event this leaves the members locked until an
+  operator grants again. **Known gap, owner decision pending (DONG-115).**
 - **A member may post** when the member holds an own active `chat` entitlement, or is the
   account that unlocked this conversation (so an organizer who unlocked it with a group grant
   does not lose the right by leaving the group). Another organizer who did not unlock it needs an
