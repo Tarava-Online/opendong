@@ -92,6 +92,39 @@ def test_chat_gating_downgrade_then_upgrade(db_env: DbEnv) -> None:
     command.upgrade(cfg, "head")
 
 
+_MEMBER_LEFT_DEF = (
+    "SELECT pg_get_functiondef(p.oid), p.prosecdef, p.proconfig, p.proacl::text, "
+    "pg_get_userbyid(p.proowner) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
+    "WHERE n.nspname = 'public' AND p.proname = 'chat_unlock_member_left'"
+)
+
+
+@pytest.mark.usefixtures("no_receipts")
+def test_member_left_locks_the_events_in_id_order_and_the_downgrade_restores_it(
+    db_env: DbEnv,
+) -> None:
+    """0021: the loop over the member's events locks them ``ORDER BY id FOR UPDATE`` (so an organizer
+    change that does not take locked_roster cannot cross it); owner, SECURITY DEFINER, search_path
+    (pg_temp last) and grants are those of 0020, and the downgrade puts the 0020 body back."""
+    url = db_env.admin_url
+    cfg = alembic_config(db_env.owner_url)
+
+    def definition() -> tuple:
+        return asyncio.run(admin_query(url, _MEMBER_LEFT_DEF))[0]
+
+    new = definition()
+    body = " ".join(new[0].split())
+    assert "ORDER BY e.id FOR UPDATE OF e LOOP" in body
+    command.downgrade(cfg, "0020_chat_gating")
+    old = definition()
+    assert "FOR UPDATE" not in old[0] and "ORDER BY e.id LOOP" in " ".join(old[0].split())
+    # Same attributes: SECURITY DEFINER, the search_path, the grants and the owner.
+    assert new[1:] == old[1:]
+    assert new[1] is True and new[2] == ["search_path=pg_catalog, public, pg_temp"]
+    command.upgrade(cfg, "head")
+    assert definition() == new
+
+
 def test_the_switch_is_off_after_the_migration_and_has_one_row(db_env: DbEnv) -> None:
     url = db_env.admin_url
     cfg = alembic_config(db_env.owner_url)

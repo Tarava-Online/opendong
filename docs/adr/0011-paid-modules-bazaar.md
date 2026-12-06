@@ -204,7 +204,7 @@ How it is built (DONG-106, migration `0020_chat_gating`):
 - **When a stored unlock is valid.** While its source is: a purchase is valid while its state is
   `active` (not `refunded`); a grant while it is not revoked and not expired. The organizer
   leaving, being replaced or losing the role changes nothing. **The deletion of the account that
-  holds the source also ends it** (decided in DONG-106; the owner may overturn it): the deletion
+  holds the source also ends it** (decided in DONG-106 and confirmed by the owner on 2026-12-06): the deletion
   releases the account's purchases and grants (0019 deletes the rows so the person can bind the
   token to a new account), and the unlock's keys cascade with them, so the deletion never fails
   and never leaves a conversation unlocked by a purchase that no longer exists. Otherwise one
@@ -212,7 +212,11 @@ How it is built (DONG-106, migration `0020_chat_gating`):
   second account. The conversation locks again until a member's next post finds an organizer who
   holds an entitlement; reading never stops. The alternative, keeping the unlock for good after the
   deletion, needs the unlock to hold its own record of the purchase and is a decision for the
-  owner.
+  owner. **Account deletion ends the unlock of the deleted person's own purchase** is an
+  owner-confirmed decision (owner, 2026-12-06), no longer open. A **group-grant unlock survives
+  the deletion of the organizer's account**: a group grant belongs to the group, not to the
+  organizer (0019 deletes only the grants of the deleted user), so the conversation stays open
+  for the group's members after the organizer is gone.
 - **A member may post** when the member holds an own active `chat` entitlement, or is the
   account that unlocked this conversation (so an organizer who unlocked it with a group grant
   does not lose the right by leaving the group). Another organizer who did not unlock it needs an
