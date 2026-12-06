@@ -264,8 +264,7 @@ _ENFORCE_ROW = text(
     "SELECT enforced, changed_at, changed_by FROM billing_config WHERE singleton FOR UPDATE"
 )
 _ENFORCE_SET = text(
-    "UPDATE billing_config SET enforced = :on, changed_at = now(), changed_by = :by "
-    "WHERE singleton"
+    "UPDATE billing_config SET enforced = :on, changed_at = now(), changed_by = :by WHERE singleton"
 )
 
 

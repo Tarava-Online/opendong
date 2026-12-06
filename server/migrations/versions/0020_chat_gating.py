@@ -129,8 +129,7 @@ def _create_tables() -> None:
     # No DELETE policy: with forced row level security the row cannot be deleted, so "no row"
     # (which reads as off) cannot be made by accident.
     _run(
-        f"CREATE POLICY billing_config_select ON billing_config FOR SELECT TO {OWNER} "
-        "USING (true)"
+        f"CREATE POLICY billing_config_select ON billing_config FOR SELECT TO {OWNER} USING (true)"
     )
     _run(
         f"CREATE POLICY billing_config_insert ON billing_config FOR INSERT TO {OWNER} "

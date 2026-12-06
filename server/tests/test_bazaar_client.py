@@ -27,7 +27,7 @@ from app.main import create_app
 from app.settings import Settings
 from tests.conftest import DbEnv, set_enforcement
 
-API_TOKEN ="api-token-SECRET-1234"
+API_TOKEN = "api-token-SECRET-1234"
 PURCHASE = "purchase-token-SECRET-5678"
 LINKED = "linked-token-SECRET-9012"
 BASE = "https://bazaar.test/devapi/v2/api"
