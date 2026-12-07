@@ -15,6 +15,11 @@ on:
         description: Branch, tag or commit to build
         required: false
         default: main
+      flavor:
+        description: Flavor to build (bazaar is for the Cafe Bazaar store and never published here)
+        type: choice
+        options: [all, foss, play, bazaar]
+        default: all
 
 permissions: {}
 
@@ -86,11 +91,14 @@ jobs:
             --arg search "$APP_MAP_SEARCH_URL" \
             '{API_BASE_URL: $url, MAP_TILE_URL: $tiles, MAP_SEARCH_URL: $search}' >"$dir/env.json"
       - name: Build signed APKs
+        env:
+          # A tag push always builds foss and play; only a manual run picks a flavor.
+          FLAVOR: ${{ github.event_name == 'workflow_dispatch' && inputs.flavor || 'all' }}
         run: |
           tool/build_release.sh \
             --key-properties "$RUNNER_TEMP/release-signing/key.properties" \
             --env-file "$RUNNER_TEMP/release-signing/env.json" \
-            --flavor all \
+            --flavor "$FLAVOR" \
             --out dist
       - name: Remove signing inputs
         if: always()
