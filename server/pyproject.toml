@@ -61,6 +61,7 @@ select = ["E", "F", "I", "B", "UP", "S", "ASYNC"]
 # The chat tests import the fixtures of tests/chat_helpers.py by name, so a test argument
 # "world" looks like a redefinition.
 "tests/test_chat_*.py" = ["F811"]
+"tests/test_media_*.py" = ["F811"]
 
 [tool.bandit]
 exclude_dirs = ["tests"]

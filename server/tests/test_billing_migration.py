@@ -119,7 +119,7 @@ def test_the_downgrade_refuses_while_a_purchase_exists(db_env: DbEnv) -> None:
         assert asyncio.run(admin_query(url, "SELECT count(*) FROM billing_purchases")) == [(1,)]
         # The head: the refusal also rolls back the downgrade of 0020.
         assert asyncio.run(admin_query(url, "SELECT version_num FROM alembic_version")) == [
-            ("0021_chat_gating_followup",)
+            ("0022_media_gating",)
         ]
     finally:
         asyncio.run(admin_query(url, "DELETE FROM users WHERE phone_e164 = '+989129990001'"))
@@ -150,7 +150,7 @@ def test_the_downgrade_refuses_while_a_grant_is_live(db_env: DbEnv) -> None:
             assert "Nothing was changed" in str(excinfo.value), until
             assert _schema(url) == schema
             assert asyncio.run(admin_query(url, "SELECT version_num FROM alembic_version")) == [
-                ("0021_chat_gating_followup",)
+                ("0022_media_gating",)
             ]
         # A revoked grant and an expired one do not block it.
         asyncio.run(admin_query(url, "DELETE FROM entitlement_grants"))

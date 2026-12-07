@@ -332,6 +332,7 @@ async def test_security_definer_functions(db_env: DbEnv) -> None:
     # trigger function) and 0020 (8: billing_enforced and chat_unlock_event for the app,
     # entitlement_active_in, chat_unlock_valid, chat_gate_reason and chat_unlock_store as
     # helpers, and the 2 trigger functions that store the unlock; chat_access and chat_audience
-    # are replaced, not added, and the truncate guard is an invoker); that of 0017 is in
+    # are replaced, not added, and the truncate guard is an invoker) and 0022 (2:
+    # media_gate_reason as a helper and media_upload_reason for the app); that of 0017 is in
     # FUNCTIONS.
-    assert total == len(FUNCTIONS) + 4 + 3 + 2 + 3 + 8 + 6 + 12 + 4 + 7 + 2 + 9 + 28 + 13 + 8
+    assert total == len(FUNCTIONS) + 4 + 3 + 2 + 3 + 8 + 6 + 12 + 4 + 7 + 2 + 9 + 28 + 13 + 8 + 2
