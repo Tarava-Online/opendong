@@ -16,6 +16,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 
+from app.auth.setup import StartupConfigError
 from app.billing.bazaar import BazaarClient
 from app.billing.service import MAX_REFRESH_ROWS
 from app.db import user_session
@@ -1450,6 +1451,48 @@ async def test_no_secret_reaches_a_log_a_response_or_the_database_in_the_clear(
     stored = await shop.sql("SELECT payload_hash FROM billing_intents")
     assert all(len(bytes(h)) == 32 for (h,) in stored)
     assert {r.name for r in caplog.records} & {"opendong.billing"}
+
+
+async def test_only_the_products_on_sale_are_listed_and_bought(make_shop) -> None:
+    shop = await make_shop(billing_skus=" chat_unlock, media_30d ,")
+    alice = await shop.user()
+    body = (await alice.get("/v1/billing/products")).json()
+    assert [p["sku"] for p in body["products"]] == ["chat_unlock", "media_30d"]
+    await shop.intent(alice, "media_30d")
+    r = await alice.post("/v1/billing/intents", {"sku": "media_90d"})
+    assert error(r) == (422, "unknown_sku")
+    assert await count(shop, "billing_intents") == 1
+
+
+@pytest.mark.parametrize("raw", ["", "  ", " , ,"])
+async def test_an_empty_list_sells_everything(make_shop, raw: str) -> None:
+    shop = await make_shop(billing_skus=raw)
+    alice = await shop.user()
+    assert len((await alice.get("/v1/billing/products")).json()["products"]) == 5
+
+
+async def test_a_paid_product_that_left_the_shop_keeps_working(make_shop) -> None:
+    shop = await make_shop()
+    alice = await shop.user()
+    # Started while the product was still on sale, bound after it was taken off.
+    payload = await shop.intent(alice, "media_90d")
+    shop.billing.on_sale = frozenset({"chat_unlock"})
+    shop.bazaar.sub("media_90d", "late-token", later(days=90))
+    r = await shop.buy(alice, "media_90d", "late-token", payload)
+    assert r.status_code == 200, r.text
+    # Restore (no payload) and refresh.
+    r = await shop.buy(alice, "media_90d", "late-token")
+    assert r.status_code == 200, r.text
+    await age(shop)
+    assert (await alice.post("/v1/billing/refresh")).status_code == 200
+    assert (await shop.entitlements(alice))["media"]["active"] is True
+
+
+async def test_an_unknown_product_in_the_list_stops_the_start(make_api) -> None:
+    with pytest.raises(StartupConfigError) as excinfo:
+        await make_api(billing_skus="chat_unlock,media_secret_value")
+    assert "OPENDONG_BILLING_SKUS" in str(excinfo.value)
+    assert "secret_value" not in str(excinfo.value)
 
 
 async def test_a_database_error_does_not_leak_the_token(

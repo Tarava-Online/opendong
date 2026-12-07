@@ -197,6 +197,15 @@ print(f"restored {count} objects")
 The automated tests run this Python code against a fake store. It has not been tried against a
 real Garage, so rehearse a restore on a spare server before you depend on it.
 
+## Products on sale (paid modules)
+
+Cafe Bazaar still answers price details for a product that is switched off in its panel, so the
+server has its own list. `OPENDONG_BILLING_SKUS` in `.env` names the products that can be bought,
+comma separated: `chat_unlock`, `media_30d`, `media_90d`, `media_180d`, `media_365d`. Empty
+means all of them; an unknown name stops the API from starting. The app offers only these, and no
+purchase can be started for another. A purchase already paid keeps working, and can still be
+bound, restored and refreshed. After a change: `docker compose up -d api`.
+
 ## Refund sweep (paid modules)
 
 Only for a server that sells the paid modules on Cafe Bazaar (ADR-0011) and has the Bazaar API

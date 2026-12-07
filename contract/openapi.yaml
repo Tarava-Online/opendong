@@ -3085,7 +3085,8 @@ paths:
       tags: [billing]
       summary: The products this server sells (no prices)
       description: |
-        The app reads the prices from Bazaar at run time (ADR-0011). `configured` is false when
+        Only the products on sale are listed: the operator may limit them. A product that was
+        taken off sale after it was paid for is still bound, restored and refreshed. The app reads the prices from Bazaar at run time (ADR-0011). `configured` is false when
         the server has no Bazaar API token: nothing can be bought. `enforced` tells whether the
         server acts on entitlements at all: a switch in the server's database that only the
         operator flips (default off), no setting.
@@ -3121,7 +3122,7 @@ paths:
       description: |
         The app hands `payload` to Bazaar as the developer payload when it starts the purchase.
         It is shown once and valid 15 minutes; the server keeps only its SHA-256. 10 per hour per
-        account, which is the only limit. `unknown_sku` (422) for a SKU that is not sold;
+        account, which is the only limit. `unknown_sku` (422) for a SKU that is not on sale here;
         `billing_unavailable` (503) when the server has no Bazaar API token.
       security: [{ bearerAuth: [] }]
       requestBody:

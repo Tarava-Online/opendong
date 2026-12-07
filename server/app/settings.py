@@ -97,6 +97,9 @@ class Settings(BaseSettings):
     # The most calls to Bazaar per hour for the whole server (the purchase and refresh routes and
     # the sweep share one Redis counter, app.billing.cap).
     bazaar_calls_per_hour: int = Field(default=300, ge=1, le=100000)
+    # The products on sale, comma-separated SKU ids (app.billing.skus). Empty means all of them.
+    # Only new purchases are limited. Validated in app.billing.setup.
+    billing_skus: str | None = None
 
     @field_validator("database_url")
     @classmethod
