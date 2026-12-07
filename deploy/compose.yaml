@@ -54,6 +54,8 @@ services:
       OPENDONG_S3_ACCESS_KEY_FILE: /run/secrets/s3_access_key
       OPENDONG_S3_SECRET_KEY_FILE: /run/secrets/s3_secret_key
       OPENDONG_SMTP_PASSWORD_FILE: /run/secrets/smtp_password
+      # Cafe Bazaar purchases (ADR-0011). An empty file means billing is not configured.
+      OPENDONG_BAZAAR_API_TOKEN_FILE: /run/secrets/bazaar_api_token
       # Push servers the API may post to; empty means push is off (deploy/README.md).
       OPENDONG_PUSH_ALLOWED_ORIGINS: ${OPENDONG_PUSH_ALLOWED_ORIGINS:-}
     secrets:
@@ -64,6 +66,7 @@ services:
       - s3_access_key
       - s3_secret_key
       - smtp_password
+      - bazaar_api_token
     ports:
       - "${BIND_ADDRESS:-127.0.0.1}:${API_PORT:-8000}:8000"
 
@@ -176,10 +179,11 @@ secrets:
   s3_access_key: { file: ./secrets/s3_access_key }
   s3_secret_key: { file: ./secrets/s3_secret_key }
   smtp_password: { file: ./secrets/smtp_password }
-  # The per-app Cafe Bazaar API token (./set-secret.sh bazaar_api_token). Only the `billing`
-  # profile uses it for now. Compose may refuse every service when a top-level secret's file is
-  # missing, so ./set-secret.sh creates an EMPTY placeholder here (an empty file means billing
-  # is not configured) and `docker compose config -q` must pass before an update.
+  # The per-app Cafe Bazaar API token (./set-secret.sh bazaar_api_token). The API (to check
+  # purchases) and the `billing` profile use it. Compose may refuse every service
+  # when a top-level secret's file is missing, so ./set-secret.sh creates an EMPTY placeholder
+  # here (an empty file means billing is not configured) and `docker compose config -q` must
+  # pass before an update.
   bazaar_api_token: { file: ./secrets/bazaar_api_token }
 
 volumes:
