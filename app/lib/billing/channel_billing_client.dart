@@ -55,7 +55,7 @@ class ChannelBillingClient implements BillingClient {
         failure = e;
       }
     }
-    if (!answered && failure != null) throw failure!;
+    if (!answered && failure != null) throw failure;
     return [
       for (final row in rows)
         if (row is Map && row['sku'] is String && row['price'] is String)
