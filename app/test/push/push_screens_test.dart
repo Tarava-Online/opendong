@@ -5,6 +5,7 @@ import 'package:dongino/api/api_error.dart';
 import 'package:dongino/api/group_models.dart';
 import 'package:dongino/auth/auth_providers.dart';
 import 'package:dongino/auth/session_store.dart';
+import 'package:dongino/features/profile/notification_section.dart';
 import 'package:dongino/groups/group_providers.dart';
 import 'package:dongino/push/push_platform.dart';
 import 'package:dongino/push/push_registration.dart';
@@ -60,6 +61,20 @@ void main() {
   setUpAll(loadAppFonts);
 
   group('setting', () {
+    testWidgets('not offered where the build hides it', (tester) async {
+      await pumpApp(
+        tester,
+        overrides: [
+          ...PushFakes().overrides,
+          notificationSettingOfferedProvider.overrideWithValue(false),
+        ],
+      );
+      await tester.tap(find.text('پروفایل'));
+      await tester.pumpAndSettle();
+      expect(find.text(_title, skipOffstage: false), findsNothing);
+      expect(find.byType(SwitchListTile, skipOffstage: false), findsNothing);
+    });
+
     testWidgets('off: nothing is registered or asked', (tester) async {
       final push = await _open(tester);
       expect(_tile(tester).value, isFalse);
