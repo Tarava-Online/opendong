@@ -46,6 +46,28 @@ void main() {
     );
   });
 
+  test('billing: no payment links, no storage, no prices in the code', () {
+    final billing = [
+      for (final path in sources.keys)
+        if (path.startsWith('lib/billing/') ||
+            path.startsWith('lib/features/billing/'))
+          path,
+    ];
+    expect(billing, contains('lib/billing/purchase_controller.dart'));
+    for (final path in billing) {
+      final text = sources[path]!;
+      // Bazaar rule: no link to another way of paying.
+      expect(text, isNot(contains('url_launcher')), reason: path);
+      expect(text, isNot(contains('http')), reason: path);
+      // Purchase tokens are never stored on the phone.
+      expect(text, isNot(contains('SecureKeyValueStore')), reason: path);
+      expect(text, isNot(contains('dart:io')), reason: path);
+      expect(text, isNot(contains('shared_preferences')), reason: path);
+    }
+    // The store's library is Kotlin only; Dart reaches it by channel.
+    expect(matching('poolakey'), isEmpty);
+  });
+
   test('money code has no fractional numbers', () {
     // Everything that holds or computes amounts; screens use doubles for
     // layout only.

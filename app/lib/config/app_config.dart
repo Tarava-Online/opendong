@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show appFlavor;
 
 /// Build-time configuration, passed with `--dart-define-from-file=env.json`.
 ///
@@ -13,6 +14,28 @@ abstract final class AppConfig {
       usableBaseUrl(_rawApiBaseUrl, debug: kDebugMode);
 
   static bool get isServerConfigured => apiBaseUrl.isNotEmpty;
+
+  /// The public privacy policy. Opened in the external browser from the
+  /// profile menu and the purchase screen (Cafe Bazaar requires it to be
+  /// reachable); it is a plain link to our own page, never a payment link.
+  static const String privacyPolicyUrl =
+      'https://dongino.tarava.online/privacy/';
+
+  static const String _rawBilling = String.fromEnvironment('BILLING');
+
+  /// True only in the `bazaar` flavor (`--dart-define=BILLING=bazaar`): the
+  /// purchase screen talks to Cafe Bazaar through the native bridge. Any
+  /// other value, and every other flavor, has no way to buy (ADR-0011).
+  static bool get useBazaarBilling => bazaarBillingFor(
+    flavor: appFlavor,
+    billing: _rawBilling,
+  );
+
+  /// Both the flavor and the define must say `bazaar`: a define alone on
+  /// another flavor (whose manifest has no Bazaar) sells nothing.
+  @visibleForTesting
+  static bool bazaarBillingFor({String? flavor, required String billing}) =>
+      flavor == 'bazaar' && billing == 'bazaar';
 
   static const String _rawMapTileUrl = String.fromEnvironment('MAP_TILE_URL');
 

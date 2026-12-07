@@ -60,6 +60,12 @@ android {
         create("play") {
             dimension = "distribution"
         }
+        // Cafe Bazaar build: the only one with the store's billing library and its
+        // permission (ADR-0011). Build it with --dart-define=BILLING=bazaar.
+        create("bazaar") {
+            dimension = "distribution"
+            proguardFile("proguard-bazaar.pro")
+        }
     }
 
     signingConfigs {
@@ -106,6 +112,9 @@ flutter {
 
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+    // Poolakey (Apache-2.0), Cafe Bazaar's billing SDK. bazaarImplementation: foss and play
+    // do not even resolve it.
+    "bazaarImplementation"("com.github.cafebazaar.Poolakey:poolakey:2.3.0")
 }
 
 kotlin {

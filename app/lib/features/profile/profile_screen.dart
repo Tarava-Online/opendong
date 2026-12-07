@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../api/api_error.dart';
 import '../../auth/auth_providers.dart';
+import '../../billing/billing_providers.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../../push/push_controller.dart';
 import '../../router/app_router.dart';
@@ -14,6 +15,7 @@ import '../events/event_widgets.dart';
 import 'avatar_section.dart';
 import 'notification_section.dart';
 import 'platform_services.dart';
+import 'privacy_link.dart';
 import 'profile_widgets.dart';
 
 /// Suggested name of the export file, e.g. `dongino-export-2026-11-25.json`.
@@ -138,6 +140,17 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                           label: l10n.sessionsTitle,
                           onTap: () => context.push(AppRoutes.profileSessions),
                         ),
+                        if (ref.watch(billingClientProvider).supported) ...[
+                          const Divider(height: 1),
+                          _MenuTile(
+                            icon: AppIcons.chat,
+                            label: l10n.billingMenu,
+                            onTap: () =>
+                                context.push(AppRoutes.profileBilling),
+                          ),
+                        ],
+                        const Divider(height: 1),
+                        const PrivacyLinkTile(),
                         const Divider(height: 1),
                         _MenuTile(
                           icon: AppIcons.download,

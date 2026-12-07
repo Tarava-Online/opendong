@@ -3,6 +3,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'auth/auth_providers.dart';
+import 'billing/purchase_controller.dart';
 import 'expenses/receipt_services.dart';
 import 'l10n/gen/app_localizations.dart';
 import 'push/push_controller.dart';
@@ -30,6 +31,8 @@ class DonginoApp extends ConsumerWidget {
     // handled whichever screen is open.
     ref.listen(pushControllerProvider, (_, _) {});
     ref.listen(pushOpenerProvider, (_, _) {});
+    // Bazaar build only: restores a purchase the server does not know yet.
+    ref.listen(billingStartupProvider, (_, _) {});
     return MaterialApp.router(
       onGenerateTitle: (context) => AppLocalizations.of(context).appName,
       theme: AppTheme.light,

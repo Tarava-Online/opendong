@@ -153,6 +153,14 @@ String authErrorText(AppLocalizations l10n, ApiException e) {
       return l10n.pushUnavailable;
     case ApiErrorCode.invalidPushEndpoint:
       return l10n.errorInvalidPushEndpoint;
+    case ApiErrorCode.unknownSku:
+    case ApiErrorCode.purchaseNotValid:
+    case ApiErrorCode.purchaseNotFound:
+      return l10n.billingErrorRejected;
+    case ApiErrorCode.purchaseBoundToAnotherAccount:
+      return l10n.billingErrorOtherAccount;
+    case ApiErrorCode.billingUnavailable:
+      return l10n.errorUnavailable;
     case ApiErrorCode.validation:
       return l10n.errorValidation;
     case ApiErrorCode.unknown:

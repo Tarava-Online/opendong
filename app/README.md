@@ -88,14 +88,25 @@ Plain `http://` works only in **debug** builds and only for `127.0.0.1` and
 | --- | --- |
 | `foss` | no Google services |
 | `play` | Google Play build (FCM arrives in a later epic) |
+| `bazaar` | Cafe Bazaar build: the only one with in-app purchases (ADR-0011) |
 
-Both use `io.github.opendong.dongino`; debug builds add `.debug` and the label
+All use `io.github.opendong.dongino`; debug builds add `.debug` and the label
 «دونگینو دیباگ».
+
+The `bazaar` flavor adds the Poolakey billing library (Apache-2.0, `bazaarImplementation`
+only, fetched from JitPack for that group alone), the `PAY_THROUGH_BAZAAR` permission and
+a Kotlin bridge (`src/bazaar/.../BillingBridge.kt`, channel `dongino/billing`). `foss` and
+`play` get a no-op bridge and neither the library nor the permission. Build it with
+`--dart-define=BILLING=bazaar`, which turns on the purchase screen (profile → paid
+features); without the define, or in another flavor, there is no way to buy.
+`tool/build_release.sh --flavor bazaar` does both. Purchase tokens are never stored on
+the phone: a purchase the server has not confirmed is restored from Bazaar's own record.
 
 ```sh
 flutter build apk --debug   --flavor foss --dart-define-from-file=env.example.json
 flutter build apk --debug   --flavor play --dart-define-from-file=env.example.json
 flutter build apk --release --flavor foss --dart-define-from-file=env.dev.json
+flutter build apk --debug   --flavor bazaar --dart-define=BILLING=bazaar --dart-define-from-file=env.example.json
 ```
 
 ## Event chat (phase 1: text, delete, realtime)
