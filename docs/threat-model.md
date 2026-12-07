@@ -4,7 +4,7 @@ Status: Draft v1 (2026-11-24), owner epic E0. Derived from `docs/epic-plan.md` s
 Updated 2026-11-27 for expenses and receipts (E4, ADR-0006), 2026-11-28 for payers as editors,
 for invite codes kept on the creating phone (ADR-0004), and for the map picker's place search
 and location permission (ADR-0005, section 3.8), and 2026-12-04 for the chat design
-(ADR-0010, section 3.9).
+(ADR-0010, section 3.9), and 2026-12-06 for the event guest (ADR-0012, section 3.10).
 All mitigations are `planned` until the named epic ships; the status column is updated then.
 
 Method: assets and trust boundaries first, then one STRIDE-style table per actor
@@ -188,6 +188,20 @@ Design: ADR-0010 and `contract/chat-ws.md`.
 | Activity metadata inside a conversation: typing, "seen", the counter advancing on another user's private hide (I) | Others learn when someone is active | Only the highest read position of others is exposed; a private change is an empty frame without identity or message | API (E8) | planned E8 |
 | The operator reads messages (I) | Full disclosure to the operator | Not prevented in v1 (spec D9: TLS and encryption at rest); disclosed in the privacy text | Documentation (E8, E13) | planned E8, E13 |
 | Read the cached chat or outbox from the phone (I) | Private conversation exposed | Encrypted app-private store compiled from source, excluded from backup, wiped with its key on logout, expiry and deletion, deleted content overwritten (`secure_delete`, WAL truncated, no full text index). Residual: old encrypted flash blocks | App (E8) | planned E8 |
+
+### 3.10 Event guest with an account
+
+A person with an account who is invited to one event without joining the group reads and
+chats there (ADR-0012, proposed). All rows are `planned` and apply only when ADR-0012 is accepted.
+
+| Threat | Impact | Mitigation | Enforced in | Status |
+| --- | --- | --- | --- | --- |
+| A guest reads expenses, the ledger, the people list or other events because the visibility predicate was widened for them (I, E) | Disclosure of the group's money and members | `event_visible_to()` and `app_can_see_event()` stay unchanged; a separate `event_guest_can_read()` is used only by the chat functions and a narrow event view; the new tables have no privilege or policy for the application role | Postgres | planned |
+| Guess or reuse an event guest code (S, E) | Unwanted reader in a private conversation | 50-bit code stored as an HMAC, 7 days, one use under a row lock, revoke, the failed-code limiter of ADR-0004 shared with group codes, one 404 `invalid_invite` for every failure | Postgres, API | planned |
+| Free invitations used to avoid paying for chat or media (E) | Lost revenue | Organizer-only invites; cap of 20 per event and 30 guest events per account; guest chat needs an unlocked conversation; guest media counts as the organizer's and needs the organizer's active `media` entitlement | Postgres, API | planned |
+| A guest keeps access after removal, leaving, the end of the event or account deletion (I) | Continued disclosure | Access is computed on every call from the row and the event dates; the 25-second session re-check closes sockets; the audience is computed after each commit | Postgres, API | planned |
+| A guest learns names of children or non-attending members (I) | Privacy | Only attending members' names and photos; dependents and account-less guests as counts; no phone, email, card or IBAN | Postgres | planned |
+| A code or invite flood to enumerate events or exhaust Redis (D) | Nuisance, cost | Per user, per event and per address rate limits that fail closed | API | planned |
 
 ## 4. Residual and accepted risks
 
