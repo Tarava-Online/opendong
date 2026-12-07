@@ -3411,6 +3411,11 @@ components:
           type: array
           items: { type: string }
           description: The allowed push server origins.
+        app_server:
+          type: string
+          description: |
+            The operator's own push server, one of `servers`, which the app may read itself
+            (ADR-0013). Left out when the operator named none.
     PushSubscriptionInput:
       type: object
       additionalProperties: false

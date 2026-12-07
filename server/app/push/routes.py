@@ -20,7 +20,9 @@ Push = Annotated[PushService, Depends(push_service)]
 Auth = Annotated[AuthContext, Depends(current_auth)]
 
 
-@router.get("", operation_id="mePushGet", response_model=PushStatusOut)
+@router.get(
+    "", operation_id="mePushGet", response_model=PushStatusOut, response_model_exclude_none=True
+)
 async def push_get(svc: Push, ctx: Auth) -> dict:
     return await svc.status(ctx)
 

@@ -349,6 +349,41 @@ async def test_deleting_an_account_with_queued_notices(db_env: DbEnv, world: Wor
     assert world.bob.id not in {user for user, _ in await subscriptions(db_env)}
 
 
+async def test_the_operators_own_server_is_named(make_api) -> None:
+    other = "https://other.example.org"
+    api = await make_api(
+        clock=FixedClock(),
+        push_allowed_origins=f"{ORIGIN},{other}",
+        push_app_origin=other,
+        push_transport=FakePush(),
+    )
+    world = await make_world(Users(api))
+    assert await status(world.bob) == {
+        "enabled": True,
+        "subscribed": False,
+        "servers": [ORIGIN, other],
+        "app_server": other,
+    }
+
+
+@pytest.mark.parametrize(
+    ("allowed", "own"),
+    [
+        (None, ORIGIN),
+        (ORIGIN, "https://secret-value.example.org"),
+        (ORIGIN, f"{ORIGIN}/"),
+        (ORIGIN, "http://push.example.org"),
+    ],
+)
+async def test_an_own_server_that_is_not_allowed_stops_the_start(
+    make_api, allowed: str | None, own: str
+) -> None:
+    with pytest.raises(StartupConfigError) as excinfo:
+        await make_api(clock=FixedClock(), push_allowed_origins=allowed, push_app_origin=own)
+    assert "OPENDONG_PUSH_APP_ORIGIN" in str(excinfo.value)
+    assert "secret-value" not in str(excinfo.value)
+
+
 async def test_removing_a_session_row_takes_the_subscription_along(db_env: DbEnv) -> None:
     """Nothing deletes sessions today; a later purge must not fail on these tables."""
     rows = await admin_query(

@@ -58,6 +58,8 @@ services:
       OPENDONG_BAZAAR_API_TOKEN_FILE: /run/secrets/bazaar_api_token
       # Push servers the API may post to; empty means push is off (deploy/README.md).
       OPENDONG_PUSH_ALLOWED_ORIGINS: ${OPENDONG_PUSH_ALLOWED_ORIGINS:-}
+      # The one of them that is yours: the app can then receive without a second app.
+      OPENDONG_PUSH_APP_ORIGIN: ${OPENDONG_PUSH_APP_ORIGIN:-}
     secrets:
       - database_url
       - redis_url
@@ -146,7 +148,10 @@ services:
       NTFY_ENABLE_RESERVATIONS: "false"
       # No NTFY_ATTACHMENT_CACHE_DIR: attachments stay off.
       NTFY_CACHE_FILE: /var/cache/ntfy/cache.db
-      NTFY_CACHE_DURATION: 6h
+      # As long as the API's TTL: a phone that is idle overnight misses less.
+      NTFY_CACHE_DURATION: 24h
+      # Addresses or ranges of a CDN or second proxy in front, comma separated; empty: none.
+      NTFY_PROXY_TRUSTED_HOSTS: ${NTFY_PROXY_TRUSTED_HOSTS:-}
       # Per client address. The API sends to every phone from one address, so these are
       # above ntfy's defaults (60 requests, then one per 5s; 30 subscriptions, which phones
       # behind one carrier NAT also share).
@@ -154,6 +159,10 @@ services:
       NTFY_VISITOR_REQUEST_LIMIT_REPLENISH: 1s
       NTFY_VISITOR_MESSAGE_DAILY_LIMIT: "50000"
       NTFY_VISITOR_SUBSCRIPTION_LIMIT: "100"
+      # A phone that polls by itself re-creates its topic when ntfy has dropped it as idle,
+      # which costs a token (default: 100, then one per minute).
+      NTFY_VISITOR_TOPIC_CREATION_LIMIT_BURST: "500"
+      NTFY_VISITOR_TOPIC_CREATION_LIMIT_REPLENISH: 5s
     ports:
       - "${BIND_ADDRESS:-127.0.0.1}:${NTFY_PORT:-8090}:80"
     volumes:

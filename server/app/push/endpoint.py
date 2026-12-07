@@ -18,19 +18,24 @@ _PATH = r"/[A-Za-z0-9_-]{1,128}(?:\?up=1)?"
 class PushOrigins:
     """The allowed origins. None allowed means push is off."""
 
-    def __init__(self, origins: tuple[str, ...] = ()) -> None:
+    def __init__(self, origins: tuple[str, ...] = (), app_origin: str | None = None) -> None:
         for origin in origins:
             match = _ORIGIN.fullmatch(origin)
             if match is None or (match.group(1) is not None and int(match.group(1)) > 65535):
                 raise ValueError("not an https origin")  # never echo the value
         self.origins = tuple(dict.fromkeys(origins))
         self._patterns = tuple(re.compile(re.escape(o) + _PATH) for o in self.origins)
+        if app_origin is not None and app_origin not in self.origins:
+            raise ValueError("not an allowed origin")
+        # The operator's own server, which the app may poll itself (ADR-0013).
+        self.app_origin = app_origin
 
     @classmethod
-    def parse(cls, raw: str | None) -> "PushOrigins":
+    def parse(cls, raw: str | None, app_origin: str | None = None) -> "PushOrigins":
         """A comma-separated list; empty items are ignored."""
         items = (item.strip() for item in (raw or "").split(","))
-        return cls(tuple(item for item in items if item))
+        own = (app_origin or "").strip() or None
+        return cls(tuple(item for item in items if item), own)
 
     @property
     def enabled(self) -> bool:

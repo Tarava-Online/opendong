@@ -36,3 +36,5 @@ class PushStatusOut(Strict):
     enabled: bool
     subscribed: bool
     servers: list[str]
+    # Left out of the answer when the operator named none (ADR-0013).
+    app_server: str | None = None

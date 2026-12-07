@@ -2,6 +2,8 @@
 
 - Status: Accepted
 - Date: 2026-12-02
+- Amended by [0013](0013-built-in-push-receiver.md): the app can receive without a distributor
+  app.
 - Amended 2026-12-03 after the security review: at most 10 subscriptions per user, an enqueue
   that does not wait for locked rows, a payload padded to 256 bytes, a bounded sender round and
   `push_gone` matching the endpoint.

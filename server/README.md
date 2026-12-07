@@ -79,6 +79,7 @@ Every value comes from an environment variable, or from a file named by `<VARIAB
 | `OPENDONG_INVITE_CODE_KEY` | yes | secret of at least 32 bytes (`openssl rand -hex 32`) that keys the stored invite codes; normally `OPENDONG_INVITE_CODE_KEY_FILE=<path>`. Changing it voids every outstanding invite code |
 | `OPENDONG_OBJECT_SWEEP_INTERVAL_SECONDS` | no | how often queued object deletions are retried (default `300`, 1 to 86400) |
 | `OPENDONG_PUSH_ALLOWED_ORIGINS` | no | comma-separated `https` origins of the UnifiedPush servers the API may call, e.g. `https://push.example.org`; empty (default) means push is off (see Push notifications) |
+| `OPENDONG_PUSH_APP_ORIGIN` | no | the one of those origins that is your own push server; the app may then receive without a distributor app (ADR-0013). Anything not in the list stops the start |
 | `OPENDONG_ENV_FILE` | no | path of a dotenv file to load |
 | `OPENDONG_<NAME>_FILE` | no | read `OPENDONG_<NAME>` from this file instead |
 
@@ -250,7 +251,8 @@ under the `groups` tag.
 
 ## Push notifications
 
-Design: [ADR-0008](../docs/adr/0008-push-notifications.md); migration `0016_push`.
+Design: [ADR-0008](../docs/adr/0008-push-notifications.md); migration `0016_push`. The built-in
+receiver of the app: [ADR-0013](../docs/adr/0013-built-in-push-receiver.md).
 
 - Each entry of `OPENDONG_PUSH_ALLOWED_ORIGINS` is `https://host` or `https://host:port`,
   lowercase, without a path or a trailing slash or dot. Anything else stops the start. An

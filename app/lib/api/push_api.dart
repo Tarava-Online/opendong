@@ -8,6 +8,7 @@ class PushServerStatus {
     required this.enabled,
     required this.subscribed,
     required this.servers,
+    this.appServer,
   });
 
   factory PushServerStatus.fromJson(Map<String, Object?> json) =>
@@ -15,6 +16,7 @@ class PushServerStatus {
         enabled: json['enabled']! as bool,
         subscribed: json['subscribed']! as bool,
         servers: [for (final s in json['servers']! as List) s as String],
+        appServer: json['app_server'] as String?,
       );
 
   /// Whether the operator configured push.
@@ -25,6 +27,10 @@ class PushServerStatus {
 
   /// The push server origins the distributor may use.
   final List<String> servers;
+
+  /// The operator's own push server, which the app may poll itself. Null on an
+  /// older server or when the operator named none.
+  final String? appServer;
 }
 
 /// Typed client for the push endpoints (ADR-0008). Every failure is thrown as

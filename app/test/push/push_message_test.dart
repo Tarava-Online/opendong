@@ -123,16 +123,24 @@ void main() {
       }
     }
 
+    // The two ways into the app without a screen: a distributor's push and
+    // the periodic job of the built-in receiver.
     visit(Directory.current.uri.resolve('lib/push/push_background.dart'));
-    expect(seen.length, greaterThan(3));
+    visit(Directory.current.uri.resolve('lib/push/builtin_job.dart'));
+    expect(seen.any((p) => p.endsWith('/builtin_poller.dart')), isTrue);
     expect(
       seen.where((p) => p.contains('/lib/api/') || p.contains('/lib/auth/')),
       isEmpty,
     );
+    // No HTTP client of the app (dio) among them: the job uses dart:io.
     expect(packages, {
+      'package:flutter',
       'package:flutter_local_notifications',
       'package:flutter_riverpod',
+      'package:flutter_secure_storage',
       'package:unifiedpush',
+      'package:webpush_encryption',
+      'package:workmanager',
     });
   });
 }

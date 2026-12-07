@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/api_error.dart';
@@ -35,6 +36,8 @@ class PushState {
     this.on = false,
     this.busy = false,
     this.servers = const [],
+    this.receivers = const [],
+    this.builtIn = false,
     this.problem,
     this.error,
   });
@@ -45,6 +48,13 @@ class PushState {
   final bool on;
   final bool busy;
   final List<String> servers;
+
+  /// What can deliver here: installed distributor apps and, with
+  /// [builtInDistributorName], the app itself.
+  final List<String> receivers;
+
+  /// The app receives by itself (meaningful while [on]).
+  final bool builtIn;
   final PushProblem? problem;
   final ApiException? error;
 }
@@ -91,6 +101,10 @@ class PushController extends Notifier<PushState>
     if (!_signedIn) {
       return const PushState(availability: PushAvailability.unsupported);
     }
+    final lifecycle = AppLifecycleListener(
+      onResume: () => unawaited(_checkNow()),
+    );
+    ref.onDispose(lifecycle.dispose);
     ref.read(pushRegistrationProvider)?.open();
     Future.microtask(refresh);
     return const PushState(availability: PushAvailability.loading);
@@ -104,6 +118,8 @@ class PushController extends Notifier<PushState>
     bool? on,
     bool busy = false,
     List<String>? servers,
+    List<String>? receivers,
+    bool? builtIn,
     PushProblem? problem,
     ApiException? error,
   }) {
@@ -112,9 +128,40 @@ class PushController extends Notifier<PushState>
       on: on ?? state.on,
       busy: busy,
       servers: servers ?? state.servers,
+      receivers: receivers ?? state.receivers,
+      builtIn: builtIn ?? state.builtIn,
       problem: problem,
       error: error,
     );
+  }
+
+  /// Empty when the phone cannot be asked.
+  Future<List<String>> _receivers() async {
+    try {
+      return await _platform.distributor.distributors();
+    } on Exception {
+      return const [];
+    }
+  }
+
+  Future<bool> _usesBuiltIn() async {
+    try {
+      return await _platform.distributor.current() == builtInDistributorName;
+    } on Exception {
+      return false;
+    }
+  }
+
+  /// The built-in receiver looks for messages while the app is open too.
+  Future<void> _checkNow() async {
+    if (!ref.mounted || !_signedIn) return;
+    if (_platform.distributor case final BuiltInReceiver own) {
+      try {
+        await own.resume();
+      } on Object {
+        // The periodic job tries again.
+      }
+    }
   }
 
   /// Asks the server for the setting. When it is on, registers again, so that a
@@ -125,15 +172,27 @@ class PushController extends Notifier<PushState>
     try {
       final status = await ref.read(pushApiProvider).status();
       if (!_isCurrent(epoch) || state.busy) return;
+      if (_platform.distributor case final BuiltInReceiver own) {
+        own.appServer = status.appServer;
+      }
       if (!status.enabled) {
-        _set(availability: PushAvailability.unavailable, on: false);
+        _set(
+          availability: PushAvailability.unavailable,
+          on: false,
+          receivers: const [],
+        );
         await _dropLeftover(epoch);
         return;
       }
+      final receivers = await _receivers();
+      final builtIn = await _usesBuiltIn();
+      if (!_isCurrent(epoch) || state.busy) return;
       _set(
         availability: PushAvailability.ready,
         on: status.subscribed,
         servers: status.servers,
+        receivers: receivers,
+        builtIn: builtIn,
         problem: status.subscribed ? null : state.problem,
       );
       if (status.subscribed) {
@@ -159,12 +218,17 @@ class PushController extends Notifier<PushState>
       if (!_isCurrent(epoch) || state.busy || !state.on) return;
       if (current != null) {
         await distributor.register();
+        await _checkNow();
         return;
       }
       final installed = await distributor.distributors();
       if (!_isCurrent(epoch) || state.busy || !state.on) return;
       // The distributor app was removed: nothing can arrive any more.
-      if (installed.isEmpty) await _switchOff(PushProblem.noDistributor);
+      if (!installed.any((name) => name != builtInDistributorName)) {
+        await _switchOff(
+          installed.isEmpty ? PushProblem.noDistributor : null,
+        );
+      }
     } on Exception {
       // Tried again at the next start.
     }
@@ -207,7 +271,7 @@ class PushController extends Notifier<PushState>
       final installed = await distributor.distributors();
       if (!_isCurrent(epoch)) return;
       if (installed.isEmpty) {
-        _set(problem: PushProblem.noDistributor);
+        _set(problem: PushProblem.noDistributor, receivers: installed);
         return;
       }
       final chosen = installed.length == 1
@@ -239,7 +303,11 @@ class PushController extends Notifier<PushState>
       }
       final stored = await registration.upload(endpoint, epoch: session);
       if (!_isCurrent(epoch)) return;
-      _set(on: stored);
+      _set(
+        on: stored,
+        receivers: installed,
+        builtIn: chosen == builtInDistributorName,
+      );
     } on ApiException catch (e) {
       if (!_isCurrent(epoch)) return;
       // The answer may be lost after the server stored it: delete as well.

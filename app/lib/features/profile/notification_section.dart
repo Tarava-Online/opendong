@@ -4,15 +4,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../config/app_config.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../../push/push_controller.dart';
+import '../../push/push_platform.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
 import '../auth/auth_error_text.dart';
 
-/// Not offered in the Bazaar build for now: notifications still need a second
-/// app (a UnifiedPush distributor) until the app can receive them itself
-/// (DONG-84).
-final notificationSettingOfferedProvider = Provider<bool>(
+/// Whether this build may tell the user to install another app. The Bazaar
+/// build may not: there the setting is hidden when nothing on the phone can
+/// deliver.
+final mayAskForDistributorProvider = Provider<bool>(
   (ref) => !AppConfig.useBazaarBilling,
 );
 
@@ -34,7 +35,20 @@ class NotificationSection extends ConsumerWidget {
           for (final name in distributors)
             SimpleDialogOption(
               onPressed: () => Navigator.of(context).pop(name),
-              child: Text(name, textDirection: TextDirection.ltr),
+              child: name == builtInDistributorName
+                  ? Text(AppLocalizations.of(context).pushPickBuiltIn)
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(name, textDirection: TextDirection.ltr),
+                        // Said only where there is a delayed choice too.
+                        if (distributors.contains(builtInDistributorName))
+                          Text(
+                            AppLocalizations.of(context).pushPickInstant,
+                            style: AppTypography.bodySm,
+                          ),
+                      ],
+                    ),
             ),
         ],
       ),
@@ -56,18 +70,30 @@ class NotificationSection extends ConsumerWidget {
         _serverList(push.servers),
       ),
       PushProblem.registrationFailed => l10n.pushRegistrationFailed,
-      null => l10n.pushSettingHint,
+      null => _delayed(push) ? l10n.pushBuiltInHint : l10n.pushSettingHint,
     };
   }
 
+  /// The app delivers by itself, or would do so without asking.
+  bool _delayed(PushState push) => push.on
+      ? push.builtIn
+      : push.receivers.length == 1 &&
+            push.receivers.single == builtInDistributorName;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    if (!ref.watch(notificationSettingOfferedProvider)) {
-      return const SizedBox.shrink();
-    }
+    final mayAsk = ref.watch(mayAskForDistributorProvider);
     final push = ref.watch(pushControllerProvider);
     if (push.availability == PushAvailability.unsupported ||
         push.availability == PushAvailability.loading) {
+      return const SizedBox.shrink();
+    }
+    final nothingDelivers =
+        !push.on &&
+        (push.receivers.isEmpty || push.problem == PushProblem.noDistributor);
+    if (!mayAsk &&
+        push.availability != PushAvailability.failed &&
+        nothingDelivers) {
       return const SizedBox.shrink();
     }
     final l10n = AppLocalizations.of(context);

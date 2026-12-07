@@ -101,6 +101,9 @@ class PushFakes {
   bool enabled = true;
   bool subscribed = false;
 
+  /// The operator's own push server; null = the field is left out.
+  String? appServer;
+
   /// An older server: no push endpoints.
   bool missing = false;
 
@@ -131,6 +134,7 @@ class PushFakes {
           'enabled': enabled,
           'subscribed': subscribed,
           'servers': enabled ? [pushServer] : <String>[],
+          'app_server': ?appServer,
         });
       case ('PUT', '/v1/me/push/subscription'):
         final error = putError;
