@@ -1,12 +1,20 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../config/app_config.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../../push/push_controller.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
 import '../auth/auth_error_text.dart';
+
+/// Not offered in the Bazaar build for now: notifications still need a second
+/// app (a UnifiedPush distributor) until the app can receive them itself
+/// (DONG-84).
+final notificationSettingOfferedProvider = Provider<bool>(
+  (ref) => !AppConfig.useBazaarBilling,
+);
 
 /// Addresses keep their left-to-right order inside the Persian text.
 String _serverList(List<String> servers) =>
@@ -54,6 +62,9 @@ class NotificationSection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    if (!ref.watch(notificationSettingOfferedProvider)) {
+      return const SizedBox.shrink();
+    }
     final push = ref.watch(pushControllerProvider);
     if (push.availability == PushAvailability.unsupported ||
         push.availability == PushAvailability.loading) {
