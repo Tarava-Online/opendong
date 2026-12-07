@@ -1,7 +1,9 @@
 import 'package:chat_kit/chat_kit.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
+import '../../billing/billing_providers.dart';
 import '../../chat/chat_providers.dart';
 import '../../chat/chat_strings.dart';
 import '../../chat/chat_theme.dart';
@@ -9,7 +11,9 @@ import '../../core/jalali_format.dart';
 import '../../groups/group_providers.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../../theme/app_tokens.dart';
+import '../../router/app_router.dart';
 import '../../theme/app_typography.dart';
+import 'chat_gate.dart';
 
 /// The chat of one event (Stitch screen "Event Chat"): a header with the event
 /// name and the member count, and the kit's [ChatView].
@@ -17,7 +21,15 @@ import '../../theme/app_typography.dart';
 /// The server decides who may read: without access the kit shows only its
 /// generic "not found" text, never anything about the event or its members.
 class EventChatScreen extends ConsumerWidget {
-  const EventChatScreen({required this.eventId, this.title, super.key});
+  const EventChatScreen({
+    required this.eventId,
+    this.title,
+    this.onOpenPurchase,
+    super.key,
+  });
+
+  /// Opens the purchase screen; the router's billing page when null.
+  final VoidCallback? onOpenPurchase;
 
   final String eventId;
 
@@ -29,6 +41,15 @@ class EventChatScreen extends ConsumerWidget {
     final l10n = AppLocalizations.of(context);
     final theme = Theme.of(context);
     final groupId = ref.watch(currentGroupProvider.select((g) => g?.id));
+    // A purchase that completes (the entitlements refresh) opens the chat
+    // without leaving the screen.
+    ref.listen(entitlementsProvider.select((e) => e.chatActive), (was, now) {
+      if (now && was == false && groupId != null) {
+        ref
+            .read(chatControllerProvider(eventConversation(groupId, eventId)))
+            ?.reload();
+      }
+    });
     final controller = groupId == null
         ? null
         : ref.watch(
@@ -83,6 +104,15 @@ class EventChatScreen extends ConsumerWidget {
             : ChatView(
                 controller: controller,
                 strings: AppChatStrings(l10n),
+                readOnlyBuilder: (context, reason) => !isMoneyReason(reason)
+                    ? null
+                    : ChatGate(
+                        eventId: eventId,
+                        reason: reason!,
+                        onOpenPurchase:
+                            onOpenPurchase ??
+                            () => context.push(AppRoutes.profileBilling),
+                      ),
                 theme: buildChatTheme(theme),
               ),
       ),
