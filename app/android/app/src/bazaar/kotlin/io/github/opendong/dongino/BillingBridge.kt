@@ -93,10 +93,14 @@ private class Bridge(private val activity: Activity) {
     val registry = ActivityRegistry(activity)
 
     // The signature is checked by our server against Bazaar, not on the phone: no key in the app.
-    private val payment = Payment(
+    private fun newPayment() = Payment(
         context = activity,
         config = PaymentConfiguration(localSecurityCheck = SecurityCheck.Disable),
     )
+
+    // One per connection: a disconnect stops Poolakey's background thread for good, and a
+    // Payment used again after it never answers a price or purchase query.
+    private var payment = newPayment()
     private var connection: Connection? = null
     private var connected = false
 
@@ -146,6 +150,7 @@ private class Bridge(private val activity: Activity) {
             reply.error("failed")
             return
         }
+        payment = newPayment()
         connection = payment.connect {
             connectionSucceed {
                 connected = true

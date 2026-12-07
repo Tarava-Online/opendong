@@ -44,20 +44,17 @@ class ChannelBillingClient implements BillingClient {
     BillingException? failure;
     var answered = false;
     final rows = <Object?>[];
-    await Future.wait([
-      for (final group in groups)
-        () async {
-          try {
-            final found = await _query<List<Object?>>('skuDetails', {
-              'skus': group,
-            });
-            answered = true;
-            rows.addAll(found ?? const <Object?>[]);
-          } on BillingException catch (e) {
-            failure = e;
-          }
-        }(),
-    ]);
+    // One after the other: on some Bazaar versions the library keeps only one
+    // pending price question at a time.
+    for (final group in groups) {
+      try {
+        final found = await _query<List<Object?>>('skuDetails', {'skus': group});
+        answered = true;
+        rows.addAll(found ?? const <Object?>[]);
+      } on BillingException catch (e) {
+        failure = e;
+      }
+    }
     if (!answered && failure != null) throw failure!;
     return [
       for (final row in rows)
