@@ -28,6 +28,49 @@ void main() {
     expect(find.textContaining('هر ۳۰ روز'), findsNWidgets(3));
   });
 
+  testWidgets('a module that is not on sale has no card', (tester) async {
+    final fakes = BillingFakes();
+    // The store still knows every price; the server sells chat only.
+    fakes.api.sold = {'chat_unlock'};
+    await pumpScreen(tester, const PurchaseScreen(), overrides: fakes.overrides);
+    expect(find.text('چت دورهمی'), findsOneWidget);
+    expect(find.text('فایل و عکس مشترک'), findsNothing);
+  });
+
+  testWidgets('what the user has stays visible when it left the shop', (
+    tester,
+  ) async {
+    final fakes = BillingFakes();
+    fakes.api
+      ..sold = {'media_30d'}
+      ..current = const Entitlements(
+        loaded: true,
+        enforced: true,
+        chatActive: true,
+      );
+    await pumpScreen(tester, const PurchaseScreen(), overrides: fakes.overrides);
+    expect(find.text('چت دورهمی'), findsOneWidget);
+    expect(find.text('فعال است'), findsOneWidget);
+    expect(find.text('۳۰ روزه'), findsOneWidget);
+  });
+
+  testWidgets('an active media plan keeps its card with nothing to sell', (
+    tester,
+  ) async {
+    final fakes = BillingFakes();
+    fakes.api
+      ..sold = {'chat_unlock'}
+      ..current = const Entitlements(
+        loaded: true,
+        enforced: true,
+        mediaActive: true,
+      );
+    await pumpScreen(tester, const PurchaseScreen(), overrides: fakes.overrides);
+    expect(find.text('فایل و عکس مشترک'), findsOneWidget);
+    expect(find.text('فعال است'), findsOneWidget);
+    expect(find.text('۳۰ روزه'), findsNothing);
+  });
+
   testWidgets('a price the store did not send is not shown', (tester) async {
     final fakes = BillingFakes();
     fakes.client.prices.remove('media_365d');

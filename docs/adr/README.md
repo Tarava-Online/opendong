@@ -11,10 +11,11 @@ We use the format described by Michael Nygard: one short file per decision.
 | [0005](0005-events-attendance-lifecycle.md) | Events, attendance and lifecycle | Accepted; amended by 0006 and 0007 | 2026-11-25 |
 | [0006](0006-expenses-receipts.md) | Expenses and receipts | Accepted; amended by 0007 | 2026-11-27 |
 | [0007](0007-ledger-fund-settlement.md) | Ledger, fund, dong engine and settlement | Accepted | 2026-11-28 |
-| [0008](0008-push-notifications.md) | Push notifications over UnifiedPush | Accepted | 2026-12-02 |
+| [0008](0008-push-notifications.md) | Push notifications over UnifiedPush | Accepted; amended by 0013 | 2026-12-02 |
 | [0010](0010-chat-module.md) | Chat as a reusable module | Accepted | 2026-12-04 |
 | [0011](0011-paid-modules-bazaar.md) | Paid modules on Cafe Bazaar: purchases and entitlements | Proposed | 2026-12-05 |
 | [0012](0012-event-guest.md) | Event guest with an account: one event, no group membership | Proposed | 2026-12-06 |
+| [0013](0013-built-in-push-receiver.md) | A built-in receiver for push notifications | Accepted | 2026-12-07 |
 
 ## Adding an ADR
 

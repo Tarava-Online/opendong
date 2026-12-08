@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.auth.setup import StartupConfigError
 from app.billing.bazaar import check_api_token
+from app.billing.skus import all_skus
 from app.settings import ENV_PREFIX, Settings
 
 logger = logging.getLogger("opendong.billing")
@@ -38,10 +39,28 @@ async def read_enforced(sessionmaker: async_sessionmaker[AsyncSession]) -> bool:
         ) from None
 
 
+def skus_on_sale(settings: Settings) -> frozenset[str]:
+    """The SKU ids that can be bought (OPENDONG_BILLING_SKUS); empty means all of them. An id
+    that does not exist fails the start."""
+    known = frozenset(info.sku for info in all_skus())
+    parts = (part.strip() for part in (settings.billing_skus or "").split(","))
+    named = frozenset(part for part in parts if part)
+    if not named:
+        return known
+    if not named <= known:
+        logger.error("OPENDONG_BILLING_SKUS names a SKU that does not exist")
+        raise StartupConfigError(
+            "OPENDONG_BILLING_SKUS must be a comma-separated list of: " + ", ".join(sorted(known))
+        )
+    return named
+
+
 def check_billing(settings: Settings, enforced: bool) -> None:
     """Refuse to start when enforcement is on (``enforced``, from the database) but billing
-    cannot work, or when the token file or base URL is unusable. No token file and enforcement
-    off is the normal state of a self-hosted server."""
+    cannot work, when the token file or base URL is unusable, or when the list of products on
+    sale names an unknown one. No token file and enforcement off is the normal state of a
+    self-hosted server."""
+    skus_on_sale(settings)
     retired = os.environ.get(RETIRED_VARIABLE)
     if retired is not None:
         logger.warning(

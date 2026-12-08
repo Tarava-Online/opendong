@@ -75,6 +75,9 @@ class Settings(BaseSettings):
     # Push notifications (ADR-0008): comma-separated https origins of UnifiedPush servers.
     # Empty means push is off. Validated in app.push.setup so errors never echo values.
     push_allowed_origins: str | None = None
+    # The operator's own push server (ADR-0013): the app's built-in receiver polls it. Empty or
+    # one of push_allowed_origins; validated in app.push.setup.
+    push_app_origin: str | None = None
     # How often the background sweeper retries queued object deletions.
     object_sweep_interval_seconds: int = Field(default=300, ge=1, le=86400)
     # Paid modules on Cafe Bazaar (ADR-0011). The API token is read from the file named by
@@ -94,6 +97,9 @@ class Settings(BaseSettings):
     # The most calls to Bazaar per hour for the whole server (the purchase and refresh routes and
     # the sweep share one Redis counter, app.billing.cap).
     bazaar_calls_per_hour: int = Field(default=300, ge=1, le=100000)
+    # The products on sale, comma-separated SKU ids (app.billing.skus). Empty means all of them.
+    # Only new purchases are limited. Validated in app.billing.setup.
+    billing_skus: str | None = None
 
     @field_validator("database_url")
     @classmethod

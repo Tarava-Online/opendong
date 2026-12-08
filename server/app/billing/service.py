@@ -43,6 +43,7 @@ from app.billing.cap import RETRY_AFTER_SECONDS as CAP_RETRY_AFTER_SECONDS
 from app.billing.cap import BazaarCallCap
 from app.billing.refresh import RefreshHalted, ask_bazaar
 from app.billing.schemas import IntentIn, PurchaseIn
+from app.billing.setup import skus_on_sale
 from app.billing.skus import EntitlementKind, SkuInfo, SkuType, UnknownSku, all_skus, sku_info
 from app.errors import ApiError, unauthenticated
 from app.settings import Settings
@@ -178,6 +179,8 @@ class BillingService:
         # Created on first use when billing is configured. Tests set it to a client over a fake
         # transport.
         self.client = client
+        # What can be bought now. Binding, refresh and restore do not look at it.
+        self.on_sale = skus_on_sale(settings)
         # The server-wide hourly cap on calls to Bazaar, in the Redis of the rate limiter.
         self.cap = BazaarCallCap(auth.limiter.redis, settings.bazaar_calls_per_hour)
         # The switch (billing_enforced(), migration 0020) as last read, and when. It saves a query
@@ -234,6 +237,7 @@ class BillingService:
             "products": [
                 {"sku": info.sku, "kind": info.kind.value, "period_days": info.days}
                 for info in all_skus()
+                if info.sku in self.on_sale
             ],
         }
 
@@ -325,6 +329,8 @@ class BillingService:
         if not self.configured:
             raise billing_unavailable()
         info = _sku(body.sku)
+        if info.sku not in self.on_sale:
+            raise ApiError(422, "unknown_sku")
         await self.auth.limiter.hit("billing:intent", str(ctx.user_id), *INTENT_PER_USER)
         payload = secrets.token_urlsafe(32)
         with _translated():

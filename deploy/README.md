@@ -60,8 +60,8 @@ URLs, and the server uploads to it, so `OPENDONG_S3_ENDPOINT_URL` is that HTTPS 
 ## Push notifications
 
 Push is off while `OPENDONG_PUSH_ALLOWED_ORIGINS` is empty. It uses UnifiedPush: each phone needs
-a distributor app such as [ntfy](https://ntfy.sh), and the API posts a short encrypted message to
-the address that app hands out. The API accepts and calls only addresses on the origins you list
+a distributor app such as [ntfy](https://ntfy.sh), or the app receives by itself (below), and the
+API posts a short encrypted message to the address handed out. The API accepts and calls only addresses on the origins you list
 ([ADR-0008](../docs/adr/0008-push-notifications.md)). It needs a server version that has push.
 
 To run your own ntfy next to the API:
@@ -86,15 +86,30 @@ The proxy in front of ntfy:
   and keep idle timeouts well above ntfy's 45 second keepalive (a few minutes);
 - must set `X-Forwarded-For` and be the only way to reach port 8090. Otherwise all clients share
   one rate limit, or can pick their own address. With a second proxy or a CDN in front, also set
-  `NTFY_PROXY_TRUSTED_HOSTS` to its addresses on the `ntfy` service (in a
-  `compose.override.yaml`), or its address counts as the client's.
+  `NTFY_PROXY_TRUSTED_HOSTS` in `.env` to its addresses or ranges, or its address counts as the
+  client's;
+- a CDN must not cache `/<topic>/json`: ntfy sends no `Cache-Control`, so check that a poll is
+  passed through.
 
-On each phone, the user installs the ntfy app, sets its **default server** to your URL, and then
-turns notifications on in Open Dong.
+**Without a second app.** Name your own push server, one of the allowed origins:
+
+```sh
+OPENDONG_PUSH_APP_ORIGIN=https://push.example.org
+```
+
+Then `docker compose up -d api`. A phone without a distributor app gets notices by turning them on
+in Open Dong; the app asks your push server about every 15 minutes, and Android often delays that
+to much longer ([ADR-0013](../docs/adr/0013-built-in-push-receiver.md)). Your push server, and a
+CDN in front of it, then see the phone's address and those times: say so in your privacy text.
+Leave it empty to offer distributor apps only. A value that is not an allowed origin stops the
+API from starting.
+
+For notices at once, the user installs the ntfy app, sets its **default server** to your URL, and
+then turns notifications on in Open Dong.
 
 The bundled ntfy allows anonymous reading and writing of topics `up*` only, so anyone who finds
 it can use it for UnifiedPush. It has no web UI, sign-up, login or attachments. It keeps messages
-for 6 hours: a phone that is offline longer misses them. The per-address limits are in
+for 24 hours: a phone that is offline longer misses them. The per-address limits are in
 `compose.yaml`; the API sends everything from one address, so raise them if ntfy answers it with
 `429`. The `ntfydata` volume needs no backup.
 
@@ -181,6 +196,15 @@ print(f"restored {count} objects")
 
 The automated tests run this Python code against a fake store. It has not been tried against a
 real Garage, so rehearse a restore on a spare server before you depend on it.
+
+## Products on sale (paid modules)
+
+Cafe Bazaar still answers price details for a product that is switched off in its panel, so the
+server has its own list. `OPENDONG_BILLING_SKUS` in `.env` names the products that can be bought,
+comma separated: `chat_unlock`, `media_30d`, `media_90d`, `media_180d`, `media_365d`. Empty
+means all of them; an unknown name stops the API from starting. The app offers only these, and no
+purchase can be started for another. A purchase already paid keeps working, and can still be
+bound, restored and refreshed. After a change: `docker compose up -d api`.
 
 ## Refund sweep (paid modules)
 

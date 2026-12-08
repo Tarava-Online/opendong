@@ -27,11 +27,15 @@ void main() {
     );
   });
 
-  test('only the session store writes to secure storage', () {
+  test('only the session store and the push receiver write to secure storage', () {
     expect(matching('package:flutter_secure_storage/'), [
-      'lib/auth/session_store.dart',
+      'lib/storage/secure_key_value_store.dart',
     ]);
-    expect(matching(RegExp(r'_kv\.write\(')), ['lib/auth/session_store.dart']);
+    // The push receiver keeps its own keys, never a session token (ADR-0013).
+    expect(matching(RegExp(r'_kv\.write\(')), [
+      'lib/auth/session_store.dart',
+      'lib/push/builtin_store.dart',
+    ]);
     expect(matching(RegExp(r'writeAs(Bytes|String)|openWrite\(')), isEmpty);
   });
 

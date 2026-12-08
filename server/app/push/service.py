@@ -31,6 +31,7 @@ class PushService:
             "enabled": self.origins.enabled,
             "subscribed": subscribed,
             "servers": list(self.origins.origins),
+            "app_server": self.origins.app_origin,
         }
 
     async def subscribe(self, ctx: AuthContext, body: PushSubscriptionIn) -> None:

@@ -1,43 +1,12 @@
 import 'dart:convert';
 
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:uuid/uuid.dart';
 
 import '../api/api_models.dart';
+import '../push/builtin_store.dart';
+import '../storage/secure_key_value_store.dart';
 
-/// Minimal key/value surface of the platform secure storage, so tests can use
-/// an in-memory fake.
-abstract interface class SecureKeyValueStore {
-  Future<String?> read(String key);
-  Future<void> write(String key, String value);
-  Future<void> delete(String key);
-
-  /// The names of every stored entry (never their values).
-  Future<Set<String>> keyNames();
-}
-
-/// Android Keystore-backed storage (flutter_secure_storage).
-class FlutterSecureKeyValueStore implements SecureKeyValueStore {
-  const FlutterSecureKeyValueStore([
-    this._storage = const FlutterSecureStorage(),
-  ]);
-
-  final FlutterSecureStorage _storage;
-
-  @override
-  Future<String?> read(String key) => _storage.read(key: key);
-
-  @override
-  Future<void> write(String key, String value) =>
-      _storage.write(key: key, value: value);
-
-  @override
-  Future<void> delete(String key) => _storage.delete(key: key);
-
-  @override
-  Future<Set<String>> keyNames() async =>
-      (await _storage.readAll()).keys.toSet();
-}
+export '../storage/secure_key_value_store.dart';
 
 /// Holds the session secrets.
 ///
@@ -148,6 +117,11 @@ class SessionStore {
       await _kv.delete(lastGroupIdKey);
     } on Exception {
       // An id of a group the new account is not in is ignored.
+    }
+    try {
+      await BuiltInPushStore(_kv).wipe();
+    } on Exception {
+      // The new session's push status drops a registration it does not know.
     }
   }
 
@@ -286,8 +260,8 @@ class SessionStore {
     _discardStoredCodes = false;
   }
 
-  /// Logout / expiry: drops both tokens, the last open group and the kept
-  /// invite codes; keeps the device id.
+  /// Logout / expiry: drops both tokens, the last open group, the kept invite
+  /// codes and the built-in push receiver's keys; keeps the device id.
   Future<void> clearSession() {
     _generation++;
     _loggingOut = false;
@@ -302,7 +276,11 @@ class SessionStore {
         try {
           await _kv.delete(refreshTokenKey);
         } finally {
-          await _kv.delete(lastGroupIdKey);
+          try {
+            await BuiltInPushStore(_kv).wipe();
+          } finally {
+            await _kv.delete(lastGroupIdKey);
+          }
         }
       }
     });

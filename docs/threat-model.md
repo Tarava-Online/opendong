@@ -132,7 +132,8 @@ bank SMS (never leaves the phone), and the phone's local encryption key.
 ### 3.7 Push notifications
 
 The provider (a UnifiedPush server, later FCM) sees endpoints, timing and an encrypted payload.
-The endpoint URL comes from the user's phone and the server calls it. Design: ADR-0008.
+The endpoint URL comes from the user's phone and the server calls it. Design: ADR-0008; the
+built-in receiver, where the app itself reads the operator's push server, ADR-0013.
 
 | Threat | Impact | Mitigation | Enforced in | Status |
 | --- | --- | --- | --- | --- |
@@ -143,6 +144,10 @@ The endpoint URL comes from the user's phone and the server calls it. Design: AD
 | Make the server call an internal or foreign host with a crafted endpoint (T, E) | Server-side request forgery | `https` only, exact origin allowlist set by the operator, restricted path, checked again before each send, no redirects, certificate verification | API and sender (E6) | planned E6 |
 | Flood a member with notices by repeating an action (D) | Nuisance | Identical notices are coalesced and held back for 10 minutes; subscribe and ledger actions are rate limited | Database functions, API (E6) | planned E6 |
 | Flood the shared notice queue with many devices of one user (D) | Late or lost notices for others | At most 10 subscriptions per user, the newest kept; subscribe and ledger actions are rate limited | Database functions, API (E6) | planned E6 |
+| A hostile or hijacked push server, or someone who knows the topic, feeds the built-in receiver (T, S, D) | False notifications, a crash or a drained battery | Only the operator's `app_server`, `https`, no redirects, timeouts, answer and message size caps; only messages that decrypt with the phone's keys and are a valid payload count; one generic notification | App (ADR-0013) | done |
+| The background job leaks or breaks the session (I, E) | Token theft, revoked session | The job has no token, API client or session code; a test checks its imports | App (ADR-0013) | done |
+| Keys and topic of a past session stay on the phone (I) | Reading or showing another account's notices | Secure storage under own names; removed on switch off, logout, account deletion, expiry and new login; the job ends itself without them | App (ADR-0013) | done |
+| Periodic polling shows the phone's address and the times to the push server and a CDN (I) | Metadata leak | Accepted; stated in the privacy text; no identifier of the account is sent | Operator, privacy text | accepted |
 
 ### 3.8 Map services and the location permission
 

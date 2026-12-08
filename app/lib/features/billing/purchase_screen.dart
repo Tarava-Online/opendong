@@ -79,23 +79,32 @@ class _PurchaseScreenState extends ConsumerState<PurchaseScreen> {
           ),
         ];
       case CatalogStatus.ready:
+        // A module that is not on sale is shown only to who has it.
+        final chat =
+            purchase.details.containsKey(BillingSku.chatUnlock) ||
+            entitlements.chatActive;
+        final media =
+            BillingSku.mediaPlans.any(purchase.details.containsKey) ||
+            entitlements.mediaActive;
         return [
-          _ChatCard(
-            detail: purchase.details[BillingSku.chatUnlock],
-            active: entitlements.chatActive,
-            busy: purchase.busy,
-            onBuy: () => controller.buy(BillingSku.chatUnlock),
-          ),
-          SizedBox(height: tokens.spaceMd),
-          _MediaCard(
-            details: purchase.details,
-            entitlements: entitlements,
-            // One media subscription at a time: while one is active (or the
-            // store reports one) no other plan is offered.
-            plansLocked: entitlements.mediaActive || purchase.storeHasMedia,
-            busy: purchase.busy,
-            onBuy: controller.buy,
-          ),
+          if (chat)
+            _ChatCard(
+              detail: purchase.details[BillingSku.chatUnlock],
+              active: entitlements.chatActive,
+              busy: purchase.busy,
+              onBuy: () => controller.buy(BillingSku.chatUnlock),
+            ),
+          if (chat && media) SizedBox(height: tokens.spaceMd),
+          if (media)
+            _MediaCard(
+              details: purchase.details,
+              entitlements: entitlements,
+              // One media subscription at a time: while one is active (or the
+              // store reports one) no other plan is offered.
+              plansLocked: entitlements.mediaActive || purchase.storeHasMedia,
+              busy: purchase.busy,
+              onBuy: controller.buy,
+            ),
         ];
     }
   }

@@ -12,6 +12,7 @@ import 'package:dongino/push/push_registration.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/builtin_push.dart';
 import '../helpers/fakes.dart';
 import '../helpers/profile.dart';
 import '../helpers/push.dart';
@@ -61,12 +62,14 @@ void main() {
   setUpAll(loadAppFonts);
 
   group('setting', () {
-    testWidgets('not offered where the build hides it', (tester) async {
+    testWidgets('a build that asks for no app: hidden when nothing can '
+        'deliver', (tester) async {
+      final push = PushFakes()..distributor.installed = [];
       await pumpApp(
         tester,
         overrides: [
-          ...PushFakes().overrides,
-          notificationSettingOfferedProvider.overrideWithValue(false),
+          ...push.overrides,
+          mayAskForDistributorProvider.overrideWithValue(false),
         ],
       );
       await tester.tap(find.text('پروفایل'));
@@ -225,6 +228,128 @@ void main() {
       push.distributor.listener!.onEndpoint(pushEndpoint);
       await tester.pumpAndSettle();
       expect(push.log, isNot(contains(_put)));
+    });
+  });
+
+  group('built-in receiver', () {
+    const delayed = '۱۵ دقیقه یا بیشتر';
+
+    /// A server that names its own push server, and the real combined
+    /// distributor.
+    Future<(PushFakes, BuiltInFakes)> open(
+      WidgetTester tester, {
+      FakeDistributor? apps,
+      bool subscribed = false,
+      bool mayAsk = true,
+      String? appServer = pushServer,
+    }) async {
+      final push = PushFakes()
+        ..subscribed = subscribed
+        ..appServer = appServer;
+      final own = BuiltInFakes(apps: apps, notifications: push.notifications);
+      await pumpApp(
+        tester,
+        overrides: [
+          ...push.profile.overrides,
+          pushPlatformProvider.overrideWithValue(
+            PushPlatform(
+              distributor: own.distributor,
+              notifications: own.notifications,
+            ),
+          ),
+          mayAskForDistributorProvider.overrideWithValue(mayAsk),
+        ],
+      );
+      await tester.tap(find.text('پروفایل'));
+      await tester.pumpAndSettle();
+      return (push, own);
+    }
+
+    /// Key generation is real work outside the test's fake clock.
+    Future<void> toggle(WidgetTester tester) async {
+      await tester.scrollUntilVisible(
+        find.text(_title),
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await _toggle(tester);
+    }
+
+    testWidgets('without a distributor app it is used silently', (
+      tester,
+    ) async {
+      final (push, own) = await open(tester, mayAsk: false);
+      await toggle(tester);
+      expect(find.byType(SimpleDialog), findsNothing);
+      expect(_tile(tester).value, isTrue);
+      expect(find.textContaining(delayed), findsOneWidget);
+      expect(own.scheduler.scheduled, isTrue);
+      final body = push.puts.single.body! as Map;
+      expect(body['endpoint'], startsWith('$pushServer/up'));
+      expect(body['endpoint'], endsWith('?up=1'));
+
+      await toggle(tester);
+      expect(_tile(tester).value, isFalse);
+      expect(own.storage.data, isEmpty);
+      expect(own.scheduler.scheduled, isFalse);
+    });
+
+    testWidgets('next to a distributor app the user chooses', (tester) async {
+      final (push, own) = await open(
+        tester,
+        apps: FakeDistributor(),
+      );
+      await toggle(tester);
+      expect(find.text('io.heckel.ntfy'), findsOneWidget);
+      expect(find.text('فوری'), findsOneWidget);
+      await tester.tap(find.textContaining('خود دونگینو'));
+      await tester.pumpAndSettle();
+      expect(_tile(tester).value, isTrue);
+      expect(own.apps.registrations, 0);
+      expect(push.puts, hasLength(1));
+    });
+
+    testWidgets('a phone on a distributor app is not moved', (tester) async {
+      final (push, own) = await open(
+        tester,
+        subscribed: true,
+        apps: FakeDistributor()..chosen = 'io.heckel.ntfy',
+      );
+      expect(own.apps.registrations, 1);
+      expect(own.storage.data, isEmpty);
+      expect(
+        (push.puts.single.body! as Map)['endpoint'],
+        pushEndpoint.url,
+      );
+    });
+
+    testWidgets('no own server: hidden where no app may be asked for', (
+      tester,
+    ) async {
+      await open(tester, appServer: null, mayAsk: false);
+      expect(find.text(_title, skipOffstage: false), findsNothing);
+    });
+
+    testWidgets('logout removes the keys and the job', (tester) async {
+      final (_, own) = await open(tester);
+      await toggle(tester);
+      await _logout(tester);
+      expect(own.storage.data, isEmpty);
+      expect(own.scheduler.scheduled, isFalse);
+    });
+
+    testWidgets('coming back to the app looks for messages', (tester) async {
+      final (_, own) = await open(tester);
+      await toggle(tester);
+      final before = own.fetched.length;
+      for (final state in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await tester.pumpAndSettle();
+      expect(own.fetched.length, before + 1);
     });
   });
 

@@ -8,6 +8,11 @@ library;
 
 import 'dart:typed_data';
 
+import '../storage/secure_key_value_store.dart';
+import 'builtin_distributor.dart';
+import 'builtin_job.dart';
+import 'builtin_poller.dart';
+import 'builtin_store.dart';
 import 'push_message.dart';
 import 'push_platform.dart';
 import 'push_plugins.dart';
@@ -37,14 +42,20 @@ Future<void> handlePushMessage(
 
 PushPlatform createPushPlatform() {
   final notifications = LocalPushNotifications();
+  const store = BuiltInPushStore(FlutterSecureKeyValueStore());
   return PushPlatform(
     notifications: notifications,
-    distributor: UnifiedPushDistributor(
-      (content, decrypted) => handlePushMessage(
-        content,
-        decrypted: decrypted,
-        notifications: notifications,
+    distributor: CombinedDistributor(
+      apps: UnifiedPushDistributor(
+        (content, decrypted) => handlePushMessage(
+          content,
+          decrypted: decrypted,
+          notifications: notifications,
+        ),
       ),
+      store: store,
+      poller: BuiltInPoller(store, notifications),
+      scheduler: const WorkmanagerScheduler(),
     ),
   );
 }

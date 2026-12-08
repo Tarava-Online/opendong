@@ -45,6 +45,19 @@ abstract interface class PushDistributor {
   Future<void> unregister();
 }
 
+/// The name of the built-in receiver among the distributors. A package name
+/// always has a dot, so it cannot be one of them.
+const builtInDistributorName = 'builtin';
+
+/// A [PushDistributor] that can also receive by itself (ADR-0013).
+abstract interface class BuiltInReceiver {
+  /// The operator's push server from `GET /v1/me/push`; null: not offered.
+  set appServer(String? origin);
+
+  /// Looks for new messages now, if the built-in receiver is in use.
+  Future<void> resume();
+}
+
 /// Local notifications.
 abstract interface class PushNotifications {
   /// False when the user does not allow notifications.
