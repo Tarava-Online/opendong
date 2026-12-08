@@ -20,7 +20,7 @@ import 'chat_gate.dart';
 ///
 /// The server decides who may read: without access the kit shows only its
 /// generic "not found" text, never anything about the event or its members.
-class EventChatScreen extends ConsumerWidget {
+class EventChatScreen extends ConsumerStatefulWidget {
   const EventChatScreen({
     required this.eventId,
     this.title,
@@ -37,7 +37,78 @@ class EventChatScreen extends ConsumerWidget {
   final String? title;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<EventChatScreen> createState() => _EventChatScreenState();
+
+  static Future<void> _showPrivacy(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final tokens = Theme.of(context).extension<AppTokens>()!;
+    final items = [
+      l10n.chatPrivacy1,
+      l10n.chatPrivacy2,
+      l10n.chatPrivacy3,
+      l10n.chatPrivacy4,
+      l10n.chatPrivacy5,
+      l10n.chatPrivacy6,
+      l10n.chatPrivacy7,
+      l10n.chatPrivacy8,
+      l10n.chatPrivacy9,
+    ];
+    return showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(l10n.chatPrivacyTitle),
+        content: SingleChildScrollView(
+          key: const Key('chat-privacy-text'),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final (i, text) in items.indexed)
+                Padding(
+                  padding: EdgeInsets.only(bottom: tokens.spaceSm),
+                  child: Text(
+                    '${localDigits(l10n, '${i + 1}')}. $text',
+                    style: AppTypography.bodyMd,
+                  ),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: Text(l10n.chatPrivacyClose),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EventChatScreenState extends ConsumerState<EventChatScreen> {
+  /// The purchase screen opens by itself once per visit, never again after
+  /// the user comes back to read the chat.
+  bool _offered = false;
+
+  void _openPurchase() {
+    final open = widget.onOpenPurchase;
+    if (open != null) {
+      open();
+    } else {
+      context.push(AppRoutes.profileBilling);
+    }
+  }
+
+  void _autoOpenPurchase() {
+    if (_offered || !mounted) return;
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    _offered = true;
+    _openPurchase();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final eventId = widget.eventId;
+    final title = widget.title;
     final l10n = AppLocalizations.of(context);
     final theme = Theme.of(context);
     final groupId = ref.watch(currentGroupProvider.select((g) => g?.id));
@@ -94,7 +165,7 @@ class EventChatScreen extends ConsumerWidget {
             key: const Key('chat-privacy'),
             tooltip: l10n.chatPrivacyTooltip,
             icon: const Icon(Icons.info_outline),
-            onPressed: () => _showPrivacy(context),
+            onPressed: () => EventChatScreen._showPrivacy(context),
           ),
         ],
       ),
@@ -109,56 +180,11 @@ class EventChatScreen extends ConsumerWidget {
                     : ChatGate(
                         eventId: eventId,
                         reason: reason!,
-                        onOpenPurchase:
-                            onOpenPurchase ??
-                            () => context.push(AppRoutes.profileBilling),
+                        onOpenPurchase: _openPurchase,
+                        onAutoOpen: _autoOpenPurchase,
                       ),
                 theme: buildChatTheme(theme),
               ),
-      ),
-    );
-  }
-
-  static Future<void> _showPrivacy(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
-    final tokens = Theme.of(context).extension<AppTokens>()!;
-    final items = [
-      l10n.chatPrivacy1,
-      l10n.chatPrivacy2,
-      l10n.chatPrivacy3,
-      l10n.chatPrivacy4,
-      l10n.chatPrivacy5,
-      l10n.chatPrivacy6,
-      l10n.chatPrivacy7,
-      l10n.chatPrivacy8,
-      l10n.chatPrivacy9,
-    ];
-    return showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(l10n.chatPrivacyTitle),
-        content: SingleChildScrollView(
-          key: const Key('chat-privacy-text'),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              for (final (i, text) in items.indexed)
-                Padding(
-                  padding: EdgeInsets.only(bottom: tokens.spaceSm),
-                  child: Text(
-                    '${localDigits(l10n, '${i + 1}')}. $text',
-                    style: AppTypography.bodyMd,
-                  ),
-                ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: Text(l10n.chatPrivacyClose),
-          ),
-        ],
       ),
     );
   }

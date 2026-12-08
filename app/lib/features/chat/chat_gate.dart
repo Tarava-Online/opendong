@@ -67,12 +67,17 @@ class ChatGate extends ConsumerWidget {
     required this.eventId,
     required this.reason,
     required this.onOpenPurchase,
+    this.onAutoOpen,
     super.key,
   });
 
   final String eventId;
   final String reason;
   final VoidCallback onOpenPurchase;
+
+  /// Called after a frame in which this user may buy; the screen decides
+  /// whether to open the purchase screen by itself.
+  final VoidCallback? onAutoOpen;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -88,6 +93,17 @@ class ChatGate extends ConsumerWidget {
     final mayBuy = notPaid || organizer == true;
     final phase = ref.watch(purchaseControllerProvider.select((s) => s.phase));
     final checking = phase == PurchasePhase.pending;
+
+    final entitlements = ref.watch(entitlementsProvider);
+    final auto = onAutoOpen;
+    if (auto != null &&
+        mayBuy &&
+        supported &&
+        !checking &&
+        entitlements.loaded &&
+        !entitlements.chatActive) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => auto());
+    }
 
     final body = !supported
         ? l10n.chatGateNeedsBazaar

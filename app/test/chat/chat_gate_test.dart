@@ -114,6 +114,32 @@ const _unlock = Key('chat-gate-unlock');
 const _composer = Key('composer-field');
 
 void main() {
+  testWidgets('opens the purchase screen once, only for who may buy', (
+    tester,
+  ) async {
+    for (final (reason, organizer, mayBuy) in [
+      ('locked', 'p1', true),
+      ('not_paid', 'p2', true),
+      ('locked', 'p2', false),
+    ]) {
+      final server = _Server(reason: reason, organizer: organizer);
+      await _open(tester, server, BillingFakes(), withPurchaseRoute: true);
+      expect(
+        find.byType(PurchaseScreen),
+        mayBuy ? findsOneWidget : findsNothing,
+        reason: '$reason $organizer',
+      );
+      if (mayBuy) {
+        await tester.tap(find.byType(BackButton));
+        await tester.pumpAndSettle();
+        // Back on the chat, which stays readable; no second jump.
+        expect(find.byType(PurchaseScreen), findsNothing);
+        expect(find.text('چای آماده است'), findsOneWidget);
+      }
+      await _close(tester);
+    }
+  });
+
   testWidgets('locked, organizer: unlock card with the store price', (
     tester,
   ) async {
@@ -168,10 +194,7 @@ void main() {
     server.opened = () => billing.api.binds.isNotEmpty;
     await _open(tester, server, billing, withPurchaseRoute: true);
     final before = server.stateReads;
-    expect(find.byKey(_composer), findsNothing);
-
-    await tester.tap(find.byKey(_unlock));
-    await tester.pumpAndSettle();
+    // The purchase screen opened by itself, over the chat.
     expect(find.byType(PurchaseScreen), findsOneWidget);
     await tester.tap(find.text('خرید (۱۳۵٬۰۰۰ تومان)'));
     await tester.pumpAndSettle();
@@ -198,8 +221,6 @@ void main() {
     );
     await _open(tester, server, billing, withPurchaseRoute: true);
 
-    await tester.tap(find.byKey(_unlock));
-    await tester.pumpAndSettle();
     await tester.tap(find.text('خرید (۱۳۵٬۰۰۰ تومان)'));
     await tester.pumpAndSettle();
     await tester.tap(find.byType(BackButton));
