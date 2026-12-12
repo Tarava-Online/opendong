@@ -177,7 +177,7 @@ runs through `app.db.user_session`, which sets only `app.user_id`.
   cover, but the one it has can be removed. A database trigger queues the
   key of every deleted row, also when the row goes with its event.
 - Shared files of an event (`.../events/{event_id}/files`,
-  [ADR-0009](../docs/adr/0009-event-shared-files.md), migration `0018_event_files`): photos,
+  [ADR-0009](../docs/adr/0009-event-shared-files.md), migration `0023_event_files`): photos,
   music and documents of at most 20 MiB, judged by content, stored as
   `event-files/<random uuid>.<extension>` as an attachment. Photos are re-encoded to at most
   2560 px and keep only the place and time of capture; music and documents are stored byte for

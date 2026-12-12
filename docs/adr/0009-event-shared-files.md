@@ -155,9 +155,21 @@ file with a new id. This keeps the file id server-made, which immutability on th
   records and are not part of the finalize lock or the snapshot.
 - A person who leaves the group or the event keeps no access they would not otherwise have;
   their files stay with the event.
-- Order of checks on an upload: 404, 403, replay of a stored `upload_id`, 409 `not_editable`,
-  409 limits, then the body (413, 422, 400), then the limits again at commit. 429 and a 503 of a
-  busy server may come before all of them.
+- **Media rule (ADR-0011, "Media rules"; DONG-106).** With entitlements enforced, a new upload
+  also needs an active `media` entitlement of the uploader that counts in the event: their own,
+  or a grant of the event's own group (a grant of another group gives nothing). Without it the
+  answer is 403 `media_not_paid`. This amends the paragraph above: upload opens at publication
+  and never closes, but is for paying accounts. The rule is one SQL function
+  (`media_upload_reason`, migration `0022_media_gating`) called from the upload path before the
+  body is read. `locked` (an event the caller cannot see) answers 404 like any other invisible
+  event. With enforcement off nothing changes. The rule gates only new uploads: **listing,
+  downloading and deleting are never gated**, and a replay of a stored `upload_id` still answers
+  200. The list says what the app should show: `upload_block` is `"not_paid"` when money is the
+  one thing in the way, and `can_upload` is then false. The event guest exception (DONG-113) and
+  the day-15 deletion of ADR-0011 are not part of this ADR's code.
+- Order of checks on an upload: 404, 403 `not_attendee`, replay of a stored `upload_id`, 409
+  `not_editable`, 403 `media_not_paid`, 409 limits, then the body (413, 422, 400), then the
+  limits again at commit. 429 and a 503 of a busy server may come before all of them.
 
 ### Quotas
 
@@ -170,6 +182,11 @@ file with a new id. This keeps the file id server-made, which immutability on th
 
 The sum is over `byte_size` of existing rows; previews, avatars, receipts and covers do not
 count. `0` for the server setting switches uploads off. Deleting frees the space at once.
+
+The server quota is a safety net, not a plan: a pilot server with a small disk can set a lower
+`OPENDONG_FILES_SERVER_QUOTA_BYTES` (for example 1 GiB) in `.env` and restart the API. Files
+already stored stay when it is lowered below the bytes in use; new uploads are refused with
+`server_storage_full` until deletions bring the sum back under it.
 
 **Race-free enforcement.** The only way to add a row is `event_file_add()`. In one `READ
 COMMITTED` transaction (it raises under any other level) it:
