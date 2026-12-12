@@ -162,7 +162,11 @@ async def test_upload_list_download_and_delete(db_env: DbEnv, world: World) -> N
     assert r.status_code == 200, r.text
     link = r.json()
     assert urlsplit(link["url"]).path.lstrip("/") == key
-    assert parse_qs(urlsplit(link["url"]).query) == {"expires": ["300"]}
+    assert parse_qs(urlsplit(link["url"]).query) == {
+        "expires": ["300"],
+        "response-content-disposition": ["attachment; filename*=UTF-8''Our%20trip.txt"],
+        "response-content-type": ["text/plain; charset=utf-8"],
+    }
     assert (link["expires_in"], link["name"], link["byte_size"]) == (300, "Our trip.txt", len(NOTE))
 
     assert (await remove(world.bob, world, event, file["id"])).status_code == 204
@@ -574,7 +578,7 @@ async def test_the_application_role_only_reads(
     for who, seen in (("bob", 1), ("carol", 1), ("alice", 0), ("dan", 0)):
         async with tenant(world, app_sessionmaker, who) as s:
             assert (await s.execute(count)).scalar_one() == seen
-            usage = await s.execute(service._USAGE, {"e": event["id"]})
+            usage = await s.execute(service._USAGE, {"e": event["id"], "size": 1, "quota": 10})
             assert len(usage.all()) == seen
     async with tenant(world, app_sessionmaker, "eve", world.other) as s:
         assert (await s.execute(count)).scalar_one() == 0
@@ -649,7 +653,7 @@ async def test_a_row_never_changes(db_env: DbEnv, world: World) -> None:
     [
         ("event_files_guard()", False, False),
         ("event_files_queue_object()", False, False),
-        ("app_event_file_usage(uuid)", True, True),
+        ("app_event_file_usage(uuid, bigint, bigint)", True, True),
         (
             "event_file_add(uuid, uuid, uuid, bytea, text, text, text, integer, text, bytea, "
             "bigint)",

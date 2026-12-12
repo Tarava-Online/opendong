@@ -1,5 +1,7 @@
 """In-memory ``ObjectStore`` for tests. It is never selected by configuration."""
 
+from urllib.parse import urlencode
+
 from app.storage import ObjectStoreError
 
 
@@ -26,5 +28,17 @@ class MemoryObjectStore:
         self.objects.pop(key, None)
         self.dispositions.pop(key, None)
 
-    def presigned_get_url(self, key: str, expires_in: int) -> str:
-        return f"https://objects.invalid/{key}?expires={expires_in}"
+    def presigned_get_url(
+        self,
+        key: str,
+        expires_in: int,
+        *,
+        content_disposition: str | None = None,
+        content_type: str | None = None,
+    ) -> str:
+        query = {"expires": str(expires_in)}
+        if content_disposition is not None:
+            query["response-content-disposition"] = content_disposition
+        if content_type is not None:
+            query["response-content-type"] = content_type
+        return f"https://objects.invalid/{key}?{urlencode(query)}"

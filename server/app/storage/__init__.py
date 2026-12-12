@@ -19,6 +19,15 @@ class ObjectStore(Protocol):
         """Remove one object; a missing object is not an error. Raises ``ObjectStoreError``."""
         ...
 
-    def presigned_get_url(self, key: str, expires_in: int) -> str:
-        """A URL that lets its holder read the object for ``expires_in`` seconds (no I/O)."""
+    def presigned_get_url(
+        self,
+        key: str,
+        expires_in: int,
+        *,
+        content_disposition: str | None = None,
+        content_type: str | None = None,
+    ) -> str:
+        """A URL that lets its holder read the object for ``expires_in`` seconds (no I/O). The
+        two optional values are signed into the URL as the response headers, whatever the object
+        has stored."""
         ...

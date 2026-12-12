@@ -154,7 +154,8 @@ RESET_STATEMENTS = [
     "DROP TABLE IF EXISTS event_files CASCADE",
     "DROP FUNCTION IF EXISTS event_files_guard()",
     "DROP FUNCTION IF EXISTS event_files_queue_object()",
-    "DROP FUNCTION IF EXISTS app_event_file_usage(uuid)",
+    "DROP FUNCTION IF EXISTS app_event_file_usage(uuid, bigint, bigint)",
+    "DROP FUNCTION IF EXISTS app_event_file_usage(uuid)",  # 0023 before its edit in place
     "DROP FUNCTION IF EXISTS event_file_add(uuid, uuid, uuid, bytea, text, text, text, integer, "
     "text, bytea, bigint)",
     "DROP FUNCTION IF EXISTS event_file_remove(uuid, uuid)",

@@ -42,7 +42,7 @@ _ADD_SIGNATURE = (
 NEW_FUNCTIONS = (
     ("event_files_guard()", False),
     ("event_files_queue_object()", False),
-    ("app_event_file_usage(uuid)", True),
+    ("app_event_file_usage(uuid, bigint, bigint)", True),
     (_ADD_SIGNATURE, True),
     ("event_file_remove(uuid, uuid)", True),
     ("my_event_file_export()", True),
@@ -176,16 +176,18 @@ def _create_readers() -> None:
     # No row for an event the caller cannot see. app_can_see_event() also binds the event to
     # the current group.
     op.execute(
-        "CREATE FUNCTION public.app_event_file_usage(p_event_id uuid) "
+        "CREATE FUNCTION public.app_event_file_usage(p_event_id uuid, p_size bigint, "
+        "p_server_quota bigint) "
         "RETURNS TABLE (event_count bigint, event_bytes bigint, group_bytes bigint, "
-        f"server_bytes bigint) LANGUAGE sql STABLE {_DEFINER} AS $$ "
+        f"server_full boolean) LANGUAGE sql STABLE {_DEFINER} AS $$ "
         "SELECT "
         "(SELECT count(*) FROM public.event_files f WHERE f.event_id = p_event_id), "
         "COALESCE((SELECT sum(f.byte_size) FROM public.event_files f "
         "WHERE f.event_id = p_event_id), 0)::bigint, "
         "COALESCE((SELECT sum(f.byte_size) FROM public.event_files f "
         "WHERE f.group_id = public.app_current_group_id()), 0)::bigint, "
-        "COALESCE((SELECT sum(f.byte_size) FROM public.event_files f), 0)::bigint "
+        "COALESCE((SELECT sum(f.byte_size) FROM public.event_files f), 0) + p_size "
+        "> p_server_quota "
         "WHERE public.app_can_see_event(p_event_id) $$"
     )
     # The caller's own files in every membership, without their content or key.
@@ -218,6 +220,7 @@ DECLARE
   v_group uuid := public.app_current_group_id();
   v_me uuid;
   v_status text;
+  v_reason text;
   v_id uuid;
   v_hash bytea;
   v_count bigint;
@@ -252,6 +255,14 @@ BEGIN
     WHERE e.group_id = v_group AND e.id = p_event_id;
   IF v_status IS NULL OR v_status NOT IN ('scheduled', 'finalized', 'settled') THEN
     {_refuse("the event takes no files", "opendong_file_not_editable")}
+  END IF;
+  -- Money (ADR-0011), judged again here: the check before the body is skipped for a replay,
+  -- and the replayed file may have been deleted while the body was received.
+  v_reason := public.media_upload_reason(p_event_id);
+  IF v_reason = 'locked' THEN
+    {_NOT_FOUND}
+  ELSIF v_reason = 'not_paid' THEN
+    {_refuse("media is not paid", "opendong_file_media_not_paid")}
   END IF;
   -- No other upload of the group can change these while the group row is held.
   SELECT count(*), COALESCE(sum(f.byte_size), 0) INTO v_count, v_event_bytes

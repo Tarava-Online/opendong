@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from app.events.files import EventFileService
 from tests.conftest import DbEnv, admin_query, set_enforcement, wipe
 from tests.events_helpers import FixedClock, World, make_world
 from tests.groups_helpers import Users, error
@@ -139,6 +140,37 @@ async def test_a_replay_after_the_entitlement_expired_is_still_200(
     r = await upload(world.bob, world, event, b"other bytes", upload_id=upload_id)
     assert error(r) == (409, "upload_id_conflict")
     assert await stored(db_env) == 1
+
+
+@pytest.mark.usefixtures("enforced")
+async def test_deleting_the_file_between_check_and_add_does_not_skip_the_gate(
+    db_env: DbEnv, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The early check lets a replay through. If the stored file goes while the body is
+    received, ``add`` sees a new upload: the database judges the money again."""
+    event = await world.event(world.alice, ("alice", "bob"))
+    await buy_media(db_env, world.bob)
+    upload_id = str(uuid.uuid4())
+    await share(world.bob, world, event, upload_id=upload_id)
+    await admin_query(
+        db_env.admin_url,
+        "UPDATE billing_purchases SET valid_until = :t",
+        t=datetime.now(UTC) - timedelta(seconds=1),
+    )
+    original = EventFileService._replayed
+
+    async def delete_then_replayed(self: EventFileService, *args: object) -> object:
+        # After check_upload answered "replay", before add() looks for the file.
+        await admin_query(db_env.admin_url, "DELETE FROM event_files")
+        return await original(self, *args)
+
+    monkeypatch.setattr(EventFileService, "_replayed", delete_then_replayed)
+    r = await upload(world.bob, world, event, upload_id=upload_id)
+    assert error(r) == NOT_PAID
+    assert await stored(db_env) == 0
+    # Nothing of the refused upload is left: only the object of the deleted file (queued by
+    # the delete) may remain until the outbox runs.
+    assert len(store(world).objects) <= 1
 
 
 @pytest.mark.usefixtures("enforced")

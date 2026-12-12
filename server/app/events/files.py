@@ -84,7 +84,8 @@ _ATTENDS = text(
     "WHERE group_id = :g AND event_id = :e AND person_id = :me)"
 )
 _USAGE = text(
-    "SELECT event_count, event_bytes, group_bytes, server_bytes FROM app_event_file_usage(:e)"
+    "SELECT event_count, event_bytes, group_bytes, server_full "
+    "FROM app_event_file_usage(:e, CAST(:size AS bigint), CAST(:quota AS bigint))"
 )
 _ADD = text(
     "SELECT event_file_add(:id, :e, :u, :hash, :kind, :content_type, :name, :size, :key, "
@@ -242,7 +243,8 @@ class EventFileService:
             at, after = (None, None) if cursor is None else decode_cursor(cursor)
             params = {**event.keys, "at": at, "after": after, "n": limit + 1}
             rows = (await event.s.execute(_LIST, params)).mappings().all()
-            usage = (await event.s.execute(_USAGE, {"e": event_id})).first()
+            params = {"e": event_id, "size": 0, "quota": self.server_quota}
+            usage = (await event.s.execute(_USAGE, params)).first()
             if usage is None:  # no longer visible
                 raise not_found()
             names = await self._names(event.s)
@@ -280,7 +282,14 @@ class EventFileService:
             if key is None:
                 raise not_found()
         return {
-            "url": self.store.presigned_get_url(key, URL_TTL_SECONDS),
+            # Signed as response headers too: a store that ignores the stored metadata still
+            # serves an attachment of a safe type.
+            "url": self.store.presigned_get_url(
+                key,
+                URL_TTL_SECONDS,
+                content_disposition=_disposition(row["name"]),
+                content_type=row["content_type"],
+            ),
             "expires_in": URL_TTL_SECONDS,
             "name": row["name"],
             "content_type": row["content_type"],
@@ -314,17 +323,18 @@ class EventFileService:
                 raise not_found()
             if reason == "not_paid":
                 raise ApiError(403, "media_not_paid")
-            usage = (await event.s.execute(_USAGE, {"e": event_id})).first()
+            size = max(declared - MAX_OVERHEAD_BYTES, 1)
+            params = {"e": event_id, "size": size, "quota": self.server_quota}
+            usage = (await event.s.execute(_USAGE, params)).first()
             if usage is None:
                 raise not_found()
-        size = max(declared - MAX_OVERHEAD_BYTES, 1)
         if usage.event_count >= MAX_FILES_PER_EVENT:
             raise limit_reached()
         if usage.event_bytes + size > MAX_EVENT_BYTES:
             raise _full("event_storage_full")
         if usage.group_bytes + size > MAX_GROUP_BYTES:
             raise _full("group_storage_full")
-        if usage.server_bytes + size > self.server_quota:
+        if usage.server_full:
             raise _full("server_storage_full")
 
     async def _replayed(

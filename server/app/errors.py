@@ -102,6 +102,7 @@ CHECK_VIOLATIONS: dict[str, tuple[int, str]] = {
     "opendong_file_not_attendee": (403, "not_attendee"),
     "opendong_file_not_editor": (403, "not_file_editor"),
     "opendong_file_not_editable": (409, "not_editable"),
+    "opendong_file_media_not_paid": (403, "media_not_paid"),
     "opendong_file_limit": (409, "limit_reached"),
     "opendong_file_event_full": (409, "event_storage_full"),
     "opendong_file_group_full": (409, "group_storage_full"),
