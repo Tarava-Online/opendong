@@ -2,8 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../api/api_error.dart';
+import '../../billing/billing_providers.dart';
 import '../../api/file_models.dart';
 import '../../core/jalali_format.dart';
 import '../../files/downloads.dart';
@@ -12,6 +14,7 @@ import '../../files/file_platform.dart';
 import '../../files/files_providers.dart';
 import '../../files/upload_queue.dart';
 import '../../l10n/gen/app_localizations.dart';
+import '../../router/app_router.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
@@ -44,11 +47,16 @@ class EventFilesScreen extends ConsumerStatefulWidget {
   const EventFilesScreen({
     required this.groupId,
     required this.eventId,
+    this.onOpenPurchase,
     super.key,
   });
 
   final String groupId;
   final String eventId;
+
+  /// Opens the purchase screen from the "needs the subscription" notice; the
+  /// billing route when null. The button only exists where the build can buy.
+  final Future<void> Function()? onOpenPurchase;
 
   @override
   ConsumerState<EventFilesScreen> createState() => _EventFilesScreenState();
@@ -65,6 +73,9 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
   /// The server has no shared files yet.
   bool _unsupported = false;
   bool _canUpload = false;
+
+  /// The server blocks uploads until the media subscription is bought.
+  bool _needsSubscription = false;
   int _used = 0;
   int _quota = 0;
   bool _loadingMore = false;
@@ -112,6 +123,7 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
         _files = page.files;
         _nextCursor = page.nextCursor;
         _canUpload = page.canUpload;
+        _needsSubscription = page.uploadNeedsSubscription;
         _used = page.usedBytes;
         _quota = page.quotaBytes;
         _error = null;
@@ -206,6 +218,17 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
     }
   }
 
+  Future<void> _openPurchase() async {
+    final open = widget.onOpenPurchase;
+    if (open != null) {
+      await open();
+    } else {
+      await context.push<void>(AppRoutes.profileBilling);
+    }
+    // The subscription may have been bought meanwhile.
+    if (mounted) await _load();
+  }
+
   Future<void> _add() async {
     final l10n = AppLocalizations.of(context);
     final photos = await showModalBottomSheet<bool>(
@@ -295,7 +318,7 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
     );
     return Scaffold(
       appBar: AppBar(title: Text(l10n.filesTitle)),
-      floatingActionButton: _canUpload && _files != null
+      floatingActionButton: _canUpload && _files != null && !_blocked
           ? FloatingActionButton.extended(
               key: const Key('add-files'),
               onPressed: _add,
@@ -318,6 +341,53 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
             children: _content(context),
           ),
         ),
+      ),
+    );
+  }
+
+  /// The list said so, or an upload of this account was refused for it.
+  bool get _blocked =>
+      _needsSubscription ||
+      ref
+          .watch(uploadQueueProvider)
+          .items
+          .any((i) => i.error?.code == ApiErrorCode.mediaNotPaid);
+
+  Widget _subscriptionNotice(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final tokens = Theme.of(context).extension<AppTokens>()!;
+    // Only a build with a store has a purchase screen to offer.
+    final canBuy = ref.watch(billingClientProvider).supported;
+    return Container(
+      key: const Key('files-media-not-paid'),
+      margin: EdgeInsets.only(bottom: tokens.spaceMd),
+      padding: EdgeInsets.all(tokens.spaceMd),
+      decoration: BoxDecoration(
+        color: scheme.secondaryContainer,
+        borderRadius: BorderRadius.circular(tokens.radiusMd),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            l10n.filesUploadNeedsSubscription,
+            style: AppTypography.bodyMd.copyWith(
+              color: scheme.onSecondaryContainer,
+            ),
+          ),
+          if (canBuy) ...[
+            SizedBox(height: tokens.spaceSm),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: FilledButton(
+                key: const Key('files-open-purchase'),
+                onPressed: _openPurchase,
+                child: Text(l10n.filesUploadNeedsSubscriptionAction),
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -364,6 +434,7 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
         ),
         SizedBox(height: tokens.spaceMd),
       ],
+      if (_blocked) _subscriptionNotice(context),
       _UploadSection(eventId: widget.eventId),
       if (files != null && files.isEmpty)
         Padding(

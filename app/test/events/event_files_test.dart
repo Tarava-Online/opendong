@@ -2,10 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
+import 'package:dongino/billing/billing_providers.dart';
+import 'package:dongino/features/billing/purchase_screen.dart';
 import 'package:dongino/files/file_platform.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/billing.dart';
 import '../helpers/events.dart';
 import '../helpers/fakes.dart';
 import '../helpers/files.dart';
@@ -25,6 +29,7 @@ class _Server {
   final FakeResponse? handler;
   List<Map<String, Object?>> files;
   bool canUpload = true;
+  Object? uploadBlock;
   final transfers = FakeTransfers();
 
   FakeFilePlatform get phone => transfers.platform;
@@ -43,7 +48,10 @@ class _Server {
       });
     }
     if (r.path == _files) {
-      return jsonBody(200, fileListJson(files, canUpload: canUpload));
+      return jsonBody(
+        200,
+        fileListJson(files, canUpload: canUpload, uploadBlock: uploadBlock),
+      );
     }
     if (r.path == _download) {
       return jsonBody(200, {
@@ -68,10 +76,13 @@ class _Server {
     return null;
   });
 
+  /// Overrides of a build that can buy; none for the build without a store.
+  List<Override> store = const [];
+
   Future<void> open(WidgetTester tester) async {
     await pumpApp(
       tester,
-      overrides: [...fakes.overrides, ...transfers.overrides],
+      overrides: [...fakes.overrides, ...transfers.overrides, ...store],
     );
     await tapVisible(tester, find.byKey(const Key('event-e1')));
     await tapVisible(tester, find.byKey(const Key('tab-gallery')));
@@ -300,6 +311,65 @@ void main() {
 
       expect(server.uploads, hasLength(1));
       expect(find.textContaining('فضای فایل این دورهمی پر است'), findsWidgets);
+    });
+
+    testWidgets('the list says uploading needs the subscription (no store)', (
+      tester,
+    ) async {
+      final server = _Server()
+        ..canUpload = false
+        ..uploadBlock = 'not_paid';
+      await server.open(tester);
+
+      expect(find.byKey(const Key('files-media-not-paid')), findsOneWidget);
+      expect(find.textContaining('اشتراک رسانه'), findsOneWidget);
+      // No store in this build: the explanation only, no button, nothing to add.
+      expect(find.byKey(const Key('files-open-purchase')), findsNothing);
+      expect(find.byKey(const Key('add-files')), findsNothing);
+      // Reading is never blocked.
+      expect(find.byKey(const Key('file-f1')), findsOneWidget);
+    });
+
+    testWidgets('the bazaar build offers the purchase screen', (tester) async {
+      final server = _Server()
+        ..canUpload = false
+        ..uploadBlock = 'not_paid'
+        ..store = [
+          billingClientProvider.overrideWithValue(FakeBillingClient()),
+          billingApiProvider.overrideWithValue(FakeBillingApi()),
+        ];
+      await server.open(tester);
+
+      await tapVisible(tester, find.byKey(const Key('files-open-purchase')));
+      expect(find.byType(PurchaseScreen), findsOneWidget);
+    });
+
+    testWidgets('an upload refused for the subscription stops the queue', (
+      tester,
+    ) async {
+      final server = _Server(
+        handler: (r) =>
+            r.method == 'POST' ? errorBody(403, 'media_not_paid') : null,
+      );
+      await server.open(tester);
+      await _pickDocuments(tester, server, ['a.pdf', 'b.pdf']);
+
+      // Only the first was tried; the second is stopped with it.
+      expect(server.uploads, hasLength(1));
+      expect(find.byKey(const Key('files-media-not-paid')), findsOneWidget);
+      expect(find.byKey(const Key('files-open-purchase')), findsNothing);
+      expect(find.byKey(const Key('add-files')), findsNothing);
+      expect(find.textContaining('اشتراک رسانه'), findsWidgets);
+    });
+
+    testWidgets('an unknown upload_block is not a money block', (tester) async {
+      final server = _Server()
+        ..canUpload = true
+        ..uploadBlock = 'something_new';
+      await server.open(tester);
+
+      expect(find.byKey(const Key('files-media-not-paid')), findsNothing);
+      expect(find.byKey(const Key('add-files')), findsOneWidget);
     });
 
     testWidgets('retries a lost answer with the same upload id', (

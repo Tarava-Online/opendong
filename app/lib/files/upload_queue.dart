@@ -310,6 +310,8 @@ class UploadQueue extends Notifier<UploadState> {
     bool stops(UploadItem other) {
       if (lost) return true;
       return switch (error.code) {
+        // The subscription belongs to the account, not to an event.
+        ApiErrorCode.mediaNotPaid ||
         ApiErrorCode.serverStorageFull ||
         ApiErrorCode.unauthenticated ||
         ApiErrorCode.invalidToken => true,

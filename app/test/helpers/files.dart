@@ -32,8 +32,10 @@ Map<String, Object?> fileListJson(
   List<Map<String, Object?>> files, {
   bool canUpload = true,
   int used = 2048,
+  Object? uploadBlock,
 }) => {
   'can_upload': canUpload,
+  'upload_block': uploadBlock,
   'used_bytes': used,
   'quota_bytes': 209715200,
   'files': files,

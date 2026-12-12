@@ -68,6 +68,7 @@ class EventFilePage {
     required this.usedBytes,
     required this.quotaBytes,
     required this.files,
+    this.uploadBlock,
     this.nextCursor,
   });
 
@@ -82,10 +83,22 @@ class EventFilePage {
       for (final item in json['files']! as List)
         EventFile.fromJson(Map<String, Object?>.from(item as Map)),
     ],
+    // A value added later, or one that is not text, is not a money block.
+    uploadBlock: json['upload_block'] is String
+        ? json['upload_block']! as String
+        : null,
     nextCursor: nextCursor,
   );
 
   final bool canUpload;
+
+  /// Why [canUpload] is false for money: `not_paid`. Any other value is kept
+  /// as the server sent it and has no effect ([uploadNeedsSubscription]).
+  final String? uploadBlock;
+
+  /// Uploading needs the media subscription. Only the value the app knows
+  /// counts; an unknown one is treated as no money block.
+  bool get uploadNeedsSubscription => uploadBlock == 'not_paid';
   final int usedBytes;
   final int quotaBytes;
   final List<EventFile> files;
