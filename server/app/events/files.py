@@ -28,6 +28,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.service import AuthService
+from app.billing.media_gate import media_gate_reason
 from app.db import tenant_session
 from app.errors import ApiError, named_check_violation, unavailable
 from app.events.filetypes import PHOTO, clean_name, sniff
@@ -247,11 +248,19 @@ class EventFileService:
             names = await self._names(event.s)
             files = [self._payload(event, row, names) for row in rows[:limit]]
             can_upload = event.status in UPLOAD_STATUSES and await self._attends(event)
+            upload_block = None
+            if can_upload:  # money is reported only when it is the one thing in the way
+                reason = await media_gate_reason(event.s, event_id)
+                if reason == "locked":  # no longer visible
+                    raise not_found()
+                if reason == "not_paid":
+                    can_upload, upload_block = False, "not_paid"
         next_cursor = None
         if len(rows) > limit:
             next_cursor = encode_cursor(files[-1]["created_at"], files[-1]["id"])
         page = {
             "can_upload": can_upload,
+            "upload_block": upload_block,
             "used_bytes": usage.event_bytes,
             "quota_bytes": MAX_EVENT_BYTES,
             "files": files,
@@ -286,8 +295,10 @@ class EventFileService:
     async def check_upload(
         self, member: Membership, event_id: uuid.UUID, upload_id: uuid.UUID, declared: int
     ) -> None:
-        """Everything that can refuse an upload before its body is read: 404, 403, then for a
-        new upload 409 for the status and the limits. ``declared`` is the Content-Length."""
+        """Everything that can refuse an upload before its body is read: 404, 403 (not an
+        attendee), a replay of a stored ``upload_id`` (nothing more is judged), then for a new
+        upload 409 for the status, 403 ``media_not_paid`` and the limits. ``declared`` is the
+        Content-Length."""
         async with self.events.visible_event(member, event_id, write=False) as event:
             if not await self._attends(event):
                 raise ApiError(403, "not_attendee")
@@ -296,6 +307,13 @@ class EventFileService:
                 return  # judged once its bytes are here
             if event.status not in UPLOAD_STATUSES:
                 raise ApiError(409, "not_editable")
+            # Money (ADR-0011, "Media rules") after the status and before the limits. `locked`
+            # is an event the caller cannot see: the same 404 as any other.
+            reason = await media_gate_reason(event.s, event_id)
+            if reason == "locked":
+                raise not_found()
+            if reason == "not_paid":
+                raise ApiError(403, "media_not_paid")
             usage = (await event.s.execute(_USAGE, {"e": event_id})).first()
             if usage is None:
                 raise not_found()

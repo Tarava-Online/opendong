@@ -1744,7 +1744,12 @@ paths:
 
         Retry safe: the app makes one `upload_id` per chosen file. The same uploader, event,
         `upload_id` and bytes answer 200 with the stored file, also when the event or a quota
-        would refuse a new one; other bytes answer 409 `upload_id_conflict`.
+        would refuse a new one (or the caller no longer holds `media`); other bytes answer 409
+        `upload_id_conflict`.
+
+        With entitlements enforced, a new upload needs an active `media` entitlement of the
+        uploader (403 `media_not_paid` otherwise). Listing, downloading and deleting are never
+        gated.
       security: [{ bearerAuth: [] }]
       parameters:
         - name: upload_id
@@ -1779,7 +1784,12 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403":
-          description: "`not_attendee`: the caller sees the event but does not attend it."
+          description: |
+            `not_attendee`: the caller sees the event but does not attend it. `media_not_paid`:
+            the server enforces entitlements (ADR-0011, "Media rules") and the caller holds no
+            active `media` entitlement that counts in this event (their own, or a group grant of
+            the event's own group). Answered after the replay check and the status check, before
+            the limits and before the body is read.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -3598,8 +3608,8 @@ components:
             purchase_not_found, purchase_bound_to_another_account, billing_unavailable (plus
             rate_limited).
             Shared file codes (since 0.6.0): unsupported_file, not_attendee, not_file_editor,
-            event_storage_full, group_storage_full, server_storage_full, upload_id_conflict
-            (plus unsupported_image, too_large, not_editable, limit_reached, not_found,
+            event_storage_full, group_storage_full, server_storage_full, upload_id_conflict,
+            media_not_paid (plus unsupported_image, too_large, not_editable, limit_reached, not_found,
             invalid_cursor, rate_limited, unavailable).
             Clients treat a code they do not know as a general failure.
           examples: [invalid_credentials]
@@ -4784,9 +4794,17 @@ components:
         can_delete: { type: boolean, description: The caller may delete this file. Never a security check. }
     EventFileList:
       type: object
-      required: [can_upload, used_bytes, quota_bytes, files]
+      required: [can_upload, upload_block, used_bytes, quota_bytes, files]
       properties:
-        can_upload: { type: boolean, description: "The caller attends and the status allows uploads. A quota can still refuse." }
+        can_upload: { type: boolean, description: "The caller attends, the status allows uploads and money does not stop them (`upload_block` is null). A quota can still refuse." }
+        upload_block:
+          type: [string, "null"]
+          enum: [not_paid, null]
+          description: |
+            `not_paid` when the caller could upload but holds no active `media` entitlement that
+            counts in this event (ADR-0011) while the server enforces entitlements; `can_upload`
+            is then false. Null otherwise, always null with enforcement off. It is reported only
+            when money is the one thing in the way: a non-attendee or a draft event gets null.
         used_bytes: { type: integer, format: int64, description: Stored bytes of all files of this event. }
         quota_bytes: { type: integer, format: int64, description: The event quota (209715200). }
         files:

@@ -131,7 +131,13 @@ async def add_sql(world: World, sm: Sm, who: str, params: dict, group: dict | No
 async def test_upload_list_download_and_delete(db_env: DbEnv, world: World) -> None:
     event = await world.event(world.alice, ("alice", "bob"))
     empty = await listed(world.bob, world, event)
-    assert empty == {"can_upload": True, "used_bytes": 0, "quota_bytes": 200 * MIB, "files": []}
+    assert empty == {
+        "can_upload": True,
+        "upload_block": None,
+        "used_bytes": 0,
+        "quota_bytes": 200 * MIB,
+        "files": [],
+    }
 
     file = await share(world.bob, world, event, name="../Our trip.apk")
     assert (file["kind"], file["name"], file["content_type"], file["byte_size"]) == (
