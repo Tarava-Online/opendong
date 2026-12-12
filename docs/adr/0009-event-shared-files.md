@@ -107,7 +107,10 @@ of this table fits their columns.
 
 Objects are written with `Content-Type` as above and
 `Content-Disposition: attachment; filename*=UTF-8''<percent-encoded name>` as object metadata,
-so every download is an attachment with a safe type, whatever the client does.
+so every download is an attachment with a safe type, whatever the client does. The presigned
+download URL also signs `ResponseContentDisposition` (the same attachment value) and
+`ResponseContentType` (the stored type), so the headers do not depend on the store returning the
+stored metadata.
 `ObjectStore.put` gains the disposition. Content is immutable: there is no replace and no
 rename.
 
@@ -311,8 +314,8 @@ AND app_can_see_event(event_id)
 
 | function | does | `EXECUTE` for the app |
 | --- | --- | --- |
-| `app_event_file_usage(p_event_id)`, `STABLE` definer | count and bytes of the event, bytes of the group and the server; nothing unless `app_can_see_event(p_event_id)` | yes |
-| `event_file_add(...)` definer | the steps under "Quotas"; the uploader is `app_current_person_id()`, never a parameter; takes the server quota from the service | yes |
+| `app_event_file_usage(p_event_id, p_size, p_server_quota)`, `STABLE` definer | count and bytes of the event, bytes of the group, and whether `p_size` more bytes would pass the server quota (a boolean: the total of the server is never returned); nothing unless `app_can_see_event(p_event_id)` | yes |
+| `event_file_add(...)` definer | the steps under "Quotas", with the media rule of ADR-0011 judged again after the replay branch and before the limits (`media_not_paid` 403, `locked` not found); the uploader is `app_current_person_id()`, never a parameter; takes the server quota from the service | yes |
 | `event_file_remove(p_event_id, p_file_id)` definer | lock the group; `not_found` unless the caller sees the event and the file is of it; require uploader, organizer or admin; delete; return the key | yes |
 | `event_files_queue_object()` invoker trigger | outbox | no |
 | `event_files_guard()` invoker trigger | refuses `UPDATE`, stamps `created_at` | no |
@@ -409,9 +412,8 @@ accept about 21 MiB:
 - The API process holds uploads in memory; a small server serves three at a time.
 - Follow-up: server, app, backup script and restore, `deploy/README.md`, the threat model (new
   data type; section 3.1 and 4) and the privacy notice, both of which must state that shared
-  files remain after account deletion. Not tried yet: that Garage returns the
-  stored `Content-Disposition` on presigned downloads; verify before the server task relies
-  on it.
+  files remain after account deletion. The server does not rely on Garage returning the
+  stored `Content-Disposition`: the presigned URL signs the response headers (see above).
 
 ## Alternatives considered
 

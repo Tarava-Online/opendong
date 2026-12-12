@@ -254,6 +254,19 @@ docker compose run --rm --no-deps -T --user "$(id -u):$(id -g)" \
 
 This too has been tried against a fake store only: rehearse it.
 
+The restore never deletes, so a mirror taken after a file was deleted (or newer than the database
+dump you restored) brings back objects that have no row in `event_files`. They are invisible to
+the app but use disk. The restore script has no database role, so this is a manual check (not
+automated): after the restore, list the keys of the bucket under `event-files/` and compare them
+with `SELECT object_key FROM event_files`. Queue every key that is in the bucket only, as the
+database owner, and the outbox deletes them:
+
+```sql
+INSERT INTO pending_object_deletes (key) VALUES ('event-files/<uuid>.<ext>') ON CONFLICT DO NOTHING;
+```
+
+Do it before the app takes traffic, and only for keys that start with `event-files/`.
+
 ## Products on sale (paid modules)
 
 Cafe Bazaar still answers price details for a product that is switched off in its panel, so the
