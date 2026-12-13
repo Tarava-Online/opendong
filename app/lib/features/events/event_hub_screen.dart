@@ -7,6 +7,7 @@ import '../../api/event_models.dart';
 import '../../api/expense_models.dart';
 import '../../api/events_api.dart';
 import '../../api/group_models.dart';
+import '../../config/app_config.dart';
 import '../../events/event_logic.dart';
 import '../../events/event_providers.dart';
 import '../../expenses/receipt_services.dart';
@@ -385,6 +386,29 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
     }
   }
 
+  /// The map tab of an event without a place: who may edit the event puts the
+  /// pin, the others read why there is no map.
+  Future<void> _setPlace(EventDetail event) async {
+    if (_busy) return;
+    if (!event.capabilities.canEdit) {
+      showMessage(context, AppLocalizations.of(context).eventHasNoPlace);
+      return;
+    }
+    if (!AppConfig.isMapConfigured) {
+      // Without a map the place is a text in the form.
+      return _onAction(EventAction.edit, event);
+    }
+    final api = ref.read(eventsApiProvider);
+    final point = await ref.read(pickMapPointProvider)(context, null);
+    if (point == null || !mounted) return;
+    await _change(
+      () => api.updateEvent(_groupId, event.id, {
+        'latitude': point.latitude,
+        'longitude': point.longitude,
+      }),
+    );
+  }
+
   /// A person's name from the attendees or the group.
   String _name(AppLocalizations l10n, EventDetail event, String personId) {
     final attendee = event.attendees
@@ -600,7 +624,6 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
       label: event.locationLabel,
       point: MapPoint.of(event.latitude, event.longitude),
     );
-    final openMaps = uri == null ? null : () => _openMaps(uri);
     final editable = canEditParticipants(event);
     final frozen = event.isFrozen || event.attendees.any((a) => a.frozen);
     final weight =
@@ -615,14 +638,10 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
         ),
         SizedBox(height: tokens.spaceMd),
       ],
-      PrivacyStrip(
-        attendeeCount: event.attendees.length,
-        location: event.locationLabel,
-        onOpenMaps: openMaps,
-      ),
+      PrivacyStrip(attendeeCount: event.attendees.length),
       SizedBox(height: tokens.spaceMd),
       HubTabs(
-        onMap: openMaps,
+        onMap: () => uri == null ? _setPlace(event) : _openMaps(uri),
         // Who may read is the server's decision; the screen shows nothing
         // for a 404.
         onChat: () => context.push(

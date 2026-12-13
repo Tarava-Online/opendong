@@ -23,13 +23,19 @@ import io.flutter.plugin.common.MethodChannel
  * Used on the main thread. Calls made while one is running join it. Every result is answered
  * exactly once, and nothing listens after an answer, [cancel] or the timeout. The position is
  * not stored or logged.
+ *
+ * Only the approximate permission is held. Android then gives a new position at most every ten
+ * minutes, and before Android 12 the network is the only source. So a position of some minutes
+ * ago is as good as a new one, and when none comes, an older one is given, marked as "older".
  */
 class LocationFetcher(private val activity: Activity) {
     private val handler = Handler(Looper.getMainLooper())
     private val waiting = mutableListOf<MethodChannel.Result>()
     private var manager: LocationManager? = null
     private var listener: LocationListener? = null
-    private val timeout = Runnable { finish(status("unavailable")) }
+    private val timeout = Runnable {
+        finish(manager?.let { olderFix(it) } ?: status("unavailable"))
+    }
 
     fun current(result: MethodChannel.Result) {
         waiting.add(result)
@@ -78,7 +84,7 @@ class LocationFetcher(private val activity: Activity) {
             return
         }
         val providers = providers(manager)
-        val recent = recentFix(manager, providers)
+        val recent = lastFix(manager, RECENT_NANOS)
         if (recent != null) {
             finish(position(recent))
             return
@@ -110,7 +116,7 @@ class LocationFetcher(private val activity: Activity) {
         if (listening) {
             handler.postDelayed(timeout, TIMEOUT_MS)
         } else {
-            finish(status("unavailable"))
+            finish(olderFix(manager) ?: status("no_provider"))
         }
     }
 
@@ -142,18 +148,26 @@ class LocationFetcher(private val activity: Activity) {
         return wanted.filter { it in present && manager.isProviderEnabled(it) }
     }
 
+    private fun olderFix(manager: LocationManager): Map<String, Any>? =
+        lastFix(manager, OLDER_NANOS)?.let { position(it) + ("older" to true) }
+
+    /** The newest position Android still has, from any source that may be read. */
     @SuppressLint("MissingPermission")
-    private fun recentFix(manager: LocationManager, providers: List<String>): Location? {
+    private fun lastFix(manager: LocationManager, maxAgeNanos: Long): Location? {
         val now = SystemClock.elapsedRealtimeNanos()
-        return providers
+        return manager.allProviders
             .mapNotNull {
                 try {
                     manager.getLastKnownLocation(it)
                 } catch (_: SecurityException) {
+                    // This provider needs more than what was granted.
+                    null
+                } catch (_: IllegalArgumentException) {
+                    // The provider went away.
                     null
                 }
             }
-            .filter { now - it.elapsedRealtimeNanos <= MAX_AGE_NANOS }
+            .filter { now - it.elapsedRealtimeNanos <= maxAgeNanos }
             .maxByOrNull { it.elapsedRealtimeNanos }
     }
 
@@ -177,7 +191,9 @@ class LocationFetcher(private val activity: Activity) {
 
     companion object {
         private const val REQUEST_CODE = 4201
-        private const val TIMEOUT_MS = 12_000L
-        private const val MAX_AGE_NANOS = 2L * 60 * 1_000_000_000
+        private const val TIMEOUT_MS = 30_000L
+        private const val MINUTE_NANOS = 60L * 1_000_000_000
+        private const val RECENT_NANOS = 15 * MINUTE_NANOS
+        private const val OLDER_NANOS = 24 * 60 * MINUTE_NANOS
     }
 }
