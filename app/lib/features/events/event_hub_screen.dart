@@ -27,6 +27,7 @@ import '../profile/profile_widgets.dart';
 import '../settlement/event_dong_bar.dart';
 import 'attendee_picker_screen.dart';
 import 'cover_widgets.dart';
+import 'event_files_screen.dart';
 import 'event_form_screen.dart';
 import 'event_format.dart';
 import 'event_services.dart';
@@ -627,6 +628,9 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
         onChat: () => context.push(
           AppRoutes.eventChat(event.id),
           extra: event.name,
+        ),
+        onGallery: () => _push(
+          EventFilesScreen(groupId: _groupId, eventId: event.id),
         ),
       ),
       SizedBox(height: tokens.spaceMd),

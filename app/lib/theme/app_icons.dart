@@ -137,6 +137,12 @@ abstract final class AppIcons {
   /// `savings`
   static const IconData savings = IconData(0xe2eb, fontFamily: _family);
 
+  /// `description`
+  static const IconData file = IconData(0xe873, fontFamily: _family);
+
+  /// `music_note`
+  static const IconData music = IconData(0xe405, fontFamily: _family);
+
   /// `chat`
   static const IconData chat = IconData(0xe0b7, fontFamily: _family);
 

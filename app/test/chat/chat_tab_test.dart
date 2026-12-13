@@ -74,9 +74,9 @@ void main() {
       find.descendant(of: tab, matching: find.text('به‌زودی')),
       findsNothing,
     );
-    // The gallery stays disabled.
+    // The gallery (shared files) is enabled too.
     expect(tester.widget<InkWell>(find.byKey(const Key('tab-gallery'))).onTap,
-        isNull);
+        isNotNull);
 
     await tester.tap(tab);
     await tester.pumpAndSettle();
