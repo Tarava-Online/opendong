@@ -181,6 +181,7 @@ void main() {
       (const LocationDenied(), 'اجازه دسترسی به موقعیت داده نشده'),
       (const LocationDisabled(), 'موقعیت‌یاب خاموش است'),
       (const LocationUnavailable(), 'موقعیت تو پیدا نشد'),
+      (const LocationNoProvider(), 'گوشی نمی‌تواند موقعیت تقریبی بدهد'),
     ]) {
       testWidgets('the button explains ${result.runtimeType}', (tester) async {
         final picker = _Picker();
@@ -192,6 +193,22 @@ void main() {
         _expectAt(tester, const LatLng(35.7, 51.4));
       });
     }
+
+    testWidgets('an older position centres the map without a dot', (
+      tester,
+    ) async {
+      final picker = _Picker();
+      await picker.open(tester, initial: MapPoint(35.7, 51.4));
+      await tester.tap(find.byTooltip('موقعیت من'));
+      await tester.pump();
+      await picker.location.answer(
+        tester,
+        const LocationFound(_user, older: true),
+      );
+      _expectAt(tester, _user);
+      expect(_dot, findsNothing);
+      expect(find.textContaining('آخرین جای شناخته‌شده'), findsOneWidget);
+    });
 
     testWidgets('a late fix leaves a tapped map alone', (tester) async {
       final picker = _Picker();
@@ -260,6 +277,18 @@ void main() {
         'longitude': 51.5,
       });
       expect((found as LocationFound).position, const LatLng(35.5, 51.5));
+      expect(found.older, isFalse);
+      final older = UserLocation.parse({
+        'status': 'ok',
+        'latitude': 35.5,
+        'longitude': 51.5,
+        'older': true,
+      });
+      expect((older as LocationFound).older, isTrue);
+      expect(
+        UserLocation.parse({'status': 'no_provider'}),
+        isA<LocationNoProvider>(),
+      );
       expect(UserLocation.parse({'status': 'denied'}), isA<LocationDenied>());
       expect(
         UserLocation.parse({'status': 'disabled'}),

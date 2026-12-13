@@ -12,9 +12,12 @@ sealed class LocationResult {
 }
 
 class LocationFound extends LocationResult {
-  const LocationFound(this.position);
+  const LocationFound(this.position, {this.older = false});
 
   final LatLng position;
+
+  /// The last known position, up to a day old: no new one came in time.
+  final bool older;
 }
 
 /// The permission was refused.
@@ -30,6 +33,11 @@ class LocationDisabled extends LocationResult {
 /// No position in time, or no way to get one.
 class LocationUnavailable extends LocationResult {
   const LocationUnavailable();
+}
+
+/// The phone has no source for an approximate position.
+class LocationNoProvider extends LocationResult {
+  const LocationNoProvider();
 }
 
 class UserLocation {
@@ -69,11 +77,16 @@ class UserLocation {
             'longitude': final double longitude,
           }
           when latitude.abs() <= 90 && longitude.abs() <= 180:
-        return LocationFound(LatLng(latitude, longitude));
+        return LocationFound(
+          LatLng(latitude, longitude),
+          older: answer['older'] == true,
+        );
       case {'status': 'denied'}:
         return const LocationDenied();
       case {'status': 'disabled'}:
         return const LocationDisabled();
+      case {'status': 'no_provider'}:
+        return const LocationNoProvider();
       default:
         return const LocationUnavailable();
     }

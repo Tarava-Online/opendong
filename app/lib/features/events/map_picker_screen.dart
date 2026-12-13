@@ -35,6 +35,7 @@ class _MapPickerScreenState extends ConsumerState<MapPickerScreen> {
 
   /// Zoom around a point of interest: the pin, the user or a search result.
   static const double _closeZoom = 15;
+  static const double _areaZoom = 13;
 
   /// Keeps the search results clear of the attribution line.
   static const double _attributionSpace = 32;
@@ -106,8 +107,14 @@ class _MapPickerScreenState extends ConsumerState<MapPickerScreen> {
     _locationRequests--;
     if (asked) setState(() => _locating = false);
     if (result is LocationFound) {
-      setState(() => _userPosition = result.position);
-      if (_interactions == before) _map.move(result.position, _closeZoom);
+      // An older position only centres the map: the user may have moved since.
+      if (!result.older) setState(() => _userPosition = result.position);
+      if (_interactions == before) {
+        _map.move(result.position, result.older ? _areaZoom : _closeZoom);
+        if (asked && result.older) {
+          showMessage(context, AppLocalizations.of(context).locationOlder);
+        }
+      }
       return;
     }
     if (!asked) return;
@@ -115,6 +122,7 @@ class _MapPickerScreenState extends ConsumerState<MapPickerScreen> {
     showMessage(context, switch (result) {
       LocationDenied() => l10n.locationDenied,
       LocationDisabled() => l10n.locationDisabled,
+      LocationNoProvider() => l10n.locationNoProvider,
       _ => l10n.locationUnavailable,
     });
   }

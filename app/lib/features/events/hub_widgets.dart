@@ -13,20 +13,11 @@ import '../groups/group_widgets.dart';
 import 'event_format.dart';
 import 'event_widgets.dart';
 
-/// Who sees the event, and the way to its place.
+/// Who sees the event. Its place is opened from the map tab.
 class PrivacyStrip extends StatelessWidget {
-  const PrivacyStrip({
-    required this.attendeeCount,
-    required this.location,
-    required this.onOpenMaps,
-    super.key,
-  });
+  const PrivacyStrip({required this.attendeeCount, super.key});
 
   final int attendeeCount;
-  final String? location;
-
-  /// Null without a place to open.
-  final VoidCallback? onOpenMaps;
 
   @override
   Widget build(BuildContext context) {
@@ -34,10 +25,7 @@ class PrivacyStrip extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final tokens = Theme.of(context).extension<AppTokens>()!;
     return Container(
-      padding: EdgeInsetsDirectional.only(
-        start: tokens.spaceMd,
-        end: tokens.spaceXs,
-      ),
+      padding: EdgeInsets.symmetric(horizontal: tokens.spaceMd),
       constraints: const BoxConstraints(minHeight: 40),
       decoration: BoxDecoration(
         color: scheme.surfaceContainerLow,
@@ -56,20 +44,6 @@ class PrivacyStrip extends StatelessWidget {
               ),
             ),
           ),
-          if (onOpenMaps != null)
-            Flexible(
-              child: TextButton.icon(
-                key: const Key('open-maps'),
-                onPressed: onOpenMaps,
-                icon: const Icon(AppIcons.place, size: 16),
-                label: Text(
-                  location ?? l10n.openInMaps,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppTypography.labelSm,
-                ),
-              ),
-            ),
         ],
       ),
     );
@@ -78,7 +52,7 @@ class PrivacyStrip extends StatelessWidget {
 
 /// The four parts of an event. Expenses are on this screen, chat opens its own
 /// screen, the gallery opens the shared files, the map opens the phone's map
-/// app.
+/// app (without a place: the way to set one, or the reason).
 class HubTabs extends StatelessWidget {
   const HubTabs({
     required this.onMap,
@@ -90,8 +64,7 @@ class HubTabs extends StatelessWidget {
   /// Null keeps the gallery tab disabled ("coming soon").
   final VoidCallback? onGallery;
 
-  /// Null without a place to open.
-  final VoidCallback? onMap;
+  final VoidCallback onMap;
 
   /// Null keeps the chat tab disabled ("coming soon").
   final VoidCallback? onChat;

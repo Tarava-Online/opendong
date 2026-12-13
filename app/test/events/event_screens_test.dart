@@ -311,8 +311,38 @@ void main() {
       expect(find.text('به‌زودی'), findsNothing);
       expect(find.text('۰ تومان'), findsWidgets);
 
-      await tapVisible(tester, find.byKey(const Key('open-maps')));
+      // The map tab is the only way to the maps app.
+      expect(find.byKey(const Key('open-maps')), findsNothing);
+      await tapVisible(tester, find.byKey(const Key('tab-map')));
       expect(server.opened.single.scheme, 'geo');
+    });
+
+    testWidgets('the map tab sets a missing place for who may edit', (
+      tester,
+    ) async {
+      final server = _Server(
+        handler: (r) => r.method == 'PATCH' ? jsonBody(200, eventJson()) : null,
+      );
+      await server.openEvent(tester);
+      await tapVisible(tester, find.byKey(const Key('tab-map')));
+      expect(server.writes.single.method, 'PATCH');
+      expect(server.writes.single.path, '$_base/e1');
+      expect(server.writes.single.body, {'latitude': 35.7, 'longitude': 51.4});
+      expect(server.opened, isEmpty);
+    });
+
+    testWidgets('the map tab tells the others that no place is set', (
+      tester,
+    ) async {
+      final server = _Server(event: eventJson(manage: false));
+      await server.openEvent(tester);
+      await tapVisible(tester, find.byKey(const Key('tab-map')));
+      expect(
+        find.text('برای این دورهمی مکانی ثبت نشده است'),
+        findsOneWidget,
+      );
+      expect(server.writes, isEmpty);
+      expect(server.opened, isEmpty);
     });
 
     testWidgets('overrides one attendance', (tester) async {
