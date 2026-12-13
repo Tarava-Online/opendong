@@ -1,7 +1,8 @@
 # Running your own Open Dong server
 
 `compose.yaml` runs one server: the API, PostgreSQL 16, Redis and a single-node Garage object
-store for profile photos and receipts, plus an optional ntfy server for
+store for profile photos, receipts, event covers and the shared files of events, plus an
+optional ntfy server for
 [push notifications](#push-notifications). You bring a host with Docker Compose v2, a domain, an
 HTTPS reverse proxy and an SMTP account. Every value specific to your server lives in two
 untracked places: `deploy/.env` (settings) and `deploy/secrets/` (one file per secret). The meaning of each
@@ -56,6 +57,33 @@ URLs, and the server uploads to it, so `OPENDONG_S3_ENDPOINT_URL` is that HTTPS 
 - Add HSTS at the proxy. The API sets its other security headers itself.
 - Only the proxy should reach ports 8000 and 3900 (and 8090 with push): keep
   `BIND_ADDRESS=127.0.0.1`, or the Docker bridge gateway if the proxy runs in a container.
+
+### Shared files of events
+
+Members upload files of up to 20 MiB through the API, which inspects them before it stores
+them ([ADR-0009](../docs/adr/0009-event-shared-files.md)). Check these before you rely on it:
+
+- **Body size.** The API host must accept a request of 22 MiB. nginx allows 1 MiB by default
+  (`client_max_body_size 22m`). In Traefik there is no limit unless a `buffering` middleware is
+  used; then `maxRequestBodyBytes` must be at least 22020096.
+- **Time to send it.** Traefik's `transport.respondingTimeouts.readTimeout` covers the whole
+  request including the body and defaults to 60 s, which cuts a large upload on a slow
+  connection. Set it to at least 600 s on the entry point of the API host (it applies to every
+  router of that entry point):
+  `--entryPoints.websecure.transport.respondingTimeouts.readTimeout=600s`. Give other proxies
+  the same time to read the body (nginx: `client_body_timeout`, `proxy_read_timeout`).
+- **CDN.** A CDN in front of the API has its own limits for the upload size, for the time of a
+  request body and for the answer of the origin. It must pass the body on without caching. If
+  it cannot, the API host must bypass it.
+- **Object store.** The server writes through `OPENDONG_S3_ENDPOINT_URL`, so the S3 host and its
+  proxy must accept a 20 MiB `PUT` too. Let the S3 host add `X-Content-Type-Options: nosniff`.
+  Every shared file is stored as an attachment; a download must answer with that
+  `Content-Disposition` header. Check it once on your store.
+- **Space.** All shared files together take at most 5 GiB
+  (`OPENDONG_FILES_SERVER_QUOTA_BYTES`; `0` switches uploads off). Size the store
+  (`./init-storage.sh` defaults to 20 GB) and the backup disk for that on top of the images.
+- **Memory.** The API holds an upload in memory and receives three at a time per process, which
+  can take a few hundred MiB.
 
 ## Push notifications
 
@@ -129,23 +157,40 @@ To switch push off, empty `OPENDONG_PUSH_ALLOWED_ORIGINS` and remove `COMPOSE_PR
 
 ## Backups
 
-Two scripts, each taking the backup directory and deleting only its own files older than
+Three scripts, each taking the backup directory and deleting only its own files older than
 `KEEP_DAYS` (default 14) after a successful run:
 
 - `./backup.sh <directory>` writes a `pg_dump` of the database (`opendong-<UTC time>.dump`).
-- `./backup-objects.sh <directory>` writes every object of the bucket, the receipt and avatar
-  images, to an uncompressed tar (`opendong-objects-<UTC time>.tar`). It reads them through the
+- `./backup-objects.sh <directory>` writes the images of the bucket (receipts, avatars, event
+  covers), every object outside `event-files/`, to an uncompressed tar
+  (`opendong-objects-<UTC time>.tar`). It reads them through the
   running `api` container with the API's own settings and keys, so that container must be up and
   built from a version that has `app.storage.backup`. A failed run exits non-zero, leaves no
   file behind and deletes no older backup. It reports counts only; an object deleted while the
   backup runs is skipped, and so is a key that is absolute or contains `..` (with a warning).
 
-Run both daily from cron, the database first and the images right after it:
+- `./backup-files.sh <directory>` keeps **one incremental mirror** of the shared files of events
+  in `<directory>/files`: `event-files/` holds one copy of each object, `deleted/` those that
+  are gone from the bucket, for `KEEP_DAYS` more days (to undo a deletion, move the file back
+  and restore). It copies only what is missing, in a one-off `api` container that runs as the
+  calling user, which must be able to use Docker. An object that cannot be copied does not stop
+  the others, and a mirrored file whose object has another size is kept: both are reported by
+  their position in the listing. Then, and after a failed listing, nothing moves or is removed
+  and the run exits non-zero. The same when the bucket is empty, or lacks more than half of the
+  mirrored files and more than 10; if they really were deleted, run it once with
+  `--force-empty`. It reports counts and positions only.
+
+Run all three daily from cron, the database first:
 
 ```cron
 15 3 * * * /path/to/deploy/backup.sh /path/to/backups
 30 3 * * * /path/to/deploy/backup-objects.sh /path/to/backups
+45 3 * * * /path/to/deploy/backup-files.sh /path/to/backups
 ```
+
+The mirror holds the shared files in plain form, with the metadata that the files carry. It is a
+single copy: it protects against losing the server only once it is copied elsewhere,
+encrypted.
 
 **A backup on the same server does not protect you against losing the server.** Copy the
 directory to another machine. It holds personal data, receipts included, in plain form: keep
@@ -196,6 +241,31 @@ print(f"restored {count} objects")
 
 The automated tests run this Python code against a fake store. It has not been tried against a
 real Garage, so rehearse a restore on a spare server before you depend on it.
+
+To restore the shared files, start `garage` and `api` as above and run this in `deploy/` with
+the path of the mirror. It uploads every file of `event-files/` with the content type of its
+extension and as an attachment (the original name is in the database), replaces equal keys and
+deletes nothing. `deleted/` is not restored.
+
+```sh
+docker compose run --rm --no-deps -T --user "$(id -u):$(id -g)" \
+  -v /path/to/backups/files:/mirror:ro api python -m app.storage.mirror --restore /mirror
+```
+
+This too has been tried against a fake store only: rehearse it.
+
+The restore never deletes, so a mirror taken after a file was deleted (or newer than the database
+dump you restored) brings back objects that have no row in `event_files`. They are invisible to
+the app but use disk. The restore script has no database role, so this is a manual check (not
+automated): after the restore, list the keys of the bucket under `event-files/` and compare them
+with `SELECT object_key FROM event_files`. Queue every key that is in the bucket only, as the
+database owner, and the outbox deletes them:
+
+```sql
+INSERT INTO pending_object_deletes (key) VALUES ('event-files/<uuid>.<ext>') ON CONFLICT DO NOTHING;
+```
+
+Do it before the app takes traffic, and only for keys that start with `event-files/`.
 
 ## Products on sale (paid modules)
 

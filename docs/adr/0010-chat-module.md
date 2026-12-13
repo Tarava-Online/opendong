@@ -25,7 +25,7 @@ encryption in v1, so the operator can read messages.
 | Phase | Content |
 | --- | --- |
 | 1 | Text, reply, reaction, edit, delete for everyone, delete for me, mention, one pin per conversation, unread counter, sent and seen ticks, typing indicator, offline send queue, realtime |
-| 2 | One image per message. Only after migration `0018_event_files` is on `main`, because it replaces `object_delete_pending()` |
+| 2 | One image per message. Only after migration `0023_event_files` is on `main`, because it replaces `object_delete_pending()` |
 | 3 | Push notifications for chat |
 
 Not in v1: voice, video, files, forward, search, stickers, end-to-end encryption, per-person read
@@ -366,7 +366,7 @@ refusals count):
 ### Data model (migration `0019_chat`, number provisional)
 
 The number is chosen at merge time from the head of `main`; `down_revision` is that head
-(`0018_event_files` is planned). All tables are owned by `opendong_owner`, with `ENABLE` and
+(`0023_event_files` is planned). All tables are owned by `opendong_owner`, with `ENABLE` and
 `FORCE ROW LEVEL SECURITY`, one policy `<table>_owner TO opendong_owner USING (true) WITH CHECK
 (true)`, and **no policy and no grant at all for `opendong_app`**, as for push (ADR-0008). The
 application reads and writes only through `SECURITY DEFINER` functions.

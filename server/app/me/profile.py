@@ -17,6 +17,7 @@ from app.auth.emailcode import PURPOSE_RESET_PASSWORD, PURPOSE_VERIFY_EMAIL
 from app.auth.service import AuthContext, AuthService, clean_display_name
 from app.chat.export import export_chat_messages
 from app.errors import ApiError, unauthenticated
+from app.events.files import export_files
 from app.expenses.export import export_expenses
 from app.groups.membership import export_groups, leave_all_groups
 from app.ledger.export import export_ledger
@@ -166,6 +167,7 @@ class ProfileService:
             expenses = await export_expenses(s)
             ledger = await export_ledger(s)
             chat_messages = await export_chat_messages(s)
+            files = await export_files(s)
         return {
             "exported_at": datetime.now(UTC),
             "user": dict(user),
@@ -174,6 +176,7 @@ class ProfileService:
             **expenses,
             **ledger,
             "chat_messages": chat_messages,
+            **files,
         }
 
     # ------------------------------------------------------------------ delete

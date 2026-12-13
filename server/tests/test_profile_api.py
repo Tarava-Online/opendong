@@ -197,8 +197,10 @@ async def test_export_contains_own_data_and_no_secrets(api: AuthApi) -> None:
         "transfers",
         "debts",
         "chat_messages",
+        "files_uploaded",
     }
     assert doc["chat_messages"] == []
+    assert doc["files_uploaded"] == []
     assert doc["groups"] == doc["expenses_paid"] == doc["expense_entries"] == []
     assert doc["ledger_lines"] == doc["transfers"] == doc["debts"] == []
     assert doc["format_version"] == 1
