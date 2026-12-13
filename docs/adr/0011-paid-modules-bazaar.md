@@ -272,11 +272,11 @@ active `media` entitlement of the user that counts in the event's group), and `m
 answers it for the caller of the session (`locked` also for an event the caller cannot see, so
 another tenant learns nothing). With enforcement off both answer NULL. A group grant counts only
 inside the events of its own group (`entitlement_active_in`, owner decision 2026-12-06). Only the
-upload is gated; reading and downloading are not. No gated upload path exists on main (the chat
-message has no attachment yet and the shared files are on the `feat/event-files-*` branches), so
-the migration adds the helper and no call site: the files branch calls
-`SELECT media_upload_reason(:event)` (adapter: `app.billing.media_gate.media_gate_reason`) before
-it stores an upload. The event guest exception (DONG-113) will go into `media_gate_reason` only.
+upload is gated; reading and downloading are not. The migration added the helper and no call
+site (the chat message has no attachment yet). The shared files (ADR-0009, migration
+`0023_event_files`) are the first caller: `check_upload` calls `media_upload_reason` (adapter:
+`app.billing.media_gate.media_gate_reason`) before the body is read, answers 403 `media_not_paid`,
+and the file list reports `upload_block`. The event guest exception (DONG-113) will go into `media_gate_reason` only.
 
 ### Grants
 

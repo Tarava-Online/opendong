@@ -150,6 +150,16 @@ RESET_STATEMENTS = [
     # app_can_see_event is dropped below; the wrapper calls event_visible_to without a
     # dependency, so the order does not matter.
     "DROP FUNCTION IF EXISTS event_visible_to(uuid, uuid)",
+    # 0023_event_files
+    "DROP TABLE IF EXISTS event_files CASCADE",
+    "DROP FUNCTION IF EXISTS event_files_guard()",
+    "DROP FUNCTION IF EXISTS event_files_queue_object()",
+    "DROP FUNCTION IF EXISTS app_event_file_usage(uuid, bigint, bigint)",
+    "DROP FUNCTION IF EXISTS app_event_file_usage(uuid)",  # 0023 before its edit in place
+    "DROP FUNCTION IF EXISTS event_file_add(uuid, uuid, uuid, bytea, text, text, text, integer, "
+    "text, bytea, bigint)",
+    "DROP FUNCTION IF EXISTS event_file_remove(uuid, uuid)",
+    "DROP FUNCTION IF EXISTS my_event_file_export()",
     # 0017_event_cover
     "DROP TABLE IF EXISTS event_covers CASCADE",
     "DROP FUNCTION IF EXISTS event_covers_queue_object()",
@@ -364,15 +374,16 @@ def no_receipts(db_env: DbEnv) -> None:
     """For tests that downgrade: 0009 refuses while a receipt exists, 0010 while the ledger
     has a row, 0011 while the fund has one, 0012 while there is a debt and 0015 while a
     transfer has a receipt, 0017 while an event has a cover, 0018 while a chat message exists,
-    0019 while a purchase exists, and earlier tests leave some. 0020 refuses nothing; its
-    unlock rows are cleared here because they hold keys to the purchases."""
+    0019 while a purchase exists, 0023 while an event has a shared file, and earlier tests leave
+    some. 0020 refuses nothing; its unlock rows are cleared here because they hold keys to the
+    purchases."""
     asyncio.run(
         wipe(
             db_env.admin_url,
             "TRUNCATE expense_receipts, event_guest_dues, ledger_lines, ledger_entries, "
             "ledger_transfers, fund_custodian_offers, ledger_debts, transfer_receipts, "
-            "event_covers, event_chat_unlocks, billing_intents, billing_purchase_tokens, "
-            "billing_purchases, entitlement_grants, "
+            "event_covers, event_files, event_chat_unlocks, billing_intents, "
+            "billing_purchase_tokens, billing_purchases, entitlement_grants, "
             "chat_former_senders, chat_reads, chat_hidden, chat_reactions, "
             "chat_mentions, chat_messages, chat_conversations",
         )

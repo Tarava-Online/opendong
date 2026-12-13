@@ -15,11 +15,15 @@ Sm = async_sessionmaker[AsyncSession]
 TABLES = ("groups", "group_people", "group_invites")
 FUNCTIONS = [
     "app_event_cards",  # 0017_event_cover
+    "app_event_file_usage",  # 0023_event_files
     "app_is_group_member",
+    "event_file_add",  # 0023_event_files
+    "event_file_remove",  # 0023_event_files
     "group_create",
     "group_member_profiles",
     "invite_code_lookup",
     "invite_code_redeem",
+    "my_event_file_export",  # 0023_event_files
     "my_group_export",
     "my_group_memberships",
     "my_phone_invites",
@@ -333,6 +337,6 @@ async def test_security_definer_functions(db_env: DbEnv) -> None:
     # entitlement_active_in, chat_unlock_valid, chat_gate_reason and chat_unlock_store as
     # helpers, and the 2 trigger functions that store the unlock; chat_access and chat_audience
     # are replaced, not added, and the truncate guard is an invoker) and 0022 (2:
-    # media_gate_reason as a helper and media_upload_reason for the app); that of 0017 is in
-    # FUNCTIONS.
+    # media_gate_reason as a helper and media_upload_reason for the app); those of 0017 and 0023
+    # (the 4 file functions for the app) are in FUNCTIONS.
     assert total == len(FUNCTIONS) + 4 + 3 + 2 + 3 + 8 + 6 + 12 + 4 + 7 + 2 + 9 + 28 + 13 + 8 + 2

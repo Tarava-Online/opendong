@@ -90,6 +90,8 @@ def encrypt(plaintext: bytes, p256dh: str, auth: str) -> bytes:
         plaintext,
         decode_p256dh(p256dh),
         decode_auth(auth),
+        # P-256 is required by Web Push (RFC 8291); the scanner rule does not fit here.
+        # nosemgrep: python.cryptography.security.insufficient-ec-key-size.insufficient-ec-key-size
         ec.generate_private_key(ec.SECP256R1()),
         secrets.token_bytes(SALT_BYTES),
     )

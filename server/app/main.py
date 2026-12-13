@@ -24,9 +24,11 @@ from app.chat.service import ChatService
 from app.chat_host import ChatRateLimits, HostChatIdentity
 from app.db import make_engine, make_sessionmaker
 from app.errors import install_error_handlers
+from app.events import file_routes
 from app.events import routes as event_routes
 from app.events.chat_access import EventChatAccess
 from app.events.covers import EventCoverService
+from app.events.files import EventFileService
 from app.events.lifecycle import Clock, system_clock
 from app.events.service import EventService
 from app.expenses import routes as expense_routes
@@ -114,6 +116,13 @@ def create_app(
             app.state.event_covers = EventCoverService(
                 app.state.auth, app.state.events, deletes, decoder
             )
+            app.state.event_files = EventFileService(
+                app.state.auth,
+                app.state.events,
+                deletes,
+                decoder,
+                settings.files_server_quota_bytes,
+            )
             app.state.transfer_receipts = TransferReceiptService(
                 app.state.auth, app.state.fund, deletes, decoder
             )
@@ -186,6 +195,7 @@ def create_app(
     app.include_router(push_routes.router)
     app.include_router(group_routes.router)
     app.include_router(event_routes.router)
+    app.include_router(file_routes.router)
     app.include_router(expense_routes.router)
     app.include_router(ledger_routes.router)
     app.include_router(billing_routes.router)
