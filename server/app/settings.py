@@ -82,6 +82,8 @@ class Settings(BaseSettings):
     files_server_quota_bytes: int = Field(default=5 * 1024**3, ge=0, le=2**62)
     # How often the background sweeper retries queued object deletions.
     object_sweep_interval_seconds: int = Field(default=300, ge=1, le=86400)
+    # Seasonal skin offered to the apps (skin.json and a picture); unset means none.
+    skin_dir: Path | None = None
     # Paid modules on Cafe Bazaar (ADR-0011). The API token is read from the file named by
     # OPENDONG_BAZAAR_API_TOKEN_FILE and has no plain-value setting. It is read lazily
     # (`read_bazaar_token`), so a missing file means "billing not configured", not a crash.

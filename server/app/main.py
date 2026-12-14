@@ -55,6 +55,8 @@ from app.push.service import PushService
 from app.push.setup import build_push_origins
 from app.security import SecurityHeadersMiddleware
 from app.settings import Settings
+from app.skin import routes as skin_routes
+from app.skin.loader import SkinSource
 from app.storage import ObjectStore
 from app.storage.outbox import ObjectDeleteQueue
 
@@ -187,6 +189,7 @@ def create_app(
         openapi_url="/openapi.json" if settings.debug else None,
     )
     app.state.settings = settings
+    app.state.skin = SkinSource(settings.skin_dir)
     app.state.engine = engine
     app.state.sessionmaker = sessionmaker
     install_error_handlers(app)
@@ -199,6 +202,7 @@ def create_app(
     app.include_router(expense_routes.router)
     app.include_router(ledger_routes.router)
     app.include_router(billing_routes.router)
+    app.include_router(skin_routes.router)
     app.include_router(chat_routes.router)
     app.include_router(chat_routes.ws_router)
 

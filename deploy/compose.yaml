@@ -60,6 +60,8 @@ services:
       OPENDONG_PUSH_ALLOWED_ORIGINS: ${OPENDONG_PUSH_ALLOWED_ORIGINS:-}
       # The one of them that is yours: the app can then receive without a second app.
       OPENDONG_PUSH_APP_ORIGIN: ${OPENDONG_PUSH_APP_ORIGIN:-}
+      # Seasonal skin of the apps: skin.json and a picture in ./skin (deploy/README.md).
+      OPENDONG_SKIN_DIR: /srv/skin
     secrets:
       - database_url
       - redis_url
@@ -69,6 +71,8 @@ services:
       - s3_secret_key
       - smtp_password
       - bazaar_api_token
+    volumes:
+      - ./skin:/srv/skin:ro
     ports:
       - "${BIND_ADDRESS:-127.0.0.1}:${API_PORT:-8000}:8000"
 
