@@ -1869,6 +1869,40 @@ paths:
         "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/Unavailable" }
 
+  # ---------------------------------------------------------------- media (token in the path)
+  # Design: docs/adr/0015-encryption-of-stored-files.md.
+  /v1/media/{token}:
+    get:
+      operationId: mediaGet
+      tags: [files]
+      x-opendong-since: "0.11.0"
+      summary: The content of a stored photo or file
+      description: |
+        Only as the target of the URLs other operations return (`avatar_url`, `url`); a client
+        never builds one. The token is the permission and expires with the URL, so no bearer
+        token is sent. A server that does not encrypt its stored files returns URLs of its
+        object store instead and answers 404 here. The connection is broken off when the stored
+        object turns out to be damaged: compare the received size with `Content-Length`.
+      security: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: The content, with its type and, for a shared file, as an attachment.
+          content:
+            "*/*":
+              schema: { type: string, format: binary }
+        "404":
+          description: "`not_found`: not a valid token, expired, or the object is gone."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
   # ---------------------------------------------------------------- expenses (bearer token)
   # Served since 0.3.0 (E4). Design: docs/adr/0006-expenses-receipts.md.
   # Visibility is that of the event (ADR-0005): a caller who may not see the event gets 404

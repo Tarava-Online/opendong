@@ -9,6 +9,11 @@ umask 077
 mkdir -p secrets
 chmod 700 secrets
 
+# Before anything is created: a server that already has data must not get a media key by accident
+# (its stored files are plain until ./encrypt-media.sh has run).
+new_server=yes
+[ ! -e secrets/jwt_private_key ] || new_server=no
+
 hex() { openssl rand -hex 32; }
 
 put() { # name value: write once, readable inside the containers (the directory is 0700)
@@ -23,6 +28,12 @@ for name in postgres_password db_owner_password db_app_password redis_password \
   put "$name" "$(hex)"
 done
 put jwt_private_key "$(openssl genpkey -algorithm ed25519)"
+
+if [ "$new_server" = yes ]; then
+  put media_keys "$(hex)"
+else
+  put media_keys ""
+fi
 
 # Connection URLs for the services of compose.yaml, built from the passwords above.
 put database_url "postgresql://opendong_app:$(cat secrets/db_app_password)@postgres:5432/opendong"

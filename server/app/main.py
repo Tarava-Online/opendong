@@ -55,7 +55,7 @@ from app.push.service import PushService
 from app.push.setup import build_push_origins
 from app.security import SecurityHeadersMiddleware
 from app.settings import Settings
-from app.storage import ObjectStore
+from app.storage import ObjectStore, media_routes
 from app.storage.outbox import ObjectDeleteQueue
 
 READY_TIMEOUT_SECONDS = 5
@@ -189,6 +189,7 @@ def create_app(
     app.state.settings = settings
     app.state.engine = engine
     app.state.sessionmaker = sessionmaker
+    app.state.media_downloads = 0
     install_error_handlers(app)
     app.include_router(auth_routes.router)
     app.include_router(me_routes.router)
@@ -196,6 +197,7 @@ def create_app(
     app.include_router(group_routes.router)
     app.include_router(event_routes.router)
     app.include_router(file_routes.router)
+    app.include_router(media_routes.router)
     app.include_router(expense_routes.router)
     app.include_router(ledger_routes.router)
     app.include_router(billing_routes.router)

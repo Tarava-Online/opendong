@@ -69,6 +69,11 @@ class Settings(BaseSettings):
     s3_region: str | None = None
     s3_access_key: SecretStr | None = None
     s3_secret_key: SecretStr | None = None
+    # Encryption of stored objects (ADR-0015): one key per line, 64 hex digits, the first one
+    # encrypts. Empty means objects are stored as they are. Validated in app.storage.setup.
+    media_keys: SecretStr | None = None
+    # The address of this API as the apps see it; required with media_keys.
+    public_url: str | None = None
     # HMAC key of the stored invite codes (ADR-0004), at least 32 bytes. Required at startup;
     # validated in app.groups.codes so errors never echo it.
     invite_code_key: SecretStr | None = None

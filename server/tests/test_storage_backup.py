@@ -74,7 +74,7 @@ def run(monkeypatch: pytest.MonkeyPatch, capsysbinary: pytest.CaptureFixture[byt
 
     def _run(client: FakeS3) -> tuple[int, bytes, str]:
         store = SimpleNamespace(client=client, bucket=BUCKET)
-        monkeypatch.setattr(backup, "build_store", lambda settings: store)
+        monkeypatch.setattr(backup, "build_s3_store", lambda settings: store)
         code = backup.main()
         out, err = capsysbinary.readouterr()
         return code, out, err.decode()
@@ -169,7 +169,7 @@ def test_the_restore_command_of_the_deploy_readme(
     store = SimpleNamespace(
         client=SimpleNamespace(put_object=lambda **kwargs: puts.append(kwargs)), bucket=BUCKET
     )
-    monkeypatch.setattr("app.storage.setup.build_store", lambda settings: store)
+    monkeypatch.setattr("app.storage.setup.build_s3_store", lambda settings: store)
     monkeypatch.setattr(sys, "stdin", SimpleNamespace(buffer=io.BytesIO(archive)))
     exec(compile(code, "restore", "exec"), {})  # noqa: S102 - code of this repository
     assert {p["Key"]: p["Body"] for p in puts} == objects

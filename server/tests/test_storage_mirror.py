@@ -179,7 +179,7 @@ def test_the_command_prints_counts_only(
     name = key()
     client = FakeS3({name: b"x"})
     fake = SimpleNamespace(client=client, upload_client=client, bucket=BUCKET)
-    monkeypatch.setattr(mirror, "build_store", lambda settings: fake)
+    monkeypatch.setattr(mirror, "build_s3_store", lambda settings: fake)
     mask = os.umask(0o022)
     try:
         assert mirror.main([str(tmp_path)]) == 0
