@@ -8,6 +8,7 @@ dest="${1:?usage: backup.sh <backup directory>}"
 keep_days="${KEEP_DAYS:-14}"
 umask 077
 mkdir -p "$dest"
+check_plain "$dest"
 file="$dest/opendong-$(date -u +%Y%m%dT%H%M%SZ).dump$suffix"
 trap 'rm -f "$file.part"' EXIT
 docker compose exec -T postgres pg_dump -U postgres -d opendong -Fc </dev/null | seal > "$file.part"

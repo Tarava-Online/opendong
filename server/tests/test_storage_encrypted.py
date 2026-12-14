@@ -1,7 +1,10 @@
 """Encryption of stored objects (ADR-0015): format, store, download route and conversion."""
 
+import asyncio
 import io
 import logging
+import threading
+from collections import Counter
 from types import SimpleNamespace
 from typing import Any
 
@@ -9,6 +12,7 @@ import httpx
 import pytest
 from botocore.exceptions import ClientError
 from fastapi import FastAPI
+from starlette.requests import ClientDisconnect
 
 from app.errors import install_error_handlers
 from app.settings import Settings
@@ -89,8 +93,8 @@ def http(store: EncryptedObjectStore) -> httpx.AsyncClient:
     app = FastAPI()
     install_error_handlers(app)
     app.include_router(media_routes.router)
-    app.state.auth = SimpleNamespace(store=store)
-    app.state.media_downloads = 0
+    app.state.auth = SimpleNamespace(store=store, trusted_proxy_hops=0, client_ip_header=None)
+    app.state.media_downloads = Counter()
     client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=PUBLIC)
     client.app = app  # type: ignore[attr-defined]
     return client
@@ -207,7 +211,7 @@ async def test_a_download_through_the_route(
     assert answer.headers["content-type"] == "application/pdf"
     assert answer.headers["content-disposition"] == disposition
     assert all(body.closed for body in client.bodies)
-    assert http.app.state.media_downloads == 0  # type: ignore[attr-defined]
+    assert not http.app.state.media_downloads  # type: ignore[attr-defined]
 
 
 async def test_an_image_url_says_jpeg(store: EncryptedObjectStore, http: httpx.AsyncClient) -> None:
@@ -228,7 +232,7 @@ async def test_bad_expired_and_vanished_are_not_found(
     ):
         answer = await http.get(url)
         assert (answer.status_code, answer.json()) == (404, {"error": "not_found"})
-    assert http.app.state.media_downloads == 0  # type: ignore[attr-defined]
+    assert not http.app.state.media_downloads  # type: ignore[attr-defined]
 
 
 async def test_without_encryption_the_route_finds_nothing(
@@ -253,7 +257,7 @@ async def test_plain_and_unreadable_objects_are_never_served(
     client.error = OSError("https://store.invalid avatars/")
     assert (await http.get(url)).status_code == 503
     assert all(body.closed for body in client.bodies)
-    assert http.app.state.media_downloads == 0  # type: ignore[attr-defined]
+    assert not http.app.state.media_downloads  # type: ignore[attr-defined]
     assert "avatars/" not in caplog.text and "store.invalid" not in caplog.text
 
 
@@ -266,19 +270,118 @@ async def test_a_change_after_the_first_chunk_breaks_the_download_off(
     with pytest.raises(ObjectStoreError):
         await http.get(store.presigned_get_url(FILE, 300))
     assert client.bodies[-1].closed
-    assert http.app.state.media_downloads == 0  # type: ignore[attr-defined]
+    assert not http.app.state.media_downloads  # type: ignore[attr-defined]
 
 
 async def test_downloads_are_bounded(store: EncryptedObjectStore, http: httpx.AsyncClient) -> None:
     await store.put(NAME, b"photo", "image/jpeg")
-    http.app.state.media_downloads = media_routes.MAX_DOWNLOADS  # type: ignore[attr-defined]
-    assert (await http.get(store.presigned_get_url(NAME, 300))).status_code == 503
+    url = store.presigned_get_url(NAME, 300)
+    running = http.app.state.media_downloads  # type: ignore[attr-defined]
+    for others, status in (
+        ({"192.0.2.1": media_routes.MAX_DOWNLOADS}, 503),
+        ({"127.0.0.1": media_routes.MAX_DOWNLOADS_PER_ADDRESS}, 503),
+        ({"192.0.2.1": media_routes.MAX_DOWNLOADS_PER_ADDRESS}, 200),
+    ):
+        running.clear()
+        running.update(others)
+        assert (await http.get(url)).status_code == status
+        assert running == others
+
+
+async def test_closing_never_waits_for_a_stalled_read(
+    store: EncryptedObjectStore, client: FakeClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stall, reading, go_on = threading.Event(), threading.Event(), threading.Event()
+    closed = asyncio.Event()
+
+    class StallingBody(Body):
+        def read(self, amt: int | None = None) -> bytes:
+            if stall.is_set():
+                reading.set()
+                assert go_on.wait(10)
+            return super().read(amt)
+
+        def close(self) -> None:
+            super().close()
+            closed.set()
+
+    monkeypatch.setitem(globals(), "Body", StallingBody)
+    await store.put(FILE, bytes(3 * CHUNK), "application/pdf")
+    media = await store.open(FILE)
+    assert media is not None
+    await media.next_chunk()
+    stall.set()
+    waiting = asyncio.create_task(media.next_chunk())
+    assert await asyncio.to_thread(reading.wait, 10)
+    waiting.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiting
+    media.close()
+    assert not closed.is_set()  # the thread still reads it
+    go_on.set()
+    await asyncio.wait_for(closed.wait(), 10)
+
+
+async def test_a_client_that_stops_reading_loses_its_place(
+    store: EncryptedObjectStore,
+    client: FakeClient,
+    http: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(media_routes, "STALL_SECONDS", 0.05)
+    await store.put(NAME, b"photo", "image/jpeg")
+    app = http.app  # type: ignore[attr-defined]
+    path = store.presigned_get_url(NAME, 300).removeprefix(PUBLIC)
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.4"},
+        "http_version": "1.1",
+        "method": "GET",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "root_path": "",
+        "scheme": "https",
+        "headers": [],
+        "client": ("192.0.2.1", 1),
+        "server": ("api.example.org", 443),
+    }
+
+    async def receive() -> dict[str, Any]:
+        await asyncio.Event().wait()
+        raise AssertionError
+
+    async def send(message: Any) -> None:
+        if message["type"] == "http.response.body":
+            await asyncio.Event().wait()
+
+    async with asyncio.timeout(10):
+        with pytest.raises(ClientDisconnect):
+            await app(scope, receive, send)
+    assert client.bodies[-1].closed
+    assert not app.state.media_downloads
+
+
+def test_the_access_log_holds_no_token() -> None:
+    media_routes.hide_tokens_in_access_log()
+    media_routes.hide_tokens_in_access_log()
+    log = logging.getLogger("uvicorn.access")
+    (hide,) = (f for f in log.filters if isinstance(f, media_routes.HideTokens))
+    for path, shown in (("/v1/media/secret", "/v1/media/..."), ("/v1/me", "/v1/me")):
+        args = ("192.0.2.1:1", "GET", path, "1.1", 200)
+        record = logging.LogRecord(
+            "uvicorn.access", 20, "", 0, '%s - "%s %s HTTP/%s" %d', args, None
+        )
+        assert hide.filter(record)
+        assert record.getMessage() == f'192.0.2.1:1 - "GET {shown} HTTP/1.1" 200'
 
 
 # ---------------------------------------------------------------------- settings
-def test_no_media_key_keeps_the_plain_store() -> None:
+def test_no_media_key_keeps_the_plain_store(caplog: pytest.LogCaptureFixture) -> None:
     for value in (None, "", " \n"):
         assert isinstance(build_store(_settings(media_keys=value)), S3ObjectStore)
+        assert "stored unencrypted" in caplog.text
+        caplog.clear()
 
 
 @pytest.mark.parametrize("url", [None, "", "api.example.org", "http://api.example.org"])

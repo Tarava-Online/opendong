@@ -5,7 +5,7 @@
 # repeated after a failure. Back up first (deploy/README.md, "Encryption of stored files").
 set -euo pipefail
 cd "$(dirname "$0")"
-grep -Eq '^OPENDONG_PUBLIC_URL=https?://[^[:space:]]+' .env || {
+grep -Eq '^OPENDONG_PUBLIC_URL=https://[^[:space:]]+' .env || {
   echo "set OPENDONG_PUBLIC_URL in .env first: the public HTTPS address of the API" >&2
   exit 1
 }
@@ -22,4 +22,6 @@ if ! docker compose run --rm --no-deps -T api python -m app.storage.encrypt </de
   exit 1
 fi
 docker compose up -d api
+echo "If you keep a mirror (backup-files.sh), move it away now and run a new one: it cannot tell files"
+echo "of an older key from new ones (README.md, \"Encryption of stored files\")."
 echo "done. Without secrets/media_keys no stored file can ever be opened again: keep a copy."

@@ -113,10 +113,15 @@ A new server has a key from `./make-secrets.sh`. On a server that already has fi
    need them; until then they show every picture.
 
 To replace the key, put a new one (`openssl rand -hex 32`) on the **first** line, keep the old one
-on the second, and run `./encrypt-media.sh`. Keep the old key as long as backups made with it
-exist. To go back to plain files, stop the API, make the store public again (above), run
+on the second, and run `./encrypt-media.sh`. Then move the mirror away and run a new one
+(`./backup-files.sh`): the files have the same size under both keys, so the old mirror would keep
+those of the old key and call them current. Keep the old key as long as any backup made with it
+exists. To go back to plain files, stop the API, make the store public again (above), run
 `docker compose run --rm --no-deps api python -m app.storage.encrypt --decrypt`, empty
-`secrets/media_keys` and start the API.
+`secrets/media_keys`, start the API and move the mirror away.
+
+Download URLs (`/v1/media/<token>`) open a file without a login for 5 minutes. The API keeps them
+out of its own log; if your proxy writes an access log, leave this path out of it.
 
 ## Push notifications
 
@@ -234,8 +239,9 @@ echo 'age1...' > secrets/backup_recipients   # on the server, in deploy/
 
 New backups then end in `.age`. To open one, on your computer:
 `age -d -i dongino-backup.key <file>.age > <file>`. Without `dongino-backup.key` they cannot be
-opened, so keep two copies of it, none of them on the server. If age is missing or the file is
-wrong, the backup fails instead of writing a plain one. Plain backups made before stay until they
+opened, so keep two copies of it, none of them on the server. The backup fails instead
+of writing a plain one when age is missing, when the file is empty or unreadable, or when it is
+gone while the directory holds encrypted backups. Plain backups made before stay until they
 expire.
 
 The mirror is not encrypted by age. With a media key its files are encrypted already, as they are
@@ -260,7 +266,9 @@ to, or a row whose image is missing.
 
 To restore the images, start `garage` and `api` (on a new server, follow
 [First start](#first-start), including `./init-storage.sh`, and restore the database too).
-Decrypt an `.age` file first (above), and put the `media_keys` of that time in place. Check the
+Decrypt an `.age` file first (above), and put the `media_keys` of that time in place. If the
+backup is older than the encryption, run `./encrypt-media.sh` after the restore: until then its
+pictures do not open. Check the
 archive with `tar -tf <file>`, then run this in `deploy/` with the path of your file
 on the last line. It uploads each member of the tar under its name, as `image/jpeg` (the only
 type the server stores). It replaces objects that have the same key and deletes nothing, so an

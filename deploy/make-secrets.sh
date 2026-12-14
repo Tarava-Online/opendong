@@ -27,13 +27,15 @@ for name in postgres_password db_owner_password db_app_password redis_password \
   garage_rpc_secret garage_admin_token invite_code_key; do
   put "$name" "$(hex)"
 done
-put jwt_private_key "$(openssl genpkey -algorithm ed25519)"
-
+# Before jwt_private_key, which marks a server that is already set up. An empty placeholder of
+# set-secret.sh does not count as a key.
 if [ "$new_server" = yes ]; then
+  [ -s secrets/media_keys ] || rm -f secrets/media_keys
   put media_keys "$(hex)"
 else
   put media_keys ""
 fi
+put jwt_private_key "$(openssl genpkey -algorithm ed25519)"
 
 # Connection URLs for the services of compose.yaml, built from the passwords above.
 put database_url "postgresql://opendong_app:$(cat secrets/db_app_password)@postgres:5432/opendong"

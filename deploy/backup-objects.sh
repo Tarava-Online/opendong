@@ -9,6 +9,7 @@ dest="${1:?usage: backup-objects.sh <backup directory>}"
 keep_days="${KEEP_DAYS:-14}"
 umask 077
 mkdir -p "$dest"
+check_plain "$dest"
 file="$dest/opendong-objects-$(date -u +%Y%m%dT%H%M%SZ).tar$suffix"
 trap 'rm -f "$file.part"' EXIT
 docker compose exec -T api python -m app.storage.backup </dev/null | seal > "$file.part"

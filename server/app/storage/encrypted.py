@@ -41,18 +41,30 @@ class OpenMedia:
         self.size = reader.plain_size
         self._body, self._reader, self._run = body, reader, run
         self._first: bytes | None = first
+        self._reading: asyncio.Future[bytes | None] | None = None
 
     async def next_chunk(self) -> bytes | None:
         if self._first is not None:
             first, self._first = self._first, None
             return first
         try:
-            return await self._run(self._reader.next_chunk)
+            self._reading = self._run(self._reader.next_chunk)
+            # A cancelled request does not stop the thread: close() has to know that it still reads.
+            return await asyncio.shield(self._reading)
         except Exception as exc:
             logger.warning("reading a stored object failed (%s)", type(exc).__name__)
             raise ObjectStoreError("object store request failed") from None
 
     def close(self) -> None:
+        """Never waits: closing a body that a thread still reads would block until the read ends."""
+        if self._reading is None or self._reading.done():
+            _close(self._body)
+        else:
+            self._reading.add_done_callback(self._close_after)
+
+    def _close_after(self, reading: "asyncio.Future[bytes | None]") -> None:
+        if not reading.cancelled():
+            reading.exception()  # nobody waits for it any more
         _close(self._body)
 
 

@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from collections import Counter
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -189,7 +190,8 @@ def create_app(
     app.state.settings = settings
     app.state.engine = engine
     app.state.sessionmaker = sessionmaker
-    app.state.media_downloads = 0
+    app.state.media_downloads = Counter()  # running downloads per client address
+    media_routes.hide_tokens_in_access_log()
     install_error_handlers(app)
     app.include_router(auth_routes.router)
     app.include_router(me_routes.router)

@@ -1,6 +1,7 @@
 """Build the object store from settings; fail fast without echoing values."""
 
 import ipaddress
+import logging
 from urllib.parse import urlsplit
 
 from app.settings import Settings
@@ -8,6 +9,8 @@ from app.storage import ObjectStore
 from app.storage.encrypted import EncryptedObjectStore
 from app.storage.s3 import S3ObjectStore
 from app.storage.sealed import MediaKeyError, MediaKeys
+
+logger = logging.getLogger("opendong.storage")
 
 
 class StorageConfigError(RuntimeError):
@@ -90,6 +93,8 @@ def build_store(settings: Settings) -> ObjectStore:
     store = build_s3_store(settings)
     keys = build_media_keys(settings)
     if keys is None:
+        # Also what a lost or emptied key file looks like.
+        logger.warning("no media key is set: photos and files are stored unencrypted")
         return store
     public_url = _checked_url(
         _required(settings.public_url, "OPENDONG_PUBLIC_URL"),
