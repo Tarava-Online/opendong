@@ -376,7 +376,11 @@ void main() {
     });
 
     testWidgets('a gift offers photos only and shows its room', (tester) async {
-      final server = _Server()
+      final server = _Server(
+        handler: (r) => r.method == 'POST'
+            ? jsonBody(201, fileJson(id: 'f9', kind: 'photo', name: 'a.jpg'))
+            : null,
+      )
         ..giftOnly = true
         ..gift = giftStateJson(gift: giftJson());
       await server.open(tester);
@@ -392,6 +396,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('pick-documents')), findsNothing);
       expect(server.uploads, hasLength(1));
+      // The room is read again after a photo was stored.
+      expect(find.text('۱۶ عکس از ۲۰ عکس باقی مانده'), findsOneWidget);
     });
 
     testWidgets('a full gift offers nothing to add', (tester) async {

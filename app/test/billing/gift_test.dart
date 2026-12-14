@@ -203,6 +203,6 @@ void main() {
     expect(server.fakes.adapter.count(_path), 1);
     expect(find.byKey(_entry), findsNothing);
     expect(find.byKey(_running), findsNothing);
-    expect(find.text('خروج از گروه'), findsOneWidget);
+    expect(find.byKey(const Key('person-p1')), findsOneWidget);
   });
 }
