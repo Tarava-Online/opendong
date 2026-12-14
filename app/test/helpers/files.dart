@@ -33,9 +33,12 @@ Map<String, Object?> fileListJson(
   bool canUpload = true,
   int used = 2048,
   Object? uploadBlock,
+  // Null = an older server, which does not send the field.
+  bool? giftOnly,
 }) => {
   'can_upload': canUpload,
   'upload_block': uploadBlock,
+  'gift_only': ?giftOnly,
   'used_bytes': used,
   'quota_bytes': 209715200,
   'files': files,

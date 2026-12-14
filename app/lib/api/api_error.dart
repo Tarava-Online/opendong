@@ -88,6 +88,14 @@ enum ApiErrorCode {
   serverStorageFull('server_storage_full'),
   uploadIdConflict('upload_id_conflict'),
   mediaNotPaid('media_not_paid'),
+  invalidGiftCode('invalid_gift_code'),
+  giftUsedUp('gift_used_up'),
+  giftAccountUsed('gift_account_used'),
+  giftGroupUsed('gift_group_used'),
+  giftActive('gift_active'),
+  giftPhotosOnly('gift_photos_only'),
+  giftFull('gift_full'),
+  emailNotVerified('email_not_verified'),
 
   /// 422: the body did not match the schema (FastAPI `detail` list).
   validation('validation'),

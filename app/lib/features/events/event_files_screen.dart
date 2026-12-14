@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../api/api_error.dart';
 import '../../billing/billing_providers.dart';
+import '../../billing/gift_providers.dart';
 import '../../api/file_models.dart';
 import '../../core/jalali_format.dart';
 import '../../files/downloads.dart';
@@ -76,6 +77,9 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
 
   /// The server blocks uploads until the media subscription is bought.
   bool _needsSubscription = false;
+
+  /// Uploading works only because of the group's gift: photos only.
+  bool _giftOnly = false;
   int _used = 0;
   int _quota = 0;
   bool _loadingMore = false;
@@ -124,6 +128,7 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
         _nextCursor = page.nextCursor;
         _canUpload = page.canUpload;
         _needsSubscription = page.uploadNeedsSubscription;
+        _giftOnly = page.giftOnly;
         _used = page.usedBytes;
         _quota = page.quotaBytes;
         _error = null;
@@ -193,6 +198,7 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
 
   void _onStored(UploadedFile? stored) {
     if (stored == null || stored.eventId != widget.eventId) return;
+    if (_giftOnly) _refreshGift();
     _arrived.add(stored.file);
     setState(() => _insert(stored.file));
   }
@@ -218,6 +224,14 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
     }
   }
 
+  /// Reads again how much room the gift has.
+  void _refreshGift() => ref.invalidate(groupGiftProvider(widget.groupId));
+
+  Future<void> _refresh() {
+    _refreshGift();
+    return _load();
+  }
+
   Future<void> _openPurchase() async {
     final open = widget.onOpenPurchase;
     if (open != null) {
@@ -231,6 +245,7 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
 
   Future<void> _add() async {
     final l10n = AppLocalizations.of(context);
+    if (_giftOnly) return _pick(photos: true);
     final photos = await showModalBottomSheet<bool>(
       context: context,
       useRootNavigator: true,
@@ -295,6 +310,8 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
     }
     downloads.cancel(file.id);
     if (!mounted) return;
+    // Deleting a photo of the gift frees its place.
+    if (_giftOnly) _refreshGift();
     setState(() {
       final files = _files;
       if (files == null || !files.any((f) => f.id == file.id)) return;
@@ -316,9 +333,23 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
       uploadQueueProvider.select((s) => s.last),
       (_, stored) => _onStored(stored),
     );
+    final gift = ref.watch(groupGiftProvider(widget.groupId));
+    // A gift that starts opens uploading without leaving the screen.
+    ref.listen(
+      groupGiftProvider(widget.groupId).select(
+        (s) => s.hasValue ? s.requireValue.running != null : null,
+      ),
+      (was, now) {
+        if (was != false || now != true) return;
+        ref.read(uploadQueueProvider.notifier).retryUnpaid(widget.groupId);
+        unawaited(_load());
+      },
+    );
+    final giftFull = _giftOnly && (gift.value?.running?.full ?? false);
     return Scaffold(
       appBar: AppBar(title: Text(l10n.filesTitle)),
-      floatingActionButton: _canUpload && _files != null && !_blocked
+      floatingActionButton:
+          _canUpload && _files != null && !_blocked && !giftFull
           ? FloatingActionButton.extended(
               key: const Key('add-files'),
               onPressed: _add,
@@ -328,7 +359,7 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
           : null,
       body: SafeArea(
         child: RefreshIndicator(
-          onRefresh: _load,
+          onRefresh: _refresh,
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
             padding: EdgeInsets.fromLTRB(
@@ -353,29 +384,69 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
           .items
           .any((i) => i.error?.code == ApiErrorCode.mediaNotPaid);
 
-  Widget _subscriptionNotice(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
+  Widget _notice(
+    BuildContext context, {
+    required Key key,
+    required List<Widget> children,
+  }) {
     final scheme = Theme.of(context).colorScheme;
     final tokens = Theme.of(context).extension<AppTokens>()!;
-    // Only a build with a store has a purchase screen to offer.
-    final canBuy = ref.watch(billingClientProvider).supported;
     return Container(
-      key: const Key('files-media-not-paid'),
+      key: key,
       margin: EdgeInsets.only(bottom: tokens.spaceMd),
       padding: EdgeInsets.all(tokens.spaceMd),
       decoration: BoxDecoration(
         color: scheme.secondaryContainer,
         borderRadius: BorderRadius.circular(tokens.radiusMd),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
+      child: DefaultTextStyle.merge(
+        style: AppTypography.bodyMd.copyWith(
+          color: scheme.onSecondaryContainer,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: children,
+        ),
+      ),
+    );
+  }
+
+  /// How far the gift reaches. Its numbers come from the server; without them
+  /// only the rule is shown.
+  Widget _giftNotice(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final gift = ref.watch(groupGiftProvider(widget.groupId)).value?.running;
+    return _notice(
+      context,
+      key: const Key('files-gift'),
+      children: [
+        if (gift != null) ...[
           Text(
-            l10n.filesUploadNeedsSubscription,
-            style: AppTypography.bodyMd.copyWith(
-              color: scheme.onSecondaryContainer,
+            l10n.giftRunning(
+              formatJalaliDay(l10n, gift.validUntil.toLocal()),
             ),
           ),
+          Text(l10n.giftPhotosLeft(gift.photosLeft, gift.photosMax)),
+        ],
+        Text(
+          gift != null && gift.full
+              ? l10n.errorGiftFull
+              : l10n.giftFilesPhotosOnly,
+        ),
+      ],
+    );
+  }
+
+  Widget _subscriptionNotice(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final tokens = Theme.of(context).extension<AppTokens>()!;
+    // Only a build with a store has a purchase screen to offer.
+    final canBuy = ref.watch(billingClientProvider).supported;
+    return _notice(
+      context,
+      key: const Key('files-media-not-paid'),
+      children: [
+          Text(l10n.filesUploadNeedsSubscription),
           if (canBuy) ...[
             SizedBox(height: tokens.spaceSm),
             Align(
@@ -387,8 +458,19 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
               ),
             ),
           ],
-        ],
-      ),
+          if (ref.watch(giftEntryProvider(widget.groupId))) ...[
+            SizedBox(height: tokens.spaceSm),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: OutlinedButton.icon(
+                key: const Key('files-gift-entry'),
+                onPressed: () => context.push(AppRoutes.groupGift),
+                icon: const Icon(AppIcons.gift),
+                label: Text(l10n.giftCodeAction),
+              ),
+            ),
+          ],
+      ],
     );
   }
 
@@ -434,7 +516,10 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
         ),
         SizedBox(height: tokens.spaceMd),
       ],
-      if (_blocked) _subscriptionNotice(context),
+      if (_blocked)
+        _subscriptionNotice(context)
+      else if (_giftOnly)
+        _giftNotice(context),
       _UploadSection(eventId: widget.eventId),
       if (files != null && files.isEmpty)
         Padding(

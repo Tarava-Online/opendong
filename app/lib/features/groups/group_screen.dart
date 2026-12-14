@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../api/api_error.dart';
 import '../../api/group_models.dart';
+import '../../billing/gift_providers.dart';
 import '../../groups/group_providers.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../../router/app_router.dart';
@@ -13,6 +14,7 @@ import '../../theme/app_typography.dart';
 import '../auth/auth_error_text.dart';
 import '../auth/auth_widgets.dart';
 import '../profile/profile_widgets.dart';
+import 'gift_screen.dart';
 import 'group_widgets.dart';
 import 'households.dart';
 import 'permissions.dart';
@@ -205,7 +207,10 @@ class _GroupScreenState extends ConsumerState<GroupScreen> {
       ),
       body: SafeArea(
         child: RefreshIndicator(
-          onRefresh: _load,
+          onRefresh: () {
+            ref.invalidate(groupGiftProvider(_group.id));
+            return _load();
+          },
           child: SingleChildScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
             padding: EdgeInsets.all(tokens.pageMargin),
@@ -249,6 +254,7 @@ class _GroupScreenState extends ConsumerState<GroupScreen> {
                     ),
                   ),
                   SizedBox(height: tokens.spaceMd),
+                  GroupGiftCard(groupId: _group.id),
                   Wrap(
                     spacing: tokens.spaceSm,
                     runSpacing: tokens.spaceSm,

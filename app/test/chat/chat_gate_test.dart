@@ -1,9 +1,11 @@
 import 'package:chat_kit/chat_kit.dart';
 import 'package:dio/dio.dart' show ResponseBody;
 import 'package:dongino/api/api_error.dart';
+import 'package:dongino/billing/gift_providers.dart';
 import 'package:dongino/chat/chat_providers.dart';
 import 'package:dongino/features/billing/purchase_screen.dart';
 import 'package:dongino/features/chat/event_chat_screen.dart';
+import 'package:dongino/features/groups/gift_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -11,6 +13,7 @@ import '../helpers/billing.dart';
 import '../helpers/chat.dart';
 import '../helpers/events.dart';
 import '../helpers/fakes.dart';
+import '../helpers/gifts.dart';
 import '../helpers/test_app.dart';
 
 const _c = '/v1/groups/g1/chats/event/e1';
@@ -35,6 +38,9 @@ class _Server {
   /// Set by a test to turn the state into "may post".
   bool Function()? opened;
 
+  /// The group's gift; null = a server without the route.
+  Map<String, Object?>? gift;
+
   int stateReads = 0;
   final writes = <RecordedRequest>[];
 
@@ -43,6 +49,13 @@ class _Server {
   ResponseBody handle(RecordedRequest r) {
     if (r.path == '/v1/groups/g1/events/e1') {
       return jsonBody(200, eventJson(organizer: organizer));
+    }
+    if (r.path == '/v1/groups/g1/gift' && gift != null) {
+      if (r.method == 'POST') {
+        gift = giftStateJson(gift: giftJson(used: 0));
+        reason = null;
+      }
+      return jsonBody(r.method == 'POST' ? 201 : 200, gift);
     }
     if (!r.path.startsWith(_c)) return jsonBody(204, null);
     final rest = r.path.substring(_c.length);
@@ -78,6 +91,7 @@ Future<void> _open(
   _Server server,
   BillingFakes billing, {
   bool withPurchaseRoute = false,
+  bool giftCodes = true,
 }) async {
   final adapter = FakeAdapter(server.handle);
   await pumpScreen(
@@ -91,11 +105,15 @@ Future<void> _open(
                 MaterialPageRoute<void>(builder: (_) => const PurchaseScreen()),
               )
             : () {},
+        onOpenGift: () => Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: (_) => const GiftScreen()),
+        ),
       ),
     ),
     overrides: [
       ...fakeBackendOverrides(adapter),
       ...billing.overrides,
+      giftCodesOfferedProvider.overrideWithValue(giftCodes),
       chatSocketFactoryProvider.overrideWithValue(_NoSocket()),
       chatStoreProvider.overrideWithValue(MemoryChatStore()),
     ],
@@ -250,6 +268,45 @@ void main() {
     expect(find.textContaining('نسخهٔ کافه‌بازار'), findsOneWidget);
     expect(find.byKey(_composer), findsNothing);
     await _close(tester);
+  });
+
+  testWidgets('any member opens the chat with a gift code, no restart', (
+    tester,
+  ) async {
+    for (final reason in ['locked', 'not_paid']) {
+      final server = _Server(reason: reason, organizer: 'p2')
+        ..gift = giftStateJson(canRedeem: true);
+      final billing = BillingFakes(
+        client: FakeBillingClient()..supported = false,
+      );
+      await _open(tester, server, billing);
+      expect(find.byKey(_composer), findsNothing);
+      await tester.tap(find.byKey(const Key('chat-gate-gift')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField), 'yalda');
+      await tester.tap(find.byKey(const Key('gift-submit')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('gift-result')), findsOneWidget);
+
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expect(find.byKey(_gate), findsNothing, reason: reason);
+      expect(find.byKey(_composer), findsOneWidget, reason: reason);
+      await _close(tester);
+    }
+  });
+
+  testWidgets('no gift entry in the Bazaar build or when no code is open', (
+    tester,
+  ) async {
+    for (final (codes, open) in [(false, true), (true, false)]) {
+      final server = _Server(reason: 'locked', organizer: 'p2')
+        ..gift = giftStateJson(canRedeem: open);
+      await _open(tester, server, BillingFakes(), giftCodes: codes);
+      expect(find.byKey(_gate), findsOneWidget);
+      expect(find.byKey(const Key('chat-gate-gift')), findsNothing);
+      await _close(tester);
+    }
   });
 
   testWidgets('foss with the server not enforcing: the chat works as before', (
