@@ -265,7 +265,7 @@ async def _revoke(conn: AsyncConnection, args: argparse.Namespace, out: TextIO) 
 
 async def _list(conn: AsyncConnection, args: argparse.Namespace, out: TextIO) -> None:
     rows = (await conn.execute(_LIST_ALL if args.all else _LIST_IN_FORCE)).mappings()
-    print("id\tkind\ttarget\tuntil\trevoked\tgranted_by\tcreated\treason\tlimits", file=out)
+    print("id\tkind\ttarget\tuntil\trevoked\tgranted_by\tcreated\tlimits\treason", file=out)
     for r in rows:
         target = f"user:{r['user_id']}" if r["user_id"] else f"group:{r['group_id']}"
         cells = (
@@ -276,8 +276,8 @@ async def _list(conn: AsyncConnection, args: argparse.Namespace, out: TextIO) ->
             r["revoked_at"].isoformat() if r["revoked_at"] else None,
             r["granted_by"],
             r["created_at"].isoformat(),
-            r["reason"],
             f"{r['max_photos']} photos, {r['max_bytes']} bytes" if r["max_photos"] else None,
+            r["reason"],
         )
         print("\t".join(_line(c) for c in cells), file=out)
 

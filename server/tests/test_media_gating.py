@@ -299,23 +299,13 @@ async def test_the_application_role_may_call_only_the_session_function(
         "FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
         "WHERE n.nspname = 'public' AND p.proname LIKE 'media\\_%' ORDER BY 1",
     )
+    path = ["search_path=pg_catalog, public, pg_temp"]
     assert rows == [
-        (
-            "media_gate_reason",
-            True,
-            ["search_path=pg_catalog, public, pg_temp"],
-            "opendong_owner",
-            False,
-            False,
-        ),
-        (
-            "media_upload_reason",
-            True,
-            ["search_path=pg_catalog, public, pg_temp"],
-            "opendong_owner",
-            True,
-            False,
-        ),
+        ("media_gate_reason", True, path, "opendong_owner", False, False),
+        ("media_gift_grant", True, path, "opendong_owner", False, False),
+        ("media_gift_room", True, path, "opendong_owner", True, False),
+        ("media_unlimited", True, path, "opendong_owner", False, False),
+        ("media_upload_reason", True, path, "opendong_owner", True, False),
     ]
 
 
@@ -333,8 +323,15 @@ def test_media_gating_downgrade_then_upgrade(db_env: DbEnv) -> None:
             )
         )
 
-    assert names() == [("media_gate_reason",), ("media_upload_reason",)]
+    everything = [
+        ("media_gate_reason",),
+        ("media_gift_grant",),
+        ("media_gift_room",),
+        ("media_unlimited",),
+        ("media_upload_reason",),
+    ]
+    assert names() == everything
     command.downgrade(cfg, "0021_chat_gating_followup")
     assert names() == []
     command.upgrade(cfg, "head")
-    assert names() == [("media_gate_reason",), ("media_upload_reason",)]
+    assert names() == everything

@@ -134,6 +134,7 @@ async def test_upload_list_download_and_delete(db_env: DbEnv, world: World) -> N
     assert empty == {
         "can_upload": True,
         "upload_block": None,
+        "gift_only": False,
         "used_bytes": 0,
         "quota_bytes": 200 * MIB,
         "files": [],
