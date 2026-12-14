@@ -6,7 +6,6 @@ import 'package:dongino/theme/app_colors.dart';
 import 'package:dongino/theme/app_skin.dart';
 import 'package:dongino/theme/remote_skin.dart';
 import 'package:dongino/theme/remote_skin_providers.dart';
-import 'package:dongino/theme/skin_providers.dart';
 import 'package:dongino/theme/skin_widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,10 +13,80 @@ import 'package:flutter_test/flutter_test.dart';
 import '../helpers/fakes.dart';
 import '../helpers/test_app.dart';
 
-/// The example the server ships: 25 December 2026 to 2 January 2027.
-Map<String, Object?> exampleSkin() =>
-    jsonDecode(File('../deploy/skin.example.json').readAsStringSync())
-        as Map<String, Object?>;
+/// The example the server ships (deploy/skin.example.json): 25 December 2026
+/// to 2 January 2027.
+const String _example = '''
+{
+  "id": "christmas-2026",
+  "from": "2026-12-25",
+  "to": "2027-01-02",
+  "light": {
+    "primary": "#4B1D52",
+    "onPrimary": "#FFFFFF",
+    "primaryContainer": "#65316C",
+    "onPrimaryContainer": "#FFFFFF",
+    "tertiary": "#5A4300",
+    "onTertiary": "#FFFFFF",
+    "tertiaryContainer": "#6E5300",
+    "onTertiaryContainer": "#FFE9B8",
+    "surface": "#FFF7F9",
+    "surfaceDim": "#E5D6DC",
+    "surfaceBright": "#FFF7F9",
+    "surfaceContainerLowest": "#FFFFFF",
+    "surfaceContainerLow": "#FCEFF3",
+    "surfaceContainer": "#F7E8EE",
+    "surfaceContainerHigh": "#F2E2E9",
+    "surfaceContainerHighest": "#ECDCE3",
+    "onSurface": "#201A1E",
+    "onSurfaceVariant": "#514349",
+    "outline": "#83727A",
+    "outlineVariant": "#D6C1CA",
+    "inverseSurface": "#362E32",
+    "onInverseSurface": "#FBEDF2",
+    "inversePrimary": "#F1B0F2"
+  },
+  "dark": {
+    "primary": "#F2C46D",
+    "onPrimary": "#3F2D00",
+    "primaryContainer": "#5B2C63",
+    "onPrimaryContainer": "#FFE3FA",
+    "tertiary": "#F0B3C4",
+    "onTertiary": "#4A1F2E",
+    "tertiaryContainer": "#65354A",
+    "onTertiaryContainer": "#FFD9E3",
+    "surface": "#141026",
+    "surfaceDim": "#141026",
+    "surfaceBright": "#3B3552",
+    "surfaceContainerLowest": "#0F0B1F",
+    "surfaceContainerLow": "#1C1730",
+    "surfaceContainer": "#211C36",
+    "surfaceContainerHigh": "#2C2642",
+    "surfaceContainerHighest": "#37314E",
+    "onSurface": "#E8E0F2",
+    "onSurfaceVariant": "#CBC3DA",
+    "outline": "#958DA5",
+    "outlineVariant": "#494357",
+    "inverseSurface": "#E8E0F2",
+    "onInverseSurface": "#322D40",
+    "inversePrimary": "#7A5900"
+  },
+  "banner": {
+    "background": "#14382A",
+    "text": "#FFFFFF",
+    "title": {
+      "fa": "کریسمس مبارک",
+      "en": "Merry Christmas"
+    },
+    "subtitle": {
+      "fa": "روزهای خوبی دور هم داشته باشید",
+      "en": "Good days together"
+    },
+    "image": null
+  }
+}
+''';
+
+Map<String, Object?> exampleSkin() => jsonDecode(_example) as Map<String, Object?>;
 
 void main() {
   setUpAll(loadAppFonts);
