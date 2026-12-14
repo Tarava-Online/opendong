@@ -376,7 +376,7 @@ class _EventCard extends ConsumerWidget {
                                 ? l10n.eventNetDue(moneyText(l10n, -net))
                                 : l10n.eventNetEven,
                             style: AppTypography.labelLg.copyWith(
-                              color: net < 0 ? scheme.error : scheme.primary,
+                              color: net < 0 ? scheme.error : scheme.secondary,
                             ),
                           ),
                       ],

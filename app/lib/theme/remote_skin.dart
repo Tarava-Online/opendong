@@ -157,7 +157,7 @@ class RemoteSkin {
     final map = value! as Map<String, Object?>;
     String one(String key) {
       final text = map[key]! as String;
-      if (text.isEmpty || text.length > _maxText) throw const _Refused();
+      if (text.isEmpty || text.runes.length > _maxText) throw const _Refused();
       return text;
     }
 
@@ -197,8 +197,13 @@ class RemoteSkin {
       if (contrastRatio(c[text]!, c[back]!) < 4.5) throw const _Refused();
     }
     for (final fixed in [scheme.secondary, scheme.error]) {
-      for (final back in [scheme.surface, scheme.surfaceContainerLowest]) {
-        if (contrastRatio(fixed, back) < 4.5) throw const _Refused();
+      for (final role in _roles.where((r) => r.startsWith('surface'))) {
+        if (contrastRatio(fixed, c[role]!) < 4.5) throw const _Refused();
+      }
+    }
+    for (final role in _roles.where((r) => r.startsWith('surface'))) {
+      if (contrastRatio(c['onSurface']!, c[role]!) < 4.5) {
+        throw const _Refused();
       }
     }
     return scheme;

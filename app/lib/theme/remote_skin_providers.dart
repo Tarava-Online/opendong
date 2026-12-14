@@ -150,7 +150,12 @@ class RemoteSkinController extends Notifier<RemoteSkin?> {
       var skin = RemoteSkin.tryParse(body['skin']);
       Uint8List? image;
       final sha = skin?.imageSha256;
-      if (sha != null) {
+      // The picture already worn is not downloaded again.
+      final worn = state;
+      if (sha != null && worn?.imageSha256 == sha && worn?.image != null) {
+        image = worn!.image;
+        skin = skin!.withImage(image!);
+      } else if (sha != null) {
         final got = await dio.get<List<int>>(
           '/v1/skin/banner/$sha',
           options: Options(responseType: ResponseType.bytes),
