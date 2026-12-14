@@ -364,3 +364,16 @@ answer exactly as before, so it is safe to apply before the code that uses it. O
 
 `deploy/secrets/` is mode 0700. The files inside are 0644 so the containers, which run as
 different users, can read their mounted copies. Never commit this directory or `.env`.
+
+## Seasonal skin
+
+The apps can wear a skin the server offers (colours, a greeting and a picture), without an app
+update. Put `skin.json` (start from `skin.example.json`) and, if wanted, one PNG or WebP picture
+(at most 512 KiB and 1024 pixels a side, named in `banner.image`) in `deploy/skin/`. Copy the
+picture first, then `skin.json` through a temporary name and `mv`. No restart is needed. Check it:
+
+    docker compose exec api python -m app.skin.cli /srv/skin
+
+`from` and `to` are calendar days on the phone, at most 45 of them. The colours for credit and
+debt cannot be changed, and a palette that is not readable is not served. Remove `skin.json` to
+withdraw it.

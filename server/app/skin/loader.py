@@ -1,0 +1,232 @@
+"""The seasonal skin the operator offers to the apps (DONG-124).
+
+A directory holds ``skin.json`` and, optionally, one banner picture. Both are read together and
+served only when both are valid, so a half-copied season is never shown. The app checks the same
+rules again. The colours that mean credit and debt cannot be set here.
+"""
+
+import hashlib
+import io
+import logging
+import re
+from datetime import date
+from pathlib import Path
+from typing import Annotated, NamedTuple
+
+from PIL import Image
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+
+logger = logging.getLogger("opendong.skin")
+
+SKIN_FILE = "skin.json"
+MAX_JSON_BYTES = 16 * 1024
+MAX_IMAGE_BYTES = 512 * 1024
+MAX_IMAGE_SIDE = 1024
+MAX_DAYS = 45
+MIN_CONTRAST = 4.5
+
+ROLES = frozenset(
+    {
+        "primary",
+        "onPrimary",
+        "primaryContainer",
+        "onPrimaryContainer",
+        "tertiary",
+        "onTertiary",
+        "tertiaryContainer",
+        "onTertiaryContainer",
+        "surface",
+        "surfaceDim",
+        "surfaceBright",
+        "surfaceContainerLowest",
+        "surfaceContainerLow",
+        "surfaceContainer",
+        "surfaceContainerHigh",
+        "surfaceContainerHighest",
+        "onSurface",
+        "onSurfaceVariant",
+        "outline",
+        "outlineVariant",
+        "inverseSurface",
+        "onInverseSurface",
+        "inversePrimary",
+    }
+)
+
+# (text, background) pairs of the palette that must stay readable.
+PAIRS = (
+    ("onPrimary", "primary"),
+    ("onPrimaryContainer", "primaryContainer"),
+    ("onTertiary", "tertiary"),
+    ("onTertiaryContainer", "tertiaryContainer"),
+    ("onSurface", "surface"),
+    ("onSurface", "surfaceContainerLowest"),
+    ("onSurfaceVariant", "surfaceContainer"),
+    ("onInverseSurface", "inverseSurface"),
+    ("primary", "surfaceContainerLowest"),
+)
+# The app's own credit and debt colours (docs/design/tokens.md): they are drawn as text on the
+# surfaces a skin brings.
+FIXED = {"light": ("#0F5238", "#BA1A1A"), "dark": ("#88D6AF", "#FFB4AB")}
+
+Colour = Annotated[str, StringConstraints(pattern=r"^#[0-9A-Fa-f]{6}$")]
+_IMAGE_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,59}\.(png|webp)")
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class Text(_Strict):
+    fa: Annotated[str, StringConstraints(min_length=1, max_length=60)]
+    en: Annotated[str, StringConstraints(min_length=1, max_length=60)]
+
+
+class Banner(_Strict):
+    background: Colour
+    text: Colour
+    title: Text
+    subtitle: Text
+    image: str | None = None
+
+
+class SkinFile(_Strict):
+    id: Annotated[str, StringConstraints(pattern=r"^[a-z0-9-]{1,40}$")]
+    start: date = Field(alias="from", strict=False)
+    end: date = Field(alias="to", strict=False)
+    light: dict[str, Colour]
+    dark: dict[str, Colour]
+    banner: Banner
+
+    @model_validator(mode="after")
+    def _check(self) -> "SkinFile":
+        if not 0 <= (self.end - self.start).days < MAX_DAYS:
+            raise ValueError(f"'to' must be 0 to {MAX_DAYS - 1} days after 'from'")
+        for name, palette in (("light", self.light), ("dark", self.dark)):
+            if set(palette) != ROLES:
+                odd = sorted(set(palette) ^ ROLES)
+                raise ValueError(f"{name}: missing or unknown roles: {', '.join(odd)}")
+            pairs = [(palette[a], palette[b], f"{a} on {b}") for a, b in PAIRS]
+            for fixed in FIXED[name]:
+                for back in ("surface", "surfaceContainerLowest"):
+                    pairs.append((fixed, palette[back], f"{fixed} on {back}"))
+            for text, back, label in pairs:
+                if contrast(text, back) < MIN_CONTRAST:
+                    raise ValueError(f"{name}: not readable: {label}")
+        if contrast(self.banner.text, self.banner.background) < MIN_CONTRAST:
+            raise ValueError("banner: not readable: text on background")
+        if self.banner.image is not None and not _IMAGE_NAME.fullmatch(self.banner.image):
+            raise ValueError("banner.image: a plain .png or .webp file name")
+        return self
+
+
+def _luminance(colour: str) -> float:
+    def channel(value: int) -> float:
+        c = value / 255
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+    r, g, b = (channel(int(colour[i : i + 2], 16)) for i in (1, 3, 5))
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def contrast(a: str, b: str) -> float:
+    high, low = sorted((_luminance(a), _luminance(b)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
+
+
+class Picture(NamedTuple):
+    sha256: str
+    media_type: str
+    data: bytes
+
+
+class Skin(NamedTuple):
+    body: dict
+    picture: Picture | None
+
+
+class SkinError(Exception):
+    """Why a skin directory is not served."""
+
+
+def _read(path: Path, limit: int) -> bytes:
+    with path.open("rb") as handle:
+        data = handle.read(limit + 1)
+    if len(data) > limit:
+        raise SkinError(f"{path.name}: larger than {limit} bytes")
+    return data
+
+
+def _picture(path: Path) -> Picture:
+    data = _read(path, MAX_IMAGE_BYTES)
+    try:
+        with Image.open(io.BytesIO(data), formats=("PNG", "WEBP")) as image:
+            # The size is in the header: refuse it before any pixel is decoded.
+            if max(image.size) > MAX_IMAGE_SIDE:
+                raise SkinError(f"{path.name}: more than {MAX_IMAGE_SIDE} pixels on a side")
+            media_type = Image.MIME[image.format or ""]
+            image.verify()
+    except SkinError:
+        raise
+    except Exception as exc:  # Pillow raises many types for a broken file
+        raise SkinError(f"{path.name}: not a PNG or WebP picture") from exc
+    return Picture(hashlib.sha256(data).hexdigest(), media_type, data)
+
+
+def load_skin(directory: Path) -> Skin | None:
+    """None when there is no ``skin.json``; raises SkinError when the directory is wrong."""
+    try:
+        raw = _read(directory / SKIN_FILE, MAX_JSON_BYTES)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise SkinError(f"{SKIN_FILE}: {type(exc).__name__}") from exc
+    try:
+        skin = SkinFile.model_validate_json(raw)
+    except ValueError as exc:
+        raise SkinError(f"{SKIN_FILE}: {exc}") from exc
+    picture = None
+    if skin.banner.image is not None:
+        try:
+            picture = _picture(directory / skin.banner.image)
+        except OSError as exc:
+            raise SkinError(f"{skin.banner.image}: {type(exc).__name__}") from exc
+    body = skin.model_dump(mode="json", by_alias=True)
+    body["banner"]["image"] = picture.sha256 if picture else None
+    return Skin(body, picture)
+
+
+class SkinSource:
+    """Reads the directory again only when a file in it changed, so a new season needs no
+    restart."""
+
+    def __init__(self, directory: Path | None) -> None:
+        self.directory = directory
+        self._stamp: tuple = ()
+        self._skin: Skin | None = None
+
+    def _stamps(self, directory: Path) -> tuple:
+        try:
+            return tuple(
+                sorted(
+                    (entry.name, entry.stat().st_mtime_ns, entry.stat().st_size)
+                    for entry in directory.iterdir()
+                )
+            )
+        except OSError:
+            return ()
+
+    def current(self) -> Skin | None:
+        """Blocking file access: call it in a thread."""
+        if self.directory is None:
+            return None
+        stamp = self._stamps(self.directory)
+        if stamp != self._stamp:
+            try:
+                self._skin = load_skin(self.directory)
+            except SkinError as exc:
+                # Which rule failed; never the file's content.
+                logger.warning("skin not served: %s", str(exc).split("\n")[0])
+                self._skin = None
+            self._stamp = stamp
+        return self._skin
