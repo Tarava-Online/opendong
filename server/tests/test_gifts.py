@@ -770,6 +770,7 @@ def create_args(code: str = "Yalda", **changes: str) -> list[str]:
     return ["gift-create", code, *(x for k, v in options.items() for x in (f"--{k}", v))]
 
 
+@pytest.mark.usefixtures("enforced")
 async def test_the_operator_makes_lists_and_stops_a_code(
     db_env: DbEnv,
     world: World,  # noqa: F811
