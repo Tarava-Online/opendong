@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 
 import 'app_colors.dart';
 import 'app_icons.dart';
+import 'app_skin.dart';
 import 'app_tokens.dart';
 import 'app_typography.dart';
+import 'remote_skin.dart';
 
 abstract final class AppTheme {
   static const double navigationBarHeight = 72;
@@ -11,10 +13,30 @@ abstract final class AppTheme {
   /// Visual size of the round back and close button; the tap target stays 48.
   static const double roundButtonSize = 36;
 
-  static ThemeData get light => _build(AppColors.light);
-  static ThemeData get dark => _build(AppColors.dark);
+  /// The classic skin.
+  static ThemeData get light => lightFor(AppSkin.classic);
+  static ThemeData get dark => darkFor(AppSkin.classic);
 
-  static ThemeData _build(ColorScheme scheme) {
+  /// [remote] is the server's skin, needed for [AppSkin.seasonal].
+  static ThemeData lightFor(AppSkin skin, [RemoteSkin? remote]) => _build(
+    switch (skin) {
+      AppSkin.classic => AppColors.light,
+      AppSkin.yalda => AppColors.yaldaLight,
+      AppSkin.seasonal => remote!.light,
+    },
+    AppSkinTheme(skin, remote: remote),
+  );
+
+  static ThemeData darkFor(AppSkin skin, [RemoteSkin? remote]) => _build(
+    switch (skin) {
+      AppSkin.classic => AppColors.dark,
+      AppSkin.yalda => AppColors.yaldaDark,
+      AppSkin.seasonal => remote!.dark,
+    },
+    AppSkinTheme(skin, remote: remote),
+  );
+
+  static ThemeData _build(ColorScheme scheme, AppSkinTheme skin) {
     const tokens = AppTokens.standard;
     final textTheme = AppTypography.textTheme.apply(
       bodyColor: scheme.onSurface,
@@ -36,7 +58,7 @@ abstract final class AppTheme {
       canvasColor: scheme.surface,
       fontFamily: AppTypography.bodyFamily,
       textTheme: textTheme,
-      extensions: const <ThemeExtension<dynamic>>[tokens],
+      extensions: <ThemeExtension<dynamic>>[tokens, skin],
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           shape: const StadiumBorder(),

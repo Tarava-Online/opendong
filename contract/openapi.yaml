@@ -27,6 +27,8 @@ servers:
   - url: https://api.example.org
 tags:
   - name: health
+  - name: appearance
+    description: The seasonal skin a server offers to its apps.
   - name: auth
     description: Sign-up, login, token refresh, password reset by email code. No SMS.
   - name: me
@@ -46,6 +48,46 @@ tags:
   - name: chat
     description: Conversations per event, messages and realtime ticket (ADR-0010, contract/chat-ws.md). All operations are served; the WebSocket itself is described in contract/chat-ws.md.
 paths:
+  /v1/skin:
+    get:
+      operationId: skinCurrent
+      tags: [appearance]
+      summary: The seasonal skin of this server
+      description: |
+        Public, and the request carries nothing about the user. `skin` is null when the operator
+        offers none or the offered files are not valid. The app shows it on the days `from` to
+        `to` (its own local calendar, both included) and checks the colours again.
+      responses:
+        "200":
+          description: The current skin, or null.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SkinAnswer" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/skin/banner/{sha256}:
+    get:
+      operationId: skinBanner
+      tags: [appearance]
+      summary: The banner picture of the current skin
+      parameters:
+        - name: sha256
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: PNG or WebP, at most 512 KiB and 1024 pixels a side.
+          content:
+            image/png:
+              schema: { type: string, format: binary }
+            image/webp:
+              schema: { type: string, format: binary }
+        "404":
+          description: Not the picture of the current skin.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
   /healthz:
     get:
       operationId: healthz
@@ -3686,6 +3728,43 @@ components:
           minLength: 1
           maxLength: 256
           description: The payload of `POST /v1/billing/intents`, when the purchase was started on this device. Leave it out (or null) to restore a purchase.
+    SkinText:
+      type: object
+      required: [fa, en]
+      properties:
+        fa: { type: string, maxLength: 60 }
+        en: { type: string, maxLength: 60 }
+    SkinAnswer:
+      type: object
+      required: [skin]
+      properties:
+        skin:
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [id, from, to, light, dark, banner]
+              properties:
+                id: { type: string }
+                from: { type: string, format: date }
+                to: { type: string, format: date }
+                light:
+                  type: object
+                  description: Colour role to `#RRGGBB`; credit and debt roles are never sent.
+                  additionalProperties: { type: string }
+                dark:
+                  type: object
+                  additionalProperties: { type: string }
+                banner:
+                  type: object
+                  required: [background, text, title, subtitle, image]
+                  properties:
+                    background: { type: string }
+                    text: { type: string }
+                    title: { $ref: "#/components/schemas/SkinText" }
+                    subtitle: { $ref: "#/components/schemas/SkinText" }
+                    image:
+                      type: [string, "null"]
+                      description: SHA-256 of the picture at /v1/skin/banner/{sha256}.
     Error:
       type: object
       required: [error]

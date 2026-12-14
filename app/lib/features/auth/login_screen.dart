@@ -5,9 +5,11 @@ import 'package:go_router/go_router.dart';
 import '../../auth/auth_providers.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../../router/app_router.dart';
+import '../../theme/app_skin.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
 import '../../theme/brand_logo.dart';
+import '../../theme/skin_widgets.dart';
 import 'auth_widgets.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
@@ -44,6 +46,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
     final tokens = Theme.of(context).extension<AppTokens>()!;
     return AuthPage(
       children: [
+        if (AppSkinTheme.isDecorated(context)) ...[
+          const SkinBanner(),
+          SizedBox(height: tokens.spaceLg),
+        ],
         const Center(child: BrandLogo(size: 128)),
         SizedBox(height: tokens.spaceLg),
         Text(
