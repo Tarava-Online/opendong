@@ -53,6 +53,8 @@ ROLES = frozenset(
     }
 )
 
+SURFACES = sorted(role for role in ROLES if role.startswith("surface"))
+
 # (text, background) pairs of the palette that must stay readable.
 PAIRS = (
     ("onPrimary", "primary"),
@@ -108,8 +110,10 @@ class SkinFile(_Strict):
                 raise ValueError(f"{name}: missing or unknown roles: {', '.join(odd)}")
             pairs = [(palette[a], palette[b], f"{a} on {b}") for a, b in PAIRS]
             for fixed in FIXED[name]:
-                for back in ("surface", "surfaceContainerLowest"):
+                for back in SURFACES:
                     pairs.append((fixed, palette[back], f"{fixed} on {back}"))
+            for back in SURFACES:
+                pairs.append((palette["onSurface"], palette[back], f"onSurface on {back}"))
             for text, back, label in pairs:
                 if contrast(text, back) < MIN_CONTRAST:
                     raise ValueError(f"{name}: not readable: {label}")
