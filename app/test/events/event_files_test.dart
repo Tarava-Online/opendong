@@ -129,6 +129,45 @@ String _sentName(RecordedRequest r) =>
 void main() {
   setUpAll(loadAppFonts);
 
+  group('photo location', () {
+    Future<void> pick(WidgetTester tester, {required bool remove}) async {
+      await tester.tap(find.byKey(const Key('add-files')));
+      await tester.pumpAndSettle();
+      if (remove) {
+        await tester.tap(find.byKey(const Key('remove-location')));
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.byKey(const Key('pick-photos')));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('stays unless it is switched off', (tester) async {
+      final server = _Server(files: []);
+      await server.open(tester);
+      server.phone.photos = const [PickedItem(path: '/p/1', name: '1.jpg')];
+      await pick(tester, remove: false);
+
+      expect(server.phone.askedLocation, isTrue);
+      expect(server.phone.prepared, ['/p/1']);
+      expect(server.phone.locationRemoved, isEmpty);
+    });
+
+    testWidgets('is removed before sending, also from a photo chosen as a '
+        'document', (tester) async {
+      final server = _Server(files: []);
+      await server.open(tester);
+      server.phone.photos = const [PickedItem(path: '/p/1', name: '1.jpg')];
+      await pick(tester, remove: true);
+
+      expect(server.phone.askedLocation, isFalse);
+      expect(server.phone.locationRemoved, ['/p/1']);
+
+      // The choice is kept while the screen is open.
+      await _pickDocuments(tester, server, ['a.jpg']);
+      expect(server.phone.locationRemoved, ['/p/1', '/pick/a.jpg']);
+    });
+  });
+
   group('list', () {
     testWidgets('shows metadata and downloads nothing', (tester) async {
       final server = _Server(

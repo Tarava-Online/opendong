@@ -84,6 +84,9 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
   int _quota = 0;
   bool _loadingMore = false;
   bool _picking = false;
+
+  /// The choice of the add sheet; kept while the screen is open.
+  bool _removeLocation = false;
   int _epoch = 0;
 
   /// Stored while a page was on its way.
@@ -208,12 +211,19 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
     _picking = true;
     final platform = ref.read(filePlatformProvider);
     final queue = ref.read(uploadQueueProvider.notifier);
+    final removeLocation = _removeLocation;
     try {
       final picked = photos
-          ? await platform.pickPhotos()
+          ? await platform.pickPhotos(withLocation: !removeLocation)
           : await platform.pickDocuments();
       // Also when the screen was closed meanwhile: nothing picked is lost.
-      queue.add(widget.groupId, widget.eventId, picked);
+      queue.add(
+        widget.groupId,
+        widget.eventId,
+        picked,
+        // Photos can be chosen as documents too.
+        removeLocation: removeLocation,
+      );
     } on Exception {
       // The error may name a file: it is not shown or logged.
       if (mounted) {
@@ -248,9 +258,11 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
     if (_giftOnly) return _pick(photos: true);
     final photos = await showModalBottomSheet<bool>(
       context: context,
+      // Room for large text on a small phone.
+      isScrollControlled: true,
       useRootNavigator: true,
       builder: (context) => SafeArea(
-        child: Column(
+        child: SingleChildScrollView(child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             ListTile(
@@ -265,8 +277,20 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
               title: Text(l10n.filesPickDocuments),
               onTap: () => Navigator.of(context).pop(false),
             ),
+            const Divider(height: 1),
+            StatefulBuilder(
+              builder: (context, setSheetState) => SwitchListTile(
+                key: const Key('remove-location'),
+                secondary: const Icon(AppIcons.locationOff),
+                title: Text(l10n.filesRemoveLocation),
+                subtitle: Text(l10n.filesRemoveLocationNote),
+                value: _removeLocation,
+                onChanged: (value) =>
+                    setSheetState(() => _removeLocation = value),
+              ),
+            ),
           ],
-        ),
+        )),
       ),
     );
     if (photos != null && mounted) await _pick(photos: photos);
