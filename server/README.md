@@ -419,7 +419,9 @@ python -m app.billing.cli gift-list
 - A gift code (ADR-0011, "Gift codes") opens chat and a limited number of photos for a group, once
   per account and once per group. Case, spaces and the Arabic or Persian form of letters and digits
   make no difference. `gift-stop` ends new uses; running gifts go on. To end one gift, `revoke`
-  both of its grants (`list` shows them, with the limits of the media grant).
+  both of its grants (`list` shows them, with the limits of the media grant). Accounts with the
+  same verified email count as one. While enforcement is off no code can be used. A downgrade of
+  `0024_gift_codes` forgets who used a code: give a code made after it a new name.
 - Do not sell grants: what users pay for goes through Bazaar.
 
 ## Run

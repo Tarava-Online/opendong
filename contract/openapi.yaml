@@ -3462,8 +3462,9 @@ paths:
         zero-width characters, Arabic and Persian digits, Arabic yeh and kaf.
 
         Errors: `email_not_verified` (403); `invalid_gift_code` (404: unknown, stopped or past
-        its last day, one answer for all); 409 `gift_used_up` (the code reached its number of
-        groups), `gift_account_used` (this account used it for another group),
+        its last day, or the server does not enforce entitlements; one answer for all); 409 `gift_used_up` (the code reached its number of
+        groups), `gift_account_used` (this account, or another one with the same verified email,
+        used it for another group),
         `gift_group_used` (another member used it for this group), `gift_active` (the group has
         a running gift of another code). 20 calls per hour per account; failed codes are limited
         to 10 per hour per account and 60 per hour per address (429).

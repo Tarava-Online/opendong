@@ -22,6 +22,7 @@ from tests.conftest import DbEnv, admin_query, alembic_config, set_enforcement, 
 from tests.events_helpers import World, day
 from tests.expenses_helpers import jpeg
 from tests.groups_helpers import UNKNOWN, User, error
+from tests.test_chat_gating import buy_chat, move_organizer
 from tests.test_event_files import listed, remove, share, store, upload
 from tests.test_media_gating import buy_media, give
 from tests.test_migrations import _schema
@@ -207,6 +208,7 @@ async def test_a_gift_is_not_shown_as_a_purchase(
     assert (r.json()["chat"]["active"], r.json()["media"]["active"]) == (False, True)
 
 
+@pytest.mark.usefixtures("enforced")
 async def test_a_replay_answers_200_and_changes_nothing(
     db_env: DbEnv,
     world: World,  # noqa: F811
@@ -221,6 +223,7 @@ async def test_a_replay_answers_200_and_changes_nothing(
     assert (await state(world.alice, world.group))["gift"] is None
 
 
+@pytest.mark.usefixtures("enforced")
 async def test_the_email_must_be_verified(db_env: DbEnv, world: World) -> None:  # noqa: F811
     await make_code(db_env)
     assert error(await redeem(world.alice, world.group)) == (403, "email_not_verified")
@@ -229,6 +232,7 @@ async def test_the_email_must_be_verified(db_env: DbEnv, world: World) -> None: 
     assert await uses(db_env) == 0
 
 
+@pytest.mark.usefixtures("enforced")
 async def test_unknown_stopped_and_expired_codes_answer_the_same(
     db_env: DbEnv,
     world: World,  # noqa: F811
@@ -245,6 +249,7 @@ async def test_unknown_stopped_and_expired_codes_answer_the_same(
     assert await uses(db_env) == 0
 
 
+@pytest.mark.usefixtures("enforced")
 async def test_once_per_account_and_once_per_group(
     db_env: DbEnv,
     world: World,  # noqa: F811
@@ -261,6 +266,48 @@ async def test_once_per_account_and_once_per_group(
     assert await uses(db_env) == 1
 
 
+@pytest.mark.usefixtures("enforced")
+async def test_two_accounts_with_one_address_use_a_code_once(
+    db_env: DbEnv,
+    world: World,  # noqa: F811
+) -> None:
+    async def address(user: User, mail: str, verified: bool = True) -> None:
+        await admin_query(
+            db_env.admin_url,
+            "UPDATE users SET email = :m, email_verified_at = CASE WHEN :v THEN now() END "
+            "WHERE id = :u",
+            m=mail,
+            v=verified,
+            u=uid(user),
+        )
+
+    await start(db_env, world.alice, world.group)
+    await address(world.alice, "one@example.org")
+    await address(world.eve, "One@example.org")
+    assert error(await redeem(world.eve, world.other)) == (409, "gift_account_used")
+    assert await uses(db_env) == 1
+    # An address that the first account did not confirm blocks nobody.
+    await address(world.alice, "one@example.org", verified=False)
+    assert (await redeem(world.eve, world.other)).status_code == 201
+
+
+@pytest.mark.usefixtures("enforced")
+async def test_two_codes_at_once_start_one_gift(
+    db_env: DbEnv,
+    world: World,  # noqa: F811
+) -> None:
+    await make_code(db_env)
+    await make_code(db_env, "nowruz")
+    await verify(db_env, world.bob, world.carol)
+    answers = await asyncio.gather(
+        redeem(world.bob, world.group), redeem(world.carol, world.group, "nowruz")
+    )
+    assert sorted(r.status_code for r in answers) == [201, 409]
+    assert [error(r) for r in answers if r.status_code == 409] == [(409, "gift_active")]
+    assert await uses(db_env) == 1
+
+
+@pytest.mark.usefixtures("enforced")
 async def test_another_code_waits_for_the_end_of_the_running_gift(
     db_env: DbEnv,
     world: World,  # noqa: F811
@@ -274,6 +321,7 @@ async def test_another_code_waits_for_the_end_of_the_running_gift(
     assert (r.status_code, r.json()["gift"]["photos_max"]) == (201, 5)
 
 
+@pytest.mark.usefixtures("enforced")
 async def test_the_last_place_goes_to_one_of_many_concurrent_calls(
     db_env: DbEnv,
     world: World,  # noqa: F811
@@ -291,6 +339,7 @@ async def test_the_last_place_goes_to_one_of_many_concurrent_calls(
     assert (await state(world.eve, world.other))["can_redeem"] is False
 
 
+@pytest.mark.usefixtures("enforced")
 async def test_concurrent_calls_of_one_account_or_one_group_start_one_gift(
     db_env: DbEnv,
     world: World,  # noqa: F811
@@ -308,6 +357,7 @@ async def test_concurrent_calls_of_one_account_or_one_group_start_one_gift(
     assert await uses(db_env) == 2
 
 
+@pytest.mark.usefixtures("enforced")
 async def test_a_use_still_counts_after_the_account_is_deleted(
     db_env: DbEnv,
     world: World,  # noqa: F811
@@ -319,6 +369,7 @@ async def test_a_use_still_counts_after_the_account_is_deleted(
 
 
 # ---------------------------------------------------------------- tenants and the role
+@pytest.mark.usefixtures("enforced")
 async def test_a_member_of_another_group_sees_and_starts_nothing(
     db_env: DbEnv,
     world: World,  # noqa: F811
@@ -333,6 +384,7 @@ async def test_a_member_of_another_group_sees_and_starts_nothing(
     assert await uses(db_env) == 0
 
 
+@pytest.mark.usefixtures("enforced")
 async def test_a_former_member_is_a_stranger(db_env: DbEnv, world: World) -> None:  # noqa: F811
     await verify(db_env, world.carol)
     await make_code(db_env)
@@ -371,13 +423,13 @@ async def call(sm: Sm, user: str, group: str, sql: str, **params: object) -> lis
         return [tuple(r) for r in (await s.execute(text(sql), params)).all()]
 
 
+@pytest.mark.usefixtures("enforced")
 async def test_the_database_judges_the_caller_below_the_service(
     db_env: DbEnv,
     world: World,  # noqa: F811
     app_sessionmaker: Sm,
 ) -> None:
     await start(db_env, world.alice, world.group)
-    await set_enforcement(db_env.admin_url, True)
     await verify(db_env, world.eve)
     a, b = world.group["id"], world.other["id"]
     strangers = [(world.eve.id, a), (world.alice.id, b), ("", ""), ("", a), (world.eve.id, "")]
@@ -424,11 +476,13 @@ async def test_the_functions_of_0024(db_env: DbEnv) -> None:
         "SELECT p.proname, pg_get_userbyid(p.proowner), p.prosecdef, p.proconfig, "
         "has_function_privilege('opendong_app', p.oid, 'EXECUTE'), "
         "EXISTS (SELECT 1 FROM aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) a "
-        "WHERE a.grantee = 0) FROM pg_proc p WHERE p.proname IN ('event_file_add', 'gift_redeem', "
+        "WHERE a.grantee = 0) FROM pg_proc p WHERE p.proname IN ('chat_unlock_store', "
+        "'event_file_add', 'gift_redeem', "
         "'gift_state', 'media_gift_grant', 'media_gift_room', 'media_unlimited') ORDER BY 1",
     )
     path = ["search_path=pg_catalog, public, pg_temp"]
     assert rows == [
+        ("chat_unlock_store", "opendong_owner", True, path, False, False),
         ("event_file_add", "opendong_owner", True, path, True, False),
         ("gift_redeem", "opendong_owner", True, path, True, False),
         ("gift_state", "opendong_owner", True, path, True, False),
@@ -444,6 +498,7 @@ async def test_the_functions_of_0024(db_env: DbEnv) -> None:
 
 
 # ---------------------------------------------------------------- rate limits
+@pytest.mark.usefixtures("enforced")
 async def test_failed_codes_are_limited_and_good_ones_are_not_counted(
     db_env: DbEnv,
     world: World,  # noqa: F811
@@ -460,6 +515,7 @@ async def test_failed_codes_are_limited_and_good_ones_are_not_counted(
     assert error(await redeem(world.bob, world.group)) == (409, "gift_group_used")
 
 
+@pytest.mark.usefixtures("enforced")
 async def test_all_calls_of_an_account_are_limited(db_env: DbEnv, world: World) -> None:  # noqa: F811
     await start(db_env, world.alice, world.group)  # the first of 20
     for _ in range(19):
@@ -467,6 +523,7 @@ async def test_all_calls_of_an_account_are_limited(db_env: DbEnv, world: World) 
     assert error(await redeem(world.alice, world.group)) == (429, "rate_limited")
 
 
+@pytest.mark.usefixtures("enforced")
 async def test_failed_codes_are_limited_per_address(
     db_env: DbEnv,
     world: World,  # noqa: F811
@@ -518,6 +575,53 @@ async def test_chat_locks_when_the_gift_is_revoked(db_env: DbEnv, world: World) 
     await admin_query(db_env.admin_url, "UPDATE entitlement_grants SET revoked_at = now()")
     assert error(await chat.send(world.alice)) == READ_ONLY
     assert (await chat.page(world.carol)).status_code == 200
+
+
+async def unlock_source(db_env: DbEnv) -> tuple[bool, bool]:
+    """Whether the stored unlock comes from a purchase, and whether from a gift."""
+    (row,) = await admin_query(
+        db_env.admin_url,
+        "SELECT purchase_id IS NOT NULL, EXISTS (SELECT 1 FROM gift_redemptions r "
+        "WHERE r.chat_grant_id = c.grant_id) FROM event_chat_unlocks c",
+    )
+    return tuple(row)
+
+
+@pytest.mark.usefixtures("enforced")
+@pytest.mark.parametrize("posts_again", [True, False])
+async def test_a_purchase_during_the_gift_outlives_it(
+    db_env: DbEnv,
+    world: World,  # noqa: F811
+    posts_again: bool,
+) -> None:
+    """The unlock came from the gift. The organizer buys, hands the event on, and the gift ends:
+    what they paid for still keeps the conversation open."""
+    chat: Chat = await open_chat(world, ("alice", "carol"))
+    await start(db_env, world.alice, world.group)
+    await chat.say(world.alice, "with the gift")
+    assert await unlock_source(db_env) == (False, True)
+    await buy_chat(db_env, world.alice)
+    if posts_again:
+        await chat.say(world.alice, "paid")
+        assert await unlock_source(db_env) == (True, False)
+    await move_organizer(world, chat, "carol")
+    assert await unlock_source(db_env) == (True, False)
+    await end_gifts(db_env)
+    await chat.say(world.alice, "still open")
+
+
+@pytest.mark.usefixtures("enforced")
+async def test_the_unlock_of_a_gift_stays_without_a_better_right(
+    db_env: DbEnv,
+    world: World,  # noqa: F811
+) -> None:
+    chat: Chat = await open_chat(world, ("alice", "carol"))
+    await start(db_env, world.alice, world.group)
+    await chat.say(world.alice)
+    await chat.say(world.alice)
+    await move_organizer(world, chat, "carol")
+    await chat.say(world.carol)
+    assert await unlock_source(db_env) == (False, True)
 
 
 # ---------------------------------------------------------------- photos
@@ -636,7 +740,14 @@ async def test_with_enforcement_off_the_gift_plays_no_part(
     world: World,  # noqa: F811
 ) -> None:
     event = await world.event(world.alice, ("alice", "bob"))
-    await start(db_env, world.alice, world.group, photos=1)
+    await verify(db_env, world.bob)
+    await make_code(db_env, photos=1)
+    # No place is used up by a gift that would mean nothing.
+    assert error(await redeem(world.bob, world.group)) == INVALID
+    assert await uses(db_env) == 0
+    await set_enforcement(db_env.admin_url, True)
+    assert (await redeem(world.bob, world.group)).status_code == 201
+    await set_enforcement(db_env.admin_url, False)
     for _ in range(2):
         await share(world.bob, world, event, jpeg(), name="a.jpg")
     await share(world.bob, world, event)

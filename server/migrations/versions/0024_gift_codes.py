@@ -21,14 +21,17 @@ Design: docs/adr/0011-paid-modules-bazaar.md ("Gift codes"). Run as ``opendong_o
 - ``entitlement_active`` (what the billing views tell an account it holds; no lock uses it) no
   longer counts the grants of a gift: a gift of the group must not look like a purchase, or a
   member could not buy while it runs. ``gift_state`` tells about the gift.
+- ``chat_unlock_store``: a stored chat unlock that comes from a gift gives way to a purchase or
+  another grant of the organizer, so the end of the gift does not end what they paid for.
 - ``event_file_add`` is the body of 0023 with one more judgement after the money: without an
   unlimited right, only photos, only within both limits of the gift.
 
 A redemption outlives its group and its account (``ON DELETE SET NULL``): it still counts as used.
 
 The downgrade refuses, and changes nothing, while a limited grant is in force or a file names one.
-The codes and their redemptions are dropped. ``event_file_add`` is again exactly that of 0023 and
-``entitlement_active`` that of 0019.
+The codes and their redemptions are dropped, so a code made again after a new upgrade can be used
+again by the same groups. ``event_file_add`` is again exactly that of 0023, ``entitlement_active``
+that of 0019 and ``chat_unlock_store`` that of 0020.
 
 Revision ID: 0024_gift_codes
 Revises: 0023_event_files
@@ -222,6 +225,10 @@ BEGIN
       AND u.deleted_at IS NULL AND u.email IS NOT NULL AND u.email_verified_at IS NOT NULL) THEN
     RETURN 'email_not_verified';
   END IF;
+  -- A gift means nothing while the switch is off, so it must not use up a place.
+  IF NOT public.billing_enforced() THEN
+    RETURN 'invalid';
+  END IF;
   SELECT * INTO v_code FROM public.gift_codes c WHERE c.code = p_code FOR UPDATE;
   IF NOT FOUND OR v_code.stopped_at IS NOT NULL OR now() >= v_code.redeem_until THEN
     RETURN 'invalid';
@@ -237,6 +244,12 @@ BEGIN
       RETURN 'replay';
     END IF;
     RETURN 'group_used';
+  END IF;
+  -- An address may belong to several accounts. Only one of them uses the code.
+  IF EXISTS (SELECT 1 FROM public.gift_redemptions r JOIN public.users o ON o.id = r.user_id
+      JOIN public.users me ON me.id = v_user AND lower(me.email) = lower(o.email)
+      WHERE r.code_id = v_code.id AND o.email_verified_at IS NOT NULL) THEN
+    RETURN 'account_used';
   END IF;
   IF EXISTS (SELECT 1 FROM public.gift_redemptions r
       WHERE r.code_id = v_code.id AND r.group_id = v_group) THEN
@@ -319,6 +332,82 @@ def _replace_entitlement_active(check: str = "") -> None:
             WHERE m.user_id = p_user AND m.kind = 'member' AND m.left_at IS NULL)))),
     false)"""
         " $fn$"
+    )
+
+
+# ---------------------------------------------------------------- chat_unlock_store
+_UNLOCK_NOT_FROM_GIFT = """ AND NOT EXISTS (
+      SELECT 1 FROM public.event_chat_unlocks c
+      JOIN public.gift_redemptions r ON r.chat_grant_id = c.grant_id
+      WHERE c.event_id = p_event)"""
+_GIFTS_LAST = "(EXISTS (SELECT 1 FROM public.gift_redemptions r WHERE r.chat_grant_id = g.id)), "
+# Here the stored unlock is invalid, or it comes from a gift. The second stays unless p_user holds
+# something better than a gift.
+_KEEP_GIFT_UNLOCK = """  IF v_purchase IS NULL AND public.chat_unlock_valid(p_event) IS NOT NULL
+      AND (v_grant IS NULL OR EXISTS (
+        SELECT 1 FROM public.gift_redemptions r WHERE r.chat_grant_id = v_grant)) THEN
+    RETURN true;
+  END IF;
+"""
+
+
+def _replace_unlock_store(not_from_gift: str = "", gifts_last: str = "", keep: str = "") -> None:
+    """The body of 0020. Without arguments it is exactly that one. CREATE OR REPLACE keeps the
+    owner and the grants."""
+    op.execute(
+        "CREATE OR REPLACE FUNCTION public.chat_unlock_store(p_event uuid, p_user uuid) "
+        f"RETURNS boolean LANGUAGE plpgsql VOLATILE {_DEFINER} AS $fn$"
+        f"""
+#variable_conflict use_column
+DECLARE
+  v_group uuid;
+  v_purchase uuid;
+  v_grant uuid;
+BEGIN
+  IF NOT public.billing_enforced() THEN
+    RETURN true;
+  END IF;
+  SELECT e.group_id INTO v_group FROM public.events e WHERE e.id = p_event;
+  IF v_group IS NULL OR p_user IS NULL THEN
+    RETURN false;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.users u WHERE u.id = p_user AND u.deleted_at IS NULL) THEN
+    RETURN false;
+  END IF;
+  IF public.chat_unlock_valid(p_event) IS NOT NULL{not_from_gift} THEN
+    RETURN true;
+  END IF;
+  SELECT b.id INTO v_purchase FROM public.billing_purchases b
+    WHERE b.user_id = p_user AND b.kind = 'chat' AND b.state = 'active'
+      AND (b.valid_until IS NULL OR now() < b.valid_until)
+    ORDER BY b.created_at, b.id LIMIT 1;
+  IF v_purchase IS NULL THEN
+    SELECT g.id INTO v_grant FROM public.entitlement_grants g
+      WHERE g.kind = 'chat' AND g.revoked_at IS NULL
+        AND (g.valid_until IS NULL OR now() < g.valid_until)
+        AND (g.user_id = p_user
+          OR (g.group_id = v_group AND EXISTS (SELECT 1 FROM public.group_people m
+            WHERE m.group_id = g.group_id AND m.user_id = p_user AND m.kind = 'member'
+              AND m.left_at IS NULL)))
+      ORDER BY {gifts_last}(g.user_id IS NULL), g.created_at, g.id LIMIT 1;
+  END IF;
+{keep}  IF v_purchase IS NULL AND v_grant IS NULL THEN
+    RETURN false;
+  END IF;
+  -- Only an invalid row can be here (checked above): replace it. A concurrent writer that wins
+  -- the insert leaves a row that is just as good.
+  BEGIN
+    DELETE FROM public.event_chat_unlocks c WHERE c.event_id = p_event;
+    INSERT INTO public.event_chat_unlocks (event_id, unlocked_by, purchase_id, grant_id)
+      VALUES (p_event, p_user, v_purchase, v_grant)
+      ON CONFLICT (event_id) DO NOTHING;
+  EXCEPTION WHEN foreign_key_violation THEN
+    -- The purchase or the grant went with the deletion of its account while this ran.
+    RETURN false;
+  END;
+  RETURN public.chat_unlock_valid(p_event) IS NOT NULL;
+END"""
+        "$fn$"
     )
 
 
@@ -441,10 +530,15 @@ _GIFT_CHECK = f"""  IF public.billing_enforced()
 
 
 def upgrade() -> None:
+    # Both tables at once, in the order an upload reads them, and never a long queue behind a
+    # migration that waits: it fails after five seconds, changes nothing and can be run again.
+    op.execute("SET LOCAL lock_timeout = '5s'")
+    op.execute("LOCK TABLE event_files, entitlement_grants IN ACCESS EXCLUSIVE MODE")
     _create_tables()
     _add_columns()
     _create_functions()
     _replace_entitlement_active(_NOT_A_GIFT)
+    _replace_unlock_store(_UNLOCK_NOT_FROM_GIFT, _GIFTS_LAST, _KEEP_GIFT_UNLOCK)
     _replace_event_file_add(_GIFT_DECLARE, _GIFT_CHECK, ", gift_grant_id", ", v_gift")
 
 
@@ -469,6 +563,7 @@ def downgrade() -> None:
     op.execute(_REFUSE_WITH_GIFTS)
     _replace_event_file_add()
     _replace_entitlement_active()
+    _replace_unlock_store()
     for signature, _ in reversed(FUNCTIONS):
         op.execute(f"DROP FUNCTION public.{signature}")
     # With the columns go their index and constraints, with the tables their policies.
