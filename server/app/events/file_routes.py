@@ -35,6 +35,7 @@ class EventFileOut(BaseModel):
 class EventFileListOut(BaseModel):
     can_upload: bool
     upload_block: Literal["not_paid"] | None
+    gift_only: bool
     used_bytes: int
     quota_bytes: int
     files: list[EventFileOut]

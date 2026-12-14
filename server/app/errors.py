@@ -108,6 +108,9 @@ CHECK_VIOLATIONS: dict[str, tuple[int, str]] = {
     "opendong_file_group_full": (409, "group_storage_full"),
     "opendong_file_server_full": (409, "server_storage_full"),
     "opendong_file_upload_id": (409, "upload_id_conflict"),
+    # 0024_gift_codes.
+    "opendong_file_gift_photos_only": (409, "gift_photos_only"),
+    "opendong_file_gift_full": (409, "gift_full"),
 }
 _CHECK_VIOLATION_SQLSTATE = "23514"
 

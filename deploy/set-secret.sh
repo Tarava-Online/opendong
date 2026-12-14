@@ -6,7 +6,8 @@
 # as an EMPTY file, mode 600, when it does not exist. compose.yaml lists that file as a secret,
 # and Compose may refuse every service while a listed file is missing. An empty file means
 # "billing not configured" to the server, so the placeholder changes nothing until you store a
-# real token with `./set-secret.sh bazaar_api_token`.
+# real token with `./set-secret.sh bazaar_api_token`. secrets/media_keys gets an empty placeholder in
+# the same way; ./encrypt-media.sh fills it.
 set -euo pipefail
 cd "$(dirname "$0")"
 name="${1:-}"
@@ -21,6 +22,11 @@ if [ ! -e secrets/bazaar_api_token ]; then
   : > secrets/bazaar_api_token
   chmod 600 secrets/bazaar_api_token
   echo "created an empty placeholder secrets/bazaar_api_token (billing stays off)"
+fi
+if [ ! -e secrets/media_keys ]; then
+  : > secrets/media_keys
+  chmod 644 secrets/media_keys # read inside the container; the directory is 0700
+  echo "created an empty placeholder secrets/media_keys (stored files stay unencrypted)"
 fi
 [ "$name" != placeholders ] || exit 0
 IFS= read -rs -p "Paste $name (input hidden), then Enter: " value
