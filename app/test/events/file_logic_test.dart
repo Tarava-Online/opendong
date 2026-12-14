@@ -62,6 +62,7 @@ void main() {
           {'path': '/cache/p', 'name': 'a.jpg'},
         ],
         'save' => 'content://media/7',
+        'preparePhoto' => '/cache/q',
         _ => true,
       };
     });
@@ -73,7 +74,11 @@ void main() {
     );
     const platform = AndroidFilePlatform();
 
-    expect((await platform.pickPhotos()).single.name, 'a.jpg');
+    expect(
+      (await platform.pickPhotos(withLocation: false)).single.name,
+      'a.jpg',
+    );
+    expect(calls.single.arguments, {'withLocation': false});
     expect(
       await platform.save(
         '/cache/x',
@@ -89,6 +94,14 @@ void main() {
       'name': 'x.mp3',
       'mimeType': 'audio/mpeg',
       'collection': 'music',
+    });
+    expect(
+      await platform.preparePhoto('/cache/p', removeLocation: true),
+      '/cache/q',
+    );
+    expect(calls.last.arguments, {
+      'path': '/cache/p',
+      'removeLocation': true,
     });
   });
 }

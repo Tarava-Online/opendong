@@ -309,6 +309,7 @@ def test_the_tests_above_cover_every_file_operation() -> None:
         "eventFileCreate",
         "eventFileDownload",
         "eventFileDelete",
+        "mediaGet",  # tests/test_storage_encrypted.py
     }
 
 

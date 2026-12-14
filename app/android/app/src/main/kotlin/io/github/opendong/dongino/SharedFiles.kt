@@ -46,14 +46,17 @@ class SharedFiles(private val activity: Activity) {
     private val handler = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private var picking: MethodChannel.Result? = null
+    private var pickingLocation = false
     private var asking: MethodChannel.Result? = null
 
     fun handle(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
-            "pickPhotos" -> pickPhotos(result)
+            "pickPhotos" -> pickPhotos(call.argument<Boolean>("withLocation") == true, result)
             "preparePhoto" -> {
                 val path = call.argument<String>("path") ?: return result.notImplemented()
-                background(result, "unsupported_image") { preparePhoto(path) }
+                background(result, "unsupported_image") {
+                    preparePhoto(path, call.argument<Boolean>("removeLocation") == true)
+                }
             }
             "ensureSavePermission" -> ensureSavePermission(result)
             "save" -> {
@@ -113,7 +116,8 @@ class SharedFiles(private val activity: Activity) {
                 data.data?.let { uris.add(it) }
             }
         }
-        background(result, "pick_failed") { uris.map { copyPicked(it) } }
+        val withLocation = pickingLocation
+        background(result, "pick_failed") { uris.map { copyPicked(it, withLocation) } }
         return true
     }
 
@@ -136,14 +140,15 @@ class SharedFiles(private val activity: Activity) {
 
     // ---- picking ----
 
-    private fun pickPhotos(result: MethodChannel.Result) {
+    private fun pickPhotos(withLocation: Boolean, result: MethodChannel.Result) {
         if (picking != null) {
             result.success(emptyList<Any>())
             return
         }
         picking = result
+        pickingLocation = withLocation
         // Android 10+ removes the place of capture from media without this permission.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+        if (withLocation && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
             !granted(Manifest.permission.ACCESS_MEDIA_LOCATION)
         ) {
             activity.requestPermissions(
@@ -173,7 +178,7 @@ class SharedFiles(private val activity: Activity) {
         File(activity.cacheDir, "shared_files/${UUID.randomUUID()}").apply { mkdirs() }
 
     /** A copy in the app cache. An unreadable pick has an empty path. */
-    private fun copyPicked(uri: Uri): Map<String, String> {
+    private fun copyPicked(uri: Uri, withLocation: Boolean): Map<String, String> {
         var name = "photo"
         var path = ""
         try {
@@ -182,7 +187,8 @@ class SharedFiles(private val activity: Activity) {
                 ?.use { if (it.moveToFirst()) it.getString(0)?.let { value -> name = value } }
             // The name is untrusted: it is only a label, never part of the path.
             val copy = File(newWorkDir(), "photo")
-            val input = original(uri) ?: activity.contentResolver.openInputStream(uri)
+            val input = (if (withLocation) original(uri) else null)
+                ?: activity.contentResolver.openInputStream(uri)
             if (input != null) {
                 input.use { source -> copy.outputStream().use { source.copyTo(it) } }
                 path = copy.path
@@ -211,9 +217,10 @@ class SharedFiles(private val activity: Activity) {
     /**
      * [path] itself when it is not an image or already within the limits; otherwise a new JPEG
      * of at most [MAX_SIDE] pixels, upright, with the place and time of capture of the original
-     * and no other metadata.
+     * and no other metadata. With [removeLocation] every image becomes such a JPEG, without the
+     * place.
      */
-    private fun preparePhoto(path: String): String {
+    private fun preparePhoto(path: String, removeLocation: Boolean): String {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(path, bounds)
         val type = bounds.outMimeType
@@ -222,7 +229,7 @@ class SharedFiles(private val activity: Activity) {
         if (!accepted && !heif) return path
         val longer = max(bounds.outWidth, bounds.outHeight)
         if (longer <= 0) throw IOException()
-        if (accepted && longer <= MAX_SIDE && File(path).length() <= MAX_BYTES) return path
+        if (!removeLocation && accepted && longer <= MAX_SIDE && File(path).length() <= MAX_BYTES) return path
 
         var sample = 1
         while (longer / (sample * 2) >= MAX_SIDE) sample *= 2
@@ -282,6 +289,7 @@ class SharedFiles(private val activity: Activity) {
         if (source != null) {
             val target = ExifInterface(file.path)
             for (tag in KEPT_TAGS) {
+                if (removeLocation && tag.startsWith("GPS")) continue
                 source.getAttribute(tag)?.let { target.setAttribute(tag, it) }
             }
             target.setAttribute(ExifInterface.TAG_ORIENTATION, "1")

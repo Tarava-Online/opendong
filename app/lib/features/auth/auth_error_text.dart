@@ -177,6 +177,22 @@ String authErrorText(AppLocalizations l10n, ApiException e) {
       return l10n.errorUploadIdConflict;
     case ApiErrorCode.mediaNotPaid:
       return l10n.filesUploadNeedsSubscription;
+    case ApiErrorCode.invalidGiftCode:
+      return l10n.errorInvalidGiftCode;
+    case ApiErrorCode.giftUsedUp:
+      return l10n.errorGiftUsedUp;
+    case ApiErrorCode.giftAccountUsed:
+      return l10n.errorGiftAccountUsed;
+    case ApiErrorCode.giftGroupUsed:
+      return l10n.errorGiftGroupUsed;
+    case ApiErrorCode.giftActive:
+      return l10n.errorGiftActive;
+    case ApiErrorCode.giftPhotosOnly:
+      return l10n.errorGiftPhotosOnly;
+    case ApiErrorCode.giftFull:
+      return l10n.errorGiftFull;
+    case ApiErrorCode.emailNotVerified:
+      return l10n.errorEmailNotVerified;
     case ApiErrorCode.validation:
       return l10n.errorValidation;
     case ApiErrorCode.unknown:

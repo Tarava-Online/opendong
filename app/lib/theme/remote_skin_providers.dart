@@ -20,9 +20,29 @@ import 'skin_providers.dart';
 
 const int _maxImageBytes = 512 * 1024;
 const int _maxImageSide = 1024;
+const int _maxJsonBytes = 64 * 1024;
 
 /// How long a fetch is good for before coming back to the app asks again.
 const Duration skinRefreshAfter = Duration(hours: 6);
+
+/// GET that gives up once more than [limit] bytes arrived, so a wrong answer
+/// is never collected in memory whole.
+Future<Response<T>> _getAtMost<T>(
+  Dio dio,
+  String path,
+  int limit, {
+  Options? options,
+}) {
+  final cancel = CancelToken();
+  return dio.get<T>(
+    path,
+    options: options,
+    cancelToken: cancel,
+    onReceiveProgress: (received, _) {
+      if (received > limit) cancel.cancel();
+    },
+  );
+}
 
 /// The stored skin: `skin.json` and its picture in one directory.
 class SkinCache {
@@ -143,7 +163,11 @@ class RemoteSkinController extends Notifier<RemoteSkin?> {
     if (dio == null) return;
     _busy = true;
     try {
-      final answer = await dio.get<Object?>('/v1/skin');
+      final answer = await _getAtMost<Object?>(
+        dio,
+        '/v1/skin',
+        _maxJsonBytes,
+      );
       final body = answer.data;
       if (body is! Map<String, Object?> || !body.containsKey('skin')) return;
       final cache = ref.read(skinCacheProvider);
@@ -156,8 +180,10 @@ class RemoteSkinController extends Notifier<RemoteSkin?> {
         image = worn!.image;
         skin = skin!.withImage(image!);
       } else if (sha != null) {
-        final got = await dio.get<List<int>>(
+        final got = await _getAtMost<List<int>>(
+          dio,
           '/v1/skin/banner/$sha',
+          _maxImageBytes,
           options: Options(responseType: ResponseType.bytes),
         );
         image = Uint8List.fromList(got.data ?? const []);

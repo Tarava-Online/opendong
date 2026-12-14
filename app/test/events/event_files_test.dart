@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:dongino/billing/billing_providers.dart';
+import 'package:dongino/billing/gift_providers.dart';
 import 'package:dongino/features/billing/purchase_screen.dart';
 import 'package:dongino/files/file_platform.dart';
 import 'package:flutter/material.dart';
@@ -13,6 +14,7 @@ import '../helpers/billing.dart';
 import '../helpers/events.dart';
 import '../helpers/fakes.dart';
 import '../helpers/files.dart';
+import '../helpers/gifts.dart';
 import '../helpers/groups.dart';
 import '../helpers/ledger.dart';
 import '../helpers/profile.dart';
@@ -21,6 +23,7 @@ import '../helpers/test_app.dart';
 const _base = '/v1/groups/g1/events';
 const _files = '$_base/e1/files';
 const _download = '$_files/f1/download';
+const _gift = '/v1/groups/g1/gift';
 
 class _Server {
   _Server({this.handler, List<Map<String, Object?>>? files})
@@ -30,6 +33,10 @@ class _Server {
   List<Map<String, Object?>> files;
   bool canUpload = true;
   Object? uploadBlock;
+  bool? giftOnly;
+
+  /// The group's gift; null = a server without the route.
+  Map<String, Object?>? gift;
   final transfers = FakeTransfers();
 
   FakeFilePlatform get phone => transfers.platform;
@@ -50,9 +57,15 @@ class _Server {
     if (r.path == _files) {
       return jsonBody(
         200,
-        fileListJson(files, canUpload: canUpload, uploadBlock: uploadBlock),
+        fileListJson(
+          files,
+          canUpload: canUpload,
+          uploadBlock: uploadBlock,
+          giftOnly: giftOnly,
+        ),
       );
     }
+    if (r.path == _gift && gift != null) return jsonBody(200, gift);
     if (r.path == _download) {
       return jsonBody(200, {
         'url': 'https://store.example.org/f1',
@@ -115,6 +128,45 @@ String _sentName(RecordedRequest r) =>
 
 void main() {
   setUpAll(loadAppFonts);
+
+  group('photo location', () {
+    Future<void> pick(WidgetTester tester, {required bool remove}) async {
+      await tester.tap(find.byKey(const Key('add-files')));
+      await tester.pumpAndSettle();
+      if (remove) {
+        await tester.tap(find.byKey(const Key('remove-location')));
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.byKey(const Key('pick-photos')));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('stays unless it is switched off', (tester) async {
+      final server = _Server(files: []);
+      await server.open(tester);
+      server.phone.photos = const [PickedItem(path: '/p/1', name: '1.jpg')];
+      await pick(tester, remove: false);
+
+      expect(server.phone.askedLocation, isTrue);
+      expect(server.phone.prepared, ['/p/1']);
+      expect(server.phone.locationRemoved, isEmpty);
+    });
+
+    testWidgets('is removed before sending, also from a photo chosen as a '
+        'document', (tester) async {
+      final server = _Server(files: []);
+      await server.open(tester);
+      server.phone.photos = const [PickedItem(path: '/p/1', name: '1.jpg')];
+      await pick(tester, remove: true);
+
+      expect(server.phone.askedLocation, isFalse);
+      expect(server.phone.locationRemoved, ['/p/1']);
+
+      // The choice is kept while the screen is open.
+      await _pickDocuments(tester, server, ['a.jpg']);
+      expect(server.phone.locationRemoved, ['/p/1', '/pick/a.jpg']);
+    });
+  });
 
   group('list', () {
     testWidgets('shows metadata and downloads nothing', (tester) async {
@@ -360,6 +412,157 @@ void main() {
       expect(find.byKey(const Key('files-open-purchase')), findsNothing);
       expect(find.byKey(const Key('add-files')), findsNothing);
       expect(find.textContaining('اشتراک رسانه'), findsWidgets);
+    });
+
+    testWidgets('a gift offers photos only and shows its room', (tester) async {
+      final server = _Server(
+        handler: (r) => r.method == 'POST'
+            ? jsonBody(201, fileJson(id: 'f9', kind: 'photo', name: 'a.jpg'))
+            : null,
+      )
+        ..giftOnly = true
+        ..gift = giftStateJson(gift: giftJson());
+      await server.open(tester);
+
+      expect(find.byKey(const Key('files-gift')), findsOneWidget);
+      expect(find.text('۱۷ عکس از ۲۰ عکس باقی مانده'), findsOneWidget);
+      expect(find.textContaining('۲ بهمن ۱۴۰۵'), findsOneWidget);
+
+      // The photo picker opens at once: there is no choice to make.
+      server.phone.photos = const [PickedItem(path: '/pick/a', name: 'a.jpg')];
+      server.gift = giftStateJson(gift: giftJson(used: 4));
+      await tester.tap(find.byKey(const Key('add-files')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('pick-documents')), findsNothing);
+      expect(server.uploads, hasLength(1));
+      // The room is read again after a photo was stored.
+      expect(find.text('۱۶ عکس از ۲۰ عکس باقی مانده'), findsOneWidget);
+    });
+
+    testWidgets('a full gift offers nothing to add', (tester) async {
+      final server = _Server()
+        ..giftOnly = true
+        ..gift = giftStateJson(gift: giftJson(used: 20));
+      await server.open(tester);
+
+      expect(find.text('جای عکس‌های هدیه پر شده است'), findsOneWidget);
+      expect(find.byKey(const Key('add-files')), findsNothing);
+      expect(find.byKey(const Key('file-f1')), findsOneWidget);
+    });
+
+    testWidgets('a gift that is full meanwhile stops the queue', (
+      tester,
+    ) async {
+      final server = _Server(
+        handler: (r) => r.method == 'POST' ? errorBody(409, 'gift_full') : null,
+      )
+        ..giftOnly = true
+        ..gift = giftStateJson(gift: giftJson(used: 19));
+      await server.open(tester);
+      server.phone.photos = const [
+        PickedItem(path: '/pick/a', name: 'a.jpg'),
+        PickedItem(path: '/pick/b', name: 'b.jpg'),
+      ];
+      await tester.tap(find.byKey(const Key('add-files')));
+      await tester.pumpAndSettle();
+
+      expect(server.uploads, hasLength(1));
+      expect(find.text('جای عکس‌های هدیه پر شده است'), findsNWidgets(2));
+    });
+
+    testWidgets('a right without limits uses no gift', (tester) async {
+      final server = _Server()
+        ..giftOnly = false
+        ..gift = giftStateJson(gift: giftJson());
+      await server.open(tester);
+
+      expect(find.byKey(const Key('files-gift')), findsNothing);
+      await tester.tap(find.byKey(const Key('add-files')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('pick-documents')), findsOneWidget);
+    });
+
+    testWidgets('the notice leads to the gift code; after it uploads work', (
+      tester,
+    ) async {
+      late final _Server server;
+      server = _Server(
+        handler: (r) {
+          if (r.method != 'POST') return null;
+          if (r.path == _gift) {
+            server
+              ..canUpload = true
+              ..uploadBlock = null
+              ..giftOnly = true
+              ..gift = giftStateJson(gift: giftJson(used: 0));
+            return jsonBody(201, server.gift);
+          }
+          return null;
+        },
+      )
+        ..canUpload = false
+        ..uploadBlock = 'not_paid'
+        ..gift = giftStateJson(canRedeem: true);
+      await server.open(tester);
+
+      await tapVisible(tester, find.byKey(const Key('files-gift-entry')));
+      await tester.enterText(find.byType(TextFormField), 'yalda');
+      await tapVisible(tester, find.byKey(const Key('gift-submit')));
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('files-media-not-paid')), findsNothing);
+      expect(find.byKey(const Key('files-gift')), findsOneWidget);
+      expect(find.byKey(const Key('add-files')), findsOneWidget);
+    });
+
+    testWidgets('what was refused before the gift is sent after it', (
+      tester,
+    ) async {
+      late final _Server server;
+      var started = false;
+      server = _Server(
+        handler: (r) {
+          if (r.method != 'POST') return null;
+          if (r.path == _gift) {
+            started = true;
+            server
+              ..giftOnly = true
+              ..gift = giftStateJson(gift: giftJson(used: 0));
+            return jsonBody(201, server.gift);
+          }
+          return started
+              ? jsonBody(201, fileJson(id: 'f9', kind: 'photo', name: 'a.jpg'))
+              : errorBody(403, 'media_not_paid');
+        },
+      )..gift = giftStateJson(canRedeem: true);
+      await server.open(tester);
+      await _pickDocuments(tester, server, ['a.jpg']);
+      expect(find.byKey(const Key('files-media-not-paid')), findsOneWidget);
+
+      await tapVisible(tester, find.byKey(const Key('files-gift-entry')));
+      await tester.enterText(find.byType(TextFormField), 'yalda');
+      await tapVisible(tester, find.byKey(const Key('gift-submit')));
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('upload-queue')), findsNothing);
+      expect(find.byKey(const Key('files-media-not-paid')), findsNothing);
+      expect(find.byKey(const Key('file-f9')), findsOneWidget);
+    });
+
+    testWidgets('the Bazaar build does not offer the gift code', (
+      tester,
+    ) async {
+      final server = _Server()
+        ..canUpload = false
+        ..uploadBlock = 'not_paid'
+        ..gift = giftStateJson(canRedeem: true)
+        ..store = [giftCodesOfferedProvider.overrideWithValue(false)];
+      await server.open(tester);
+
+      expect(find.byKey(const Key('files-media-not-paid')), findsOneWidget);
+      expect(find.byKey(const Key('files-gift-entry')), findsNothing);
     });
 
     testWidgets('an unknown upload_block is not a money block', (tester) async {

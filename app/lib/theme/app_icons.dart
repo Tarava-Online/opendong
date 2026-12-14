@@ -56,6 +56,9 @@ abstract final class AppIcons {
   /// `delete`
   static const IconData delete = IconData(0xe872, fontFamily: _family);
 
+  /// `location_off`
+  static const IconData locationOff = IconData(0xe0c7, fontFamily: _family);
+
   /// `photo_camera`
   static const IconData camera = IconData(0xe412, fontFamily: _family);
 
@@ -145,6 +148,9 @@ abstract final class AppIcons {
 
   /// `music_note`
   static const IconData music = IconData(0xe405, fontFamily: _family);
+
+  /// `redeem`
+  static const IconData gift = IconData(0xe8b1, fontFamily: _family);
 
   /// `chat`
   static const IconData chat = IconData(0xe0b7, fontFamily: _family);

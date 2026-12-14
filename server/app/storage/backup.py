@@ -16,13 +16,12 @@ import tarfile
 import warnings
 from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import Any, BinaryIO, cast
+from typing import Any, BinaryIO
 
 from botocore.exceptions import ClientError
 
 from app.settings import Settings
-from app.storage.s3 import S3ObjectStore
-from app.storage.setup import build_store
+from app.storage.setup import build_s3_store
 
 # The prefix of app.events.files, which this module must not import.
 MIRRORED_PREFIX = "event-files/"
@@ -86,7 +85,7 @@ def write_backup(client: Any, bucket: str, out: BinaryIO) -> Counts:
 
 def main() -> int:
     try:
-        store = cast(S3ObjectStore, build_store(Settings()))
+        store = build_s3_store(Settings())
         counts = write_backup(store.client, store.bucket, sys.stdout.buffer)
     except Exception as exc:  # noqa: BLE001 - no message and no traceback may be printed
         print(f"object backup failed ({type(exc).__name__})", file=sys.stderr)

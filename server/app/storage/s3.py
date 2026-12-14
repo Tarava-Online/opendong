@@ -3,7 +3,7 @@
 import asyncio
 import logging
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Protocol
 
 import boto3
 from botocore.config import Config
@@ -21,6 +21,14 @@ CONNECT_TIMEOUT_SECONDS = 3
 READ_TIMEOUT_SECONDS = 10
 # For the writes of shared files, up to 20 MiB (ADR-0009).
 UPLOAD_READ_TIMEOUT_SECONDS = 60
+
+
+class ObjectBody(Protocol):
+    """The content of an object, read from the network as it is asked for."""
+
+    def read(self, amt: int | None = None) -> bytes: ...
+
+    def close(self) -> None: ...
 
 
 class S3ObjectStore:
@@ -78,6 +86,17 @@ class S3ObjectStore:
 
     async def delete(self, key: str) -> None:
         await self._call(self.client.delete_object, Bucket=self.bucket, Key=key)
+
+    def get(self, key: str) -> tuple[ObjectBody, int] | None:
+        """The content and size of one object, or None when it is gone. Blocking: call it, and
+        read the body, in a worker thread. Raises the errors of botocore."""
+        try:
+            response = self.client.get_object(Bucket=self.bucket, Key=key)
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "NoSuchKey":
+                return None
+            raise
+        return response["Body"], response["ContentLength"]
 
     def presigned_get_url(
         self,

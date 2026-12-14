@@ -12,10 +12,10 @@ untracked places: `deploy/.env` (settings) and `deploy/secrets/` (one file per s
 
 ```sh
 cd deploy
-cp env.example .env          # then edit: mail, S3 address, proxy hops
-./make-secrets.sh            # random passwords, JWT key, invite key (nothing is printed)
+cp env.example .env          # then edit: mail, public address, proxy hops
+./make-secrets.sh            # random passwords, JWT, invite and media keys (nothing is printed)
 ./set-secret.sh smtp_password
-./set-secret.sh placeholders # empty secrets/bazaar_api_token (billing stays off; see below)
+./set-secret.sh placeholders # empty files for secrets you do not use (billing stays off; see below)
 docker compose config -q     # must print nothing: every secret file listed in compose.yaml exists
 docker compose up -d postgres redis garage
 ./init-storage.sh            # Garage layout, private bucket, API key pair into secrets/
@@ -45,12 +45,17 @@ your own mail server or a transactional mail service with an SMTP relay.
 
 ## Reverse proxy and HTTPS
 
-Publish two HTTPS hosts, for example `api.example.org` → port 8000 and `s3.example.org` →
-port 3900. The S3 host must be public: the apps load photos from it with short-lived signed
-URLs, and the server uploads to it, so `OPENDONG_S3_ENDPOINT_URL` is that HTTPS address.
+Publish one HTTPS host, for example `api.example.org` → port 8000, and set it as
+`OPENDONG_PUBLIC_URL`. The apps load photos and files from its `/v1/media/` with short-lived
+addresses. The object store needs no public host
+([Encryption of stored files](#encryption-of-stored-files)).
 
-- Do not let a CDN cache or rewrite the S3 host; signed URLs break when the path or query
-  changes.
+Only a server **without** a media key needs a second one, for example `s3.example.org` → port
+3900, as `OPENDONG_S3_ENDPOINT_URL`: the apps then load photos from the store itself with signed
+URLs, and the server uploads to that address.
+
+- Do not let a CDN cache or rewrite `/v1/media/` or the S3 host; signed URLs break when the path
+  or query changes.
 - Set `OPENDONG_TRUSTED_PROXY_HOPS` to the number of proxies that append to
   `X-Forwarded-For` (1 for one proxy, 2 for a CDN in front of it). Rate limits use that
   address.
@@ -75,8 +80,8 @@ them ([ADR-0009](../docs/adr/0009-event-shared-files.md)). Check these before yo
 - **CDN.** A CDN in front of the API has its own limits for the upload size, for the time of a
   request body and for the answer of the origin. It must pass the body on without caching. If
   it cannot, the API host must bypass it.
-- **Object store.** The server writes through `OPENDONG_S3_ENDPOINT_URL`, so the S3 host and its
-  proxy must accept a 20 MiB `PUT` too. Let the S3 host add `X-Content-Type-Options: nosniff`.
+- **Object store with a public host** (no media key). The server writes through
+  `OPENDONG_S3_ENDPOINT_URL`, so the S3 host and its proxy must accept a 20 MiB `PUT` too. Let the S3 host add `X-Content-Type-Options: nosniff`.
   Every shared file is stored as an attachment; a download must answer with that
   `Content-Disposition` header. Check it once on your store.
 - **Space.** All shared files together take at most 5 GiB
@@ -84,6 +89,39 @@ them ([ADR-0009](../docs/adr/0009-event-shared-files.md)). Check these before yo
   (`./init-storage.sh` defaults to 20 GB) and the backup disk for that on top of the images.
 - **Memory.** The API holds an upload in memory and receives three at a time per process, which
   can take a few hundred MiB.
+
+## Encryption of stored files
+
+With a key in `secrets/media_keys` the API encrypts every photo, receipt and shared file before it
+stores it ([ADR-0015](../docs/adr/0015-encryption-of-stored-files.md)). A copy of the disk, of the
+bucket or of the backups then shows nothing. It is not end-to-end encryption: the running server
+holds the key, so you can still read the files, and your privacy text should say so.
+
+**Copy `secrets/media_keys` to a safe place outside the server, and not next to the backups.
+Without it no stored file can ever be opened again.**
+
+A new server has a key from `./make-secrets.sh`. On a server that already has files:
+
+1. Update the code, run `./set-secret.sh placeholders` and `docker compose build api`.
+2. Back up with `./backup.sh` and `./backup-objects.sh` (and `./backup-files.sh`).
+3. Set `OPENDONG_PUBLIC_URL` in `.env`.
+4. `./encrypt-media.sh` creates the key, stops the API, encrypts every file and starts the API.
+5. Open a photo in the app. Then set `OPENDONG_S3_ENDPOINT_URL=http://garage:3900`, run
+   `docker compose up -d api`, check again and remove the public S3 host from your proxy.
+6. Move the mirror `<backup directory>/files` away: its plain files differ from the encrypted ones
+   and the next run would refuse them. Delete it and the older plain backups when you no longer
+   need them; until then they show every picture.
+
+To replace the key, put a new one (`openssl rand -hex 32`) on the **first** line, keep the old one
+on the second, and run `./encrypt-media.sh`. Then move the mirror away and run a new one
+(`./backup-files.sh`): the files have the same size under both keys, so the old mirror would keep
+those of the old key and call them current. Keep the old key as long as any backup made with it
+exists. To go back to plain files, stop the API, make the store public again (above), run
+`docker compose run --rm --no-deps api python -m app.storage.encrypt --decrypt`, empty
+`secrets/media_keys`, start the API and move the mirror away.
+
+Download URLs (`/v1/media/<token>`) open a file without a login for 5 minutes. The API keeps them
+out of its own log; if your proxy writes an access log, leave this path out of it.
 
 ## Push notifications
 
@@ -188,18 +226,37 @@ Run all three daily from cron, the database first:
 45 3 * * * /path/to/deploy/backup-files.sh /path/to/backups
 ```
 
-The mirror holds the shared files in plain form, with the metadata that the files carry. It is a
-single copy: it protects against losing the server only once it is copied elsewhere,
-encrypted.
+### Encrypted backups
+
+The database dump holds names, phone numbers, amounts and chat. To encrypt it and the tar of the
+images, install [age](https://age-encryption.org) (`apt install age`), create a key pair **on your
+own computer** and give the server only the public key:
+
+```sh
+age-keygen -o dongino-backup.key      # on your computer; prints the public key, age1...
+echo 'age1...' > secrets/backup_recipients   # on the server, in deploy/
+```
+
+New backups then end in `.age`. To open one, on your computer:
+`age -d -i dongino-backup.key <file>.age > <file>`. Without `dongino-backup.key` they cannot be
+opened, so keep two copies of it, none of them on the server. The backup fails instead
+of writing a plain one when age is missing, when the file is empty or unreadable, or when it is
+gone while the directory holds encrypted backups. Plain backups made before stay until they
+expire.
+
+The mirror is not encrypted by age. With a media key its files are encrypted already, as they are
+in the bucket; without one they are plain, with the metadata that the files carry. It is a single
+copy: it protects against losing the server only once it is copied elsewhere, encrypted.
 
 **A backup on the same server does not protect you against losing the server.** Copy the
-directory to another machine. It holds personal data, receipts included, in plain form: keep
-the copies private and encrypted. An image that a user deleted (or that went with a deleted
+directory to another machine. It holds personal data: keep the copies private, and encrypted
+where the backup itself is not. An image that a user deleted (or that went with a deleted
 account) stays in the backups made before, until they expire after `KEEP_DAYS`; apply the same
 limit to your copies.
 
 Back up `deploy/secrets/` once, separately and encrypted: without `jwt_private_key` every user
-must sign in again, and without `invite_code_key` outstanding invite codes stop working.
+must sign in again, without `invite_code_key` outstanding invite codes stop working, and without
+`media_keys` **every stored photo and file is lost**, also the ones in the backups.
 
 ### Restoring
 
@@ -209,7 +266,10 @@ to, or a row whose image is missing.
 
 To restore the images, start `garage` and `api` (on a new server, follow
 [First start](#first-start), including `./init-storage.sh`, and restore the database too).
-Check the archive with `tar -tf <file>`, then run this in `deploy/` with the path of your file
+Decrypt an `.age` file first (above), and put the `media_keys` of that time in place. If the
+backup is older than the encryption, run `./encrypt-media.sh` after the restore: until then its
+pictures do not open. Check the
+archive with `tar -tf <file>`, then run this in `deploy/` with the path of your file
 on the last line. It uploads each member of the tar under its name, as `image/jpeg` (the only
 type the server stores). It replaces objects that have the same key and deletes nothing, so an
 older tar also brings back images that were deleted since. If it fails, it can be run again.
@@ -218,10 +278,10 @@ older tar also brings back images that were deleted since. If it fails, it can b
 docker compose exec -T api python -c '
 import sys, tarfile
 from app.settings import Settings
-from app.storage.setup import build_store
+from app.storage.setup import build_s3_store
 
 try:
-    store = build_store(Settings())
+    store = build_s3_store(Settings())
     count = 0
     with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as archive:
         for member in archive:
@@ -373,6 +433,9 @@ update. Put `skin.json` (start from `skin.example.json`) and, if wanted, one PNG
 picture first, then `skin.json` through a temporary name and `mv`. No restart is needed. Check it:
 
     docker compose exec api python -m app.skin.cli /srv/skin
+
+The files must be readable by everyone (mode 0644), because the API does not run as their
+owner, and animated pictures are not served.
 
 `from` and `to` are calendar days on the phone, at most 45 of them. The colours for credit and
 debt cannot be changed, and a palette that is not readable is not served. Remove `skin.json` to

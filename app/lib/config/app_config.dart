@@ -37,6 +37,20 @@ abstract final class AppConfig {
   static bool bazaarBillingFor({String? flavor, required String billing}) =>
       flavor == 'bazaar' && billing == 'bazaar';
 
+  /// Whether the Cafe Bazaar build offers the gift code field. Stays false
+  /// until Cafe Bazaar agrees in writing (ADR-0011, "Gift codes").
+  static const bool _giftCodesInBazaar = false;
+
+  /// Whether this build lets the user enter a gift code. A running gift is
+  /// shown in every build.
+  static bool get giftCodesOffered =>
+      giftCodesOfferedFor(flavor: appFlavor, billing: _rawBilling);
+
+  /// Either mark of the Bazaar build is enough to hide the field.
+  @visibleForTesting
+  static bool giftCodesOfferedFor({String? flavor, required String billing}) =>
+      _giftCodesInBazaar || (flavor != 'bazaar' && billing != 'bazaar');
+
   static const String _rawMapTileUrl = String.fromEnvironment('MAP_TILE_URL');
 
   /// The public OpenStreetMap tile server (see its usage policy before

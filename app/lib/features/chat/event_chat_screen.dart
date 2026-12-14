@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../billing/billing_providers.dart';
+import '../../billing/gift_providers.dart';
 import '../../chat/chat_providers.dart';
 import '../../chat/chat_strings.dart';
 import '../../chat/chat_theme.dart';
@@ -25,11 +26,15 @@ class EventChatScreen extends ConsumerStatefulWidget {
     required this.eventId,
     this.title,
     this.onOpenPurchase,
+    this.onOpenGift,
     super.key,
   });
 
   /// Opens the purchase screen; the router's billing page when null.
   final VoidCallback? onOpenPurchase;
+
+  /// Opens the gift code screen; the router's page when null.
+  final VoidCallback? onOpenGift;
 
   final String eventId;
 
@@ -98,6 +103,15 @@ class _EventChatScreenState extends ConsumerState<EventChatScreen> {
     }
   }
 
+  void _openGift() {
+    final open = widget.onOpenGift;
+    if (open != null) {
+      open();
+    } else {
+      context.push(AppRoutes.groupGift);
+    }
+  }
+
   void _autoOpenPurchase() {
     if (_offered || !mounted) return;
     if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
@@ -121,6 +135,24 @@ class _EventChatScreenState extends ConsumerState<EventChatScreen> {
             ?.reload();
       }
     });
+    // So does a gift that starts. `false` first: an answer that arrives while
+    // the chat itself is loading is not a change.
+    if (groupId != null) {
+      ref.listen(
+        groupGiftProvider(groupId).select(
+          (s) => s.hasValue ? s.requireValue.running != null : null,
+        ),
+        (was, now) {
+          if (was == false && now == true) {
+            ref
+                .read(
+                  chatControllerProvider(eventConversation(groupId, eventId)),
+                )
+                ?.reload();
+          }
+        },
+      );
+    }
     final controller = groupId == null
         ? null
         : ref.watch(
@@ -182,6 +214,7 @@ class _EventChatScreenState extends ConsumerState<EventChatScreen> {
                         reason: reason!,
                         onOpenPurchase: _openPurchase,
                         onAutoOpen: _autoOpenPurchase,
+                        onOpenGift: _openGift,
                       ),
                 theme: buildChatTheme(theme),
               ),

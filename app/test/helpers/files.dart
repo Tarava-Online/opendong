@@ -33,9 +33,12 @@ Map<String, Object?> fileListJson(
   bool canUpload = true,
   int used = 2048,
   Object? uploadBlock,
+  // Null = an older server, which does not send the field.
+  bool? giftOnly,
 }) => {
   'can_upload': canUpload,
   'upload_block': uploadBlock,
+  'gift_only': ?giftOnly,
   'used_bytes': used,
   'quota_bytes': 209715200,
   'files': files,
@@ -56,6 +59,12 @@ class FakeFilePlatform implements FilePlatform {
   final onPhone = <String>{};
 
   final prepared = <String>[];
+
+  /// Paths that had to lose their place.
+  final locationRemoved = <String>[];
+
+  /// What the last choice of photos asked for.
+  bool? askedLocation;
   final discarded = <String>[];
   final saved = <(String name, String mimeType, SaveCollection collection)>[];
   final opened = <String>[];
@@ -65,14 +74,21 @@ class FakeFilePlatform implements FilePlatform {
   int _temp = 0;
 
   @override
-  Future<List<PickedItem>> pickPhotos() async => photos;
+  Future<List<PickedItem>> pickPhotos({required bool withLocation}) async {
+    askedLocation = withLocation;
+    return photos;
+  }
 
   @override
   Future<List<PickedItem>> pickDocuments() async => documents;
 
   @override
-  Future<String> preparePhoto(String path) async {
+  Future<String> preparePhoto(
+    String path, {
+    required bool removeLocation,
+  }) async {
     prepared.add(path);
+    if (removeLocation) locationRemoved.add(path);
     if (broken.contains(path)) {
       throw PlatformException(code: 'unsupported_image');
     }

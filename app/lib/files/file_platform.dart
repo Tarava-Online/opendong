@@ -26,15 +26,17 @@ class PickedItem {
 enum SaveCollection { pictures, music, downloads }
 
 abstract interface class FilePlatform {
-  /// Several photos, with their place of capture where Android gives it.
-  Future<List<PickedItem>> pickPhotos();
+  /// Several photos, with their place of capture where Android gives it; the
+  /// place is not even asked for without [withLocation].
+  Future<List<PickedItem>> pickPhotos({required bool withLocation});
 
   /// Several files of any kind, byte for byte.
   Future<List<PickedItem>> pickDocuments();
 
   /// [path] itself, or a downscaled copy of a large photo that keeps where and
-  /// when it was taken. Throws [PlatformException] for a broken image.
-  Future<String> preparePhoto(String path);
+  /// when it was taken. With [removeLocation] every photo becomes a new copy
+  /// without its place. Throws [PlatformException] for a broken image.
+  Future<String> preparePhoto(String path, {required bool removeLocation});
 
   Future<int> length(String path);
 
@@ -69,8 +71,10 @@ class AndroidFilePlatform implements FilePlatform {
   static const MethodChannel channel = MethodChannel('dongino/shared_files');
 
   @override
-  Future<List<PickedItem>> pickPhotos() async {
-    final picked = await channel.invokeListMethod<Object?>('pickPhotos');
+  Future<List<PickedItem>> pickPhotos({required bool withLocation}) async {
+    final picked = await channel.invokeListMethod<Object?>('pickPhotos', {
+      'withLocation': withLocation,
+    });
     return [
       for (final item in picked ?? const <Object?>[])
         if (item case {'path': final String path, 'name': final String name})
@@ -98,8 +102,13 @@ class AndroidFilePlatform implements FilePlatform {
   }
 
   @override
-  Future<String> preparePhoto(String path) async =>
-      (await channel.invokeMethod<String>('preparePhoto', {'path': path}))!;
+  Future<String> preparePhoto(
+    String path, {
+    required bool removeLocation,
+  }) async => (await channel.invokeMethod<String>('preparePhoto', {
+    'path': path,
+    'removeLocation': removeLocation,
+  }))!;
 
   @override
   Future<int> length(String path) => File(path).length();

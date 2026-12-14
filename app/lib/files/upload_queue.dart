@@ -40,6 +40,7 @@ class UploadItem {
     required this.eventId,
     required this.name,
     required this.path,
+    this.removeLocation = false,
     this.status = UploadStatus.queued,
     this.progress = 0,
     this.prepared = false,
@@ -54,6 +55,9 @@ class UploadItem {
 
   /// The copy in the app cache; empty when the file could not be read.
   final String path;
+
+  /// Send a photo without the place it was taken.
+  final bool removeLocation;
   final UploadStatus status;
 
   /// 0 to 1.
@@ -78,6 +82,7 @@ class UploadItem {
     eventId: eventId,
     name: name,
     path: path ?? this.path,
+    removeLocation: removeLocation,
     status: status ?? this.status,
     progress: progress ?? this.progress,
     prepared: prepared ?? this.prepared,
@@ -139,7 +144,12 @@ class UploadQueue extends Notifier<UploadState> {
     return const UploadState();
   }
 
-  void add(String groupId, String eventId, List<PickedItem> picked) {
+  void add(
+    String groupId,
+    String eventId,
+    List<PickedItem> picked, {
+    bool removeLocation = false,
+  }) {
     if (picked.isEmpty) return;
     _set([
       ...state.items,
@@ -150,6 +160,7 @@ class UploadQueue extends Notifier<UploadState> {
           eventId: eventId,
           name: item.name,
           path: item.path,
+          removeLocation: removeLocation,
         ),
     ], state.last);
     _pump();
@@ -159,6 +170,20 @@ class UploadQueue extends Notifier<UploadState> {
     final item = _find(uploadId);
     if (item == null || item.status != UploadStatus.failed) return;
     _update(item.copyWith(status: UploadStatus.queued, progress: 0));
+    _pump();
+  }
+
+  /// Sends again what was refused because [groupId] had no right to upload,
+  /// after its gift has started.
+  void retryUnpaid(String groupId) {
+    _set([
+      for (final item in state.items)
+        item.groupId == groupId &&
+                item.status == UploadStatus.failed &&
+                item.error?.code == ApiErrorCode.mediaNotPaid
+            ? item.copyWith(status: UploadStatus.queued, progress: 0)
+            : item,
+    ], state.last);
     _pump();
   }
 
@@ -223,7 +248,10 @@ class UploadQueue extends Notifier<UploadState> {
         }
         if (!item.prepared) {
           _update(item = item.copyWith(status: UploadStatus.preparing));
-          final path = await platform.preparePhoto(item.path);
+          final path = await platform.preparePhoto(
+            item.path,
+            removeLocation: item.removeLocation,
+          );
           if (!_isCurrent(generation) || _find(uploadId) == null) {
             await platform.discard(path);
             return;
@@ -315,7 +343,8 @@ class UploadQueue extends Notifier<UploadState> {
         ApiErrorCode.serverStorageFull ||
         ApiErrorCode.unauthenticated ||
         ApiErrorCode.invalidToken => true,
-        ApiErrorCode.groupStorageFull => other.groupId == failed.groupId,
+        ApiErrorCode.groupStorageFull ||
+        ApiErrorCode.giftFull => other.groupId == failed.groupId,
         ApiErrorCode.eventStorageFull ||
         ApiErrorCode.limitReached ||
         ApiErrorCode.notAttendee ||
