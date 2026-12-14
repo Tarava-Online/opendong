@@ -17,6 +17,7 @@ We use the format described by Michael Nygard: one short file per decision.
 | [0011](0011-paid-modules-bazaar.md) | Paid modules on Cafe Bazaar: purchases and entitlements | Proposed | 2026-12-05 |
 | [0012](0012-event-guest.md) | Event guest with an account: one event, no group membership | Proposed | 2026-12-06 |
 | [0013](0013-built-in-push-receiver.md) | A built-in receiver for push notifications | Accepted | 2026-12-07 |
+| [0015](0015-encryption-of-stored-files.md) | Encryption of stored files and backups | Proposed | 2026-12-14 |
 
 ## Adding an ADR
 

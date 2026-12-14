@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from collections import Counter
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -59,7 +60,7 @@ from app.security import SecurityHeadersMiddleware
 from app.settings import Settings
 from app.skin import routes as skin_routes
 from app.skin.loader import SkinSource
-from app.storage import ObjectStore
+from app.storage import ObjectStore, media_routes
 from app.storage.outbox import ObjectDeleteQueue
 
 READY_TIMEOUT_SECONDS = 5
@@ -195,6 +196,8 @@ def create_app(
     app.state.skin = SkinSource(settings.skin_dir)
     app.state.engine = engine
     app.state.sessionmaker = sessionmaker
+    app.state.media_downloads = Counter()  # running downloads per client address
+    media_routes.hide_tokens_in_access_log()
     install_error_handlers(app)
     app.include_router(auth_routes.router)
     app.include_router(me_routes.router)
@@ -202,6 +205,7 @@ def create_app(
     app.include_router(group_routes.router)
     app.include_router(event_routes.router)
     app.include_router(file_routes.router)
+    app.include_router(media_routes.router)
     app.include_router(expense_routes.router)
     app.include_router(ledger_routes.router)
     app.include_router(billing_routes.router)

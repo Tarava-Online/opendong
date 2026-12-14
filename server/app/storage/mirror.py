@@ -31,14 +31,13 @@ import warnings
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from botocore.exceptions import ClientError
 
 from app.events.filetypes import TYPES
 from app.settings import Settings
-from app.storage.s3 import S3ObjectStore
-from app.storage.setup import build_store
+from app.storage.setup import build_s3_store
 
 PREFIX = "event-files/"
 DELETED = "deleted"
@@ -226,7 +225,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     os.umask(0o077)  # the mirror holds personal data
     action = "restore" if args.restore else "backup"
     try:
-        store = cast(S3ObjectStore, build_store(Settings()))
+        store = build_s3_store(Settings())
         if args.restore:
             count = restore(store.upload_client, store.bucket, args.directory)
             print(f"restored {count} shared files", file=sys.stderr)

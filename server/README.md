@@ -71,11 +71,13 @@ Every value comes from an environment variable, or from a file named by `<VARIAB
 | `OPENDONG_SMTP_PASSWORD` | no | normally `OPENDONG_SMTP_PASSWORD_FILE=<path>` |
 | `OPENDONG_MAIL_FROM` | with `smtp` | sender address, e.g. `noreply@example.org` |
 | `OPENDONG_SMTP_TLS` | no | `starttls` (default) or `tls` (implicit); plain text is not offered |
-| `OPENDONG_S3_ENDPOINT_URL` | yes | URL of the S3-compatible store, `https`; plain `http` only for a loopback host or with `OPENDONG_DEBUG=true`. It must be reachable by the apps too (see Profile) |
+| `OPENDONG_S3_ENDPOINT_URL` | yes | URL of the S3-compatible store, `https`; plain `http` only for a loopback host with media keys or with `OPENDONG_DEBUG=true`. Without media keys it must be reachable by the apps too (see Profile) |
 | `OPENDONG_S3_BUCKET` | yes | a **private** bucket, e.g. `opendong-media` |
 | `OPENDONG_S3_REGION` | yes | e.g. `garage` for the development Garage |
 | `OPENDONG_S3_ACCESS_KEY` | yes | access key id (`..._FILE` works) |
 | `OPENDONG_S3_SECRET_KEY` | yes | secret key; normally `OPENDONG_S3_SECRET_KEY_FILE=<path>` |
+| `OPENDONG_MEDIA_KEYS` | no | keys that encrypt the stored objects ([ADR-0015](../docs/adr/0015-encryption-of-stored-files.md)): one per line, 64 hex digits (`openssl rand -hex 32`), the first encrypts and all decrypt; normally `OPENDONG_MEDIA_KEYS_FILE=<path>`. Empty: objects are stored as they are. Objects stored before need `python -m app.storage.encrypt` once, with the API stopped |
+| `OPENDONG_PUBLIC_URL` | with media keys | `https` address of this API as the apps see it; photos and files are then loaded from `/v1/media/` of it |
 | `OPENDONG_INVITE_CODE_KEY` | yes | secret of at least 32 bytes (`openssl rand -hex 32`) that keys the stored invite codes; normally `OPENDONG_INVITE_CODE_KEY_FILE=<path>`. Changing it voids every outstanding invite code |
 | `OPENDONG_FILES_SERVER_QUOTA_BYTES` | no | bytes of all shared files of events together (default `5368709120`, 5 GiB; `0` switches their upload off) |
 | `OPENDONG_OBJECT_SWEEP_INTERVAL_SECONDS` | no | how often queued object deletions are retried (default `300`, 1 to 86400) |
@@ -162,7 +164,9 @@ runs through `app.db.user_session`, which sets only `app.user_id`.
   Redis is down). An upload that waits more than 5 seconds for a free decoder answers 503.
 - `avatar_url` is a presigned GET URL valid for 300 seconds. It is signed for
   `OPENDONG_S3_ENDPOINT_URL` (path style), so that address must be reachable by the apps, over
-  HTTPS in production. Keep the bucket private.
+  HTTPS in production. Keep the bucket private. With `OPENDONG_MEDIA_KEYS` every URL of a photo
+  or file points to `GET /v1/media/{token}` of the API instead, valid as long, and only the API
+  needs to reach the store.
 - Receipts of expenses (`POST` and `DELETE` under
   `.../expenses/{expense_id}/receipts`, [ADR-0006](../docs/adr/0006-expenses-receipts.md))
   live in the same bucket. An upload takes the same formats and limits as a photo and is

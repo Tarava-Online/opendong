@@ -96,6 +96,7 @@ bank SMS (never leaves the phone), and the phone's local encryption key.
 | Threat | Impact | Mitigation | Enforced in | Status |
 | --- | --- | --- | --- | --- |
 | Read ledger, chat and media directly in the database or store (I) | Full disclosure to the operator | Not prevented in v1; disclosed in the privacy policy and self-hosting guide; E2EE considered later | Documentation (E13, E14) | planned E13, E14 |
+| Read photos, receipts, files or chat from a copy of the disk, the bucket, the store's credentials or a backup (I) | Full disclosure to whoever holds the copy | Every object encrypted with its own key, bound to its name; the media key is in no backup; database dump and image tar encrypted to a key that is not on the server (ADR-0015). Residual: whoever controls the running server has the media key; the database files themselves are not encrypted; plain copies made before | API, deploy kit | done; switched on per deployment |
 | Capture passwords at login (I, S) | Account takeover | Argon2id server-side; users warned that a hostile operator can alter the server | API (E1) | planned E1 |
 | Alter ledger entries silently (T) | Wrong debts | Append-only entries with audit trail; members see history | DB, API (E5) | planned E5 |
 | Keep data after account deletion (R) | Privacy breach | Account deletion and JSON export from the profile; documented retention | API (E1, E13) | planned E1, E13 |
@@ -217,7 +218,7 @@ chats there (ADR-0012, proposed). All rows are `planned` and apply only when ADR
 
 | Risk | Decision |
 | --- | --- |
-| No end-to-end encryption in v1: the operator can read chat, amounts and media | Accepted for v1 (spec D9: TLS and encryption at rest). E2EE reconsidered later. |
+| No end-to-end encryption in v1: the operator can read chat, amounts and media | Accepted for v1 (spec D9: TLS and encryption at rest, ADR-0015). E2EE reconsidered later. |
 | API URL is readable from the APK | Accepted. The URL is public by design; authorization never depends on hiding it. |
 | Phone numbers are not verified: anyone can register a number they do not own (ADR-0002) | Accepted. The number is a label among friends; group access is by invitation (E2), so a squatted number gains no group data. |
 | Sign-up answers 409 for a taken number, revealing that it has an account | Accepted; per-IP sign-up rate limit. Login and recovery do not reveal it. |
