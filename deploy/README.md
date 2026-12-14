@@ -434,6 +434,9 @@ picture first, then `skin.json` through a temporary name and `mv`. No restart is
 
     docker compose exec api python -m app.skin.cli /srv/skin
 
+The files must be readable by everyone (mode 0644), because the API does not run as their
+owner, and animated pictures are not served.
+
 `from` and `to` are calendar days on the phone, at most 45 of them. The colours for credit and
 debt cannot be changed, and a palette that is not readable is not served. Remove `skin.json` to
 withdraw it.
