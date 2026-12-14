@@ -69,6 +69,7 @@ class EventFilePage {
     required this.quotaBytes,
     required this.files,
     this.uploadBlock,
+    this.giftOnly = false,
     this.nextCursor,
   });
 
@@ -87,6 +88,8 @@ class EventFilePage {
     uploadBlock: json['upload_block'] is String
         ? json['upload_block']! as String
         : null,
+    // Missing on a server without gift codes.
+    giftOnly: json['gift_only'] == true,
     nextCursor: nextCursor,
   );
 
@@ -99,6 +102,10 @@ class EventFilePage {
   /// Uploading needs the media subscription. Only the value the app knows
   /// counts; an unknown one is treated as no money block.
   bool get uploadNeedsSubscription => uploadBlock == 'not_paid';
+
+  /// Uploading works only because of the group's gift: photos only, within the
+  /// limits of the gift.
+  final bool giftOnly;
   final int usedBytes;
   final int quotaBytes;
   final List<EventFile> files;

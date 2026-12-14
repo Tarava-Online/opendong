@@ -4,10 +4,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../api/api_error.dart';
 import '../../billing/billing_client.dart';
 import '../../billing/billing_providers.dart';
+import '../../billing/gift_providers.dart';
 import '../../billing/purchase_controller.dart';
 import '../../events/event_providers.dart';
 import '../../groups/group_providers.dart';
 import '../../l10n/gen/app_localizations.dart';
+import '../../theme/app_icons.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
 
@@ -68,6 +70,7 @@ class ChatGate extends ConsumerWidget {
     required this.reason,
     required this.onOpenPurchase,
     this.onAutoOpen,
+    this.onOpenGift,
     super.key,
   });
 
@@ -78,6 +81,10 @@ class ChatGate extends ConsumerWidget {
   /// Called after a frame in which this user may buy; the screen decides
   /// whether to open the purchase screen by itself.
   final VoidCallback? onAutoOpen;
+
+  /// Opens the gift code screen. Any member may use a code, so it does not
+  /// depend on who may buy.
+  final VoidCallback? onOpenGift;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -112,6 +119,11 @@ class ChatGate extends ConsumerWidget {
         : organizer == true
         ? l10n.chatGateOrganizerBody
         : l10n.chatGateMemberBody;
+    final groupId = ref.watch(currentGroupProvider.select((g) => g?.id));
+    final giftEntry =
+        onOpenGift != null &&
+        groupId != null &&
+        ref.watch(giftEntryProvider(groupId));
     final price = mayBuy && supported
         ? ref.watch(chatUnlockPriceProvider).value
         : null;
@@ -173,6 +185,15 @@ class ChatGate extends ConsumerWidget {
                       : l10n.chatGateUnlockPrice(price),
                 ),
               ),
+          ],
+          if (giftEntry) ...[
+            SizedBox(height: tokens.spaceSm),
+            OutlinedButton.icon(
+              key: const Key('chat-gate-gift'),
+              onPressed: onOpenGift,
+              icon: const Icon(AppIcons.gift),
+              label: Text(l10n.giftCodeAction),
+            ),
           ],
         ],
       ),

@@ -146,6 +146,9 @@ abstract final class AppIcons {
   /// `music_note`
   static const IconData music = IconData(0xe405, fontFamily: _family);
 
+  /// `redeem`
+  static const IconData gift = IconData(0xe8b1, fontFamily: _family);
+
   /// `chat`
   static const IconData chat = IconData(0xe0b7, fontFamily: _family);
 

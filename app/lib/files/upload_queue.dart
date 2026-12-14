@@ -162,6 +162,20 @@ class UploadQueue extends Notifier<UploadState> {
     _pump();
   }
 
+  /// Sends again what was refused because [groupId] had no right to upload,
+  /// after its gift has started.
+  void retryUnpaid(String groupId) {
+    _set([
+      for (final item in state.items)
+        item.groupId == groupId &&
+                item.status == UploadStatus.failed &&
+                item.error?.code == ApiErrorCode.mediaNotPaid
+            ? item.copyWith(status: UploadStatus.queued, progress: 0)
+            : item,
+    ], state.last);
+    _pump();
+  }
+
   /// Takes a file out of the queue, also while it is sent.
   void remove(String uploadId) {
     final item = _find(uploadId);
@@ -315,7 +329,8 @@ class UploadQueue extends Notifier<UploadState> {
         ApiErrorCode.serverStorageFull ||
         ApiErrorCode.unauthenticated ||
         ApiErrorCode.invalidToken => true,
-        ApiErrorCode.groupStorageFull => other.groupId == failed.groupId,
+        ApiErrorCode.groupStorageFull ||
+        ApiErrorCode.giftFull => other.groupId == failed.groupId,
         ApiErrorCode.eventStorageFull ||
         ApiErrorCode.limitReached ||
         ApiErrorCode.notAttendee ||
