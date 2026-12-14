@@ -3,6 +3,7 @@
 import asyncio
 import io
 import logging
+import socket
 import threading
 from collections import Counter
 from types import SimpleNamespace
@@ -10,11 +11,13 @@ from typing import Any
 
 import httpx
 import pytest
+import uvicorn
 from botocore.exceptions import ClientError
 from fastapi import FastAPI
 from starlette.requests import ClientDisconnect
 
 from app.errors import install_error_handlers
+from app.security import SecurityHeadersMiddleware
 from app.settings import Settings
 from app.storage import ObjectStoreError, encrypt, media_routes
 from app.storage.encrypted import EncryptedObjectStore
@@ -360,6 +363,62 @@ async def test_a_client_that_stops_reading_loses_its_place(
             await app(scope, receive, send)
     assert client.bodies[-1].closed
     assert not app.state.media_downloads
+
+
+@pytest.mark.parametrize("limit", ["STALL_SECONDS", "DOWNLOAD_SECONDS"])
+async def test_a_stalled_connection_is_dropped_by_the_real_server(
+    store: EncryptedObjectStore,
+    http: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    limit: str,
+) -> None:
+    """Not only the place: the socket and its buffer have to go too."""
+    monkeypatch.setattr(media_routes, limit, 0.3)
+    await store.put(FILE, bytes(20 * 1024 * 1024), "application/pdf")
+    path = store.presigned_get_url(FILE, 300).removeprefix(PUBLIC)
+    app = SecurityHeadersMiddleware(http.app)  # type: ignore[attr-defined]
+    listener = socket.create_server(("127.0.0.1", 0))
+    server = uvicorn.Server(uvicorn.Config(app, lifespan="off", log_config=None))
+    serving = asyncio.create_task(server.serve([listener]))
+    client = socket.socket()
+    client.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+    client.setblocking(False)
+    loop = asyncio.get_running_loop()
+    try:
+        async with asyncio.timeout(20):
+            await loop.sock_connect(client, listener.getsockname())
+            await loop.sock_sendall(client, f"GET {path} HTTP/1.1\r\nHost: x\r\n\r\n".encode())
+            while not server.server_state.connections:  # noqa: ASYNC110
+                await asyncio.sleep(0.01)
+            while server.server_state.connections:  # noqa: ASYNC110
+                await asyncio.sleep(0.01)
+        assert not http.app.state.media_downloads  # type: ignore[attr-defined]
+    finally:
+        client.close()
+        server.should_exit = True
+        await serving
+
+
+@pytest.mark.parametrize(
+    ("address", "counted"),
+    [
+        ("192.0.2.7", "192.0.2.7"),
+        ("2001:db8:1:2:3::4", "2001:db8:1:2::/64"),
+        ("fe80::1%eth0", "fe80::/64"),
+    ],
+)
+async def test_an_ipv6_host_counts_once(
+    store: EncryptedObjectStore,
+    http: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    address: str,
+    counted: str,
+) -> None:
+    monkeypatch.setattr(media_routes, "request_ip", lambda request: address)
+    await store.put(NAME, b"photo", "image/jpeg")
+    running = http.app.state.media_downloads  # type: ignore[attr-defined]
+    running[counted] = media_routes.MAX_DOWNLOADS_PER_ADDRESS
+    assert (await http.get(store.presigned_get_url(NAME, 300))).status_code == 503
 
 
 def test_the_access_log_holds_no_token() -> None:

@@ -6,6 +6,7 @@ which the apps do not send to image URLs.
 """
 
 import asyncio
+import ipaddress
 import logging
 from collections import Counter
 from collections.abc import AsyncIterator
@@ -28,7 +29,8 @@ MAX_DOWNLOADS = 200
 MAX_DOWNLOADS_PER_ADDRESS = 40
 # 20 MiB at about 25 KiB/s. A client that stops reading does not hold its place for longer.
 DOWNLOAD_SECONDS = 900
-# One chunk (256 KiB) that does not leave in this time ends the download.
+# Sent in pieces; one that does not leave in this time (about 2 KiB/s) ends the download.
+PIECE = 64 * 1024
 STALL_SECONDS = 30
 
 
@@ -50,6 +52,24 @@ def hide_tokens_in_access_log() -> None:
         log.addFilter(HideTokens())
 
 
+def _client(request: Request) -> str:
+    """The address downloads are counted for: an IPv6 host has a whole /64 of them."""
+    address = request_ip(request)
+    if ":" not in address:
+        return address
+    return str(ipaddress.ip_network(f"{address.partition('%')[0]}/64", strict=False))
+
+
+def _abort(receive: Receive) -> None:
+    """Drop the connection and what is buffered for it. The server would otherwise close it only
+    once the client has read the rest, and one that never reads would keep it for ever. ASGI has
+    no message for this: ``receive`` is a method of uvicorn's request, which knows the transport.
+    """
+    transport = getattr(getattr(receive, "__self__", None), "transport", None)
+    if transport is not None:
+        transport.abort()
+
+
 def _release(downloads: Counter[str], address: str) -> None:
     downloads[address] -= 1
     if downloads[address] <= 0:
@@ -68,17 +88,25 @@ class _MediaResponse(StreamingResponse):
     async def _chunks(self) -> AsyncIterator[bytes]:
         # A failure breaks the connection off: the client sees fewer bytes than announced.
         while (chunk := await self._media.next_chunk()) is not None:
-            yield chunk
+            for start in range(0, len(chunk), PIECE):
+                yield chunk[start : start + PIECE]
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         async def send_in_time(message: Message) -> None:
-            async with asyncio.timeout(STALL_SECONDS):
-                await send(message)
+            try:
+                async with asyncio.timeout(STALL_SECONDS):
+                    await send(message)
+            except TimeoutError:
+                _abort(receive)
+                raise
 
+        limit = asyncio.timeout(DOWNLOAD_SECONDS)
         try:
-            async with asyncio.timeout(DOWNLOAD_SECONDS):
+            async with limit:
                 await super().__call__(scope, receive, send_in_time)
         finally:
+            if limit.expired():
+                _abort(receive)
             _release(self._downloads, self._address)
             self._media.close()
 
@@ -94,7 +122,7 @@ async def media_get(request: Request, token: str) -> Response:
     if link is None:
         raise ApiError(404, "not_found")
     downloads: Counter[str] = request.app.state.media_downloads
-    address = request_ip(request)
+    address = _client(request)
     if downloads.total() >= MAX_DOWNLOADS or downloads[address] >= MAX_DOWNLOADS_PER_ADDRESS:
         raise unavailable()
     downloads[address] += 1

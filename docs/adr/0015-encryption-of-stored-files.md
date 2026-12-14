@@ -41,7 +41,7 @@ name, is encrypted and authenticated, and lives as long as the presigned URL did
 is the permission: the access check happens before it is handed out, and the request carries no
 bearer token. The app needs no change, because it loads the URLs it is given. A file is decrypted
 chunk by chunk, so a download holds about half a MiB; at most 200 run at once per process and
-40 per client address, and one that does not move for 30 seconds is broken off.
+40 per client address, and one that does not move for 30 seconds is broken off together with its connection.
 
 No client uses the store any more, so it no longer needs a public host, and `http` inside the
 deployment's own network is accepted for it.
