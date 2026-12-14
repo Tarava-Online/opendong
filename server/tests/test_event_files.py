@@ -134,6 +134,7 @@ async def test_upload_list_download_and_delete(db_env: DbEnv, world: World) -> N
     assert empty == {
         "can_upload": True,
         "upload_block": None,
+        "gift_only": False,
         "used_bytes": 0,
         "quota_bytes": 200 * MIB,
         "files": [],
@@ -693,7 +694,7 @@ async def test_the_downgrade_refuses_while_a_file_exists(db_env: DbEnv, world: W
     assert await asyncio.to_thread(_schema, db_env.admin_url) == schema
     assert await file_keys(db_env) == keys
     assert await admin_query(db_env.admin_url, "SELECT version_num FROM alembic_version") == [
-        ("0023_event_files",)
+        ("0024_gift_codes",)
     ]
 
 
