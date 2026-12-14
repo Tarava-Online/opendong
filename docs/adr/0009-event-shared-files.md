@@ -63,7 +63,9 @@ server writes a new EXIF block from a fixed list, read from the upload: the GPS 
 `DateTime`, `DateTimeOriginal`, `DateTimeDigitized` and their offset and sub-second tags.
 Every other tag (camera make, model and serial numbers, owner name, maker note, comments, the
 embedded thumbnail), XMP and ICC are dropped. A value that cannot be parsed is dropped, never
-a reason to refuse. The app keeps the same tags when it downscales. Avatars, receipts and
+a reason to refuse. The app keeps the same tags when it downscales. Since 2026-12-14 the sender can
+choose "remove photo location" when adding: the app then re-encodes every photo without the GPS tags
+before it sends it, so the server never gets the place; the time stays. Avatars, receipts and
 event covers are unchanged: all their metadata is removed. The decompression limit stays 25 million pixels; the app downscales to
 2560 px before it uploads, so only another client meets it. A photo that cannot be decoded or is
 too large in pixels is 400 `unsupported_image`.
