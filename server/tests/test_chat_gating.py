@@ -32,7 +32,7 @@ async def clean_gating(db_env: DbEnv):
     await wipe(
         db_env.admin_url,
         "TRUNCATE event_chat_unlocks, billing_purchase_tokens, billing_purchases, "
-        "entitlement_grants",
+        "entitlement_grants CASCADE",
     )
 
 

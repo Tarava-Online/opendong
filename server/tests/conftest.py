@@ -78,6 +78,13 @@ async def _setup_roles(admin_url: str, owner_pw: str, app_pw: str) -> None:
 
 
 RESET_STATEMENTS = [
+    # 0024_gift_codes.
+    "DROP TABLE IF EXISTS gift_redemptions, gift_codes CASCADE",
+    "DROP FUNCTION IF EXISTS gift_redeem(text)",
+    "DROP FUNCTION IF EXISTS gift_state()",
+    "DROP FUNCTION IF EXISTS media_gift_room()",
+    "DROP FUNCTION IF EXISTS media_gift_grant(uuid, uuid)",
+    "DROP FUNCTION IF EXISTS media_unlimited(uuid, uuid)",
     # 0022_media_gating.
     "DROP FUNCTION IF EXISTS media_upload_reason(uuid)",
     "DROP FUNCTION IF EXISTS media_gate_reason(uuid, uuid)",
@@ -376,15 +383,15 @@ def no_receipts(db_env: DbEnv) -> None:
     transfer has a receipt, 0017 while an event has a cover, 0018 while a chat message exists,
     0019 while a purchase exists, 0023 while an event has a shared file, and earlier tests leave
     some. 0020 refuses nothing; its unlock rows are cleared here because they hold keys to the
-    purchases."""
+    purchases. 0024 refuses while a gift is in force or a file belongs to one."""
     asyncio.run(
         wipe(
             db_env.admin_url,
             "TRUNCATE expense_receipts, event_guest_dues, ledger_lines, ledger_entries, "
             "ledger_transfers, fund_custodian_offers, ledger_debts, transfer_receipts, "
             "event_covers, event_files, event_chat_unlocks, billing_intents, "
-            "billing_purchase_tokens, billing_purchases, entitlement_grants, "
-            "chat_former_senders, chat_reads, chat_hidden, chat_reactions, "
+            "billing_purchase_tokens, billing_purchases, gift_redemptions, gift_codes, "
+            "entitlement_grants, chat_former_senders, chat_reads, chat_hidden, chat_reactions, "
             "chat_mentions, chat_messages, chat_conversations",
         )
     )

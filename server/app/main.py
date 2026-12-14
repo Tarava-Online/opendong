@@ -14,7 +14,9 @@ from sqlalchemy import text
 
 from app.auth import routes as auth_routes
 from app.auth.setup import build_auth
+from app.billing import gift_routes
 from app.billing import routes as billing_routes
+from app.billing.gifts import GiftService
 from app.billing.service import BillingService
 from app.billing.setup import check_billing, read_enforced
 from app.chat import routes as chat_routes
@@ -137,6 +139,7 @@ def create_app(
             )
             # The Bazaar client is created on first use, and only when billing is configured.
             billing = app.state.billing = BillingService(app.state.auth, settings)
+            app.state.gifts = GiftService(app.state.auth)
             # Realtime: the publisher writes to the Redis of the API, the gateway of this process
             # reads it. Both share the identity, so access is the same as over HTTP.
             chat_redis = app.state.auth.limiter.redis
@@ -202,6 +205,7 @@ def create_app(
     app.include_router(expense_routes.router)
     app.include_router(ledger_routes.router)
     app.include_router(billing_routes.router)
+    app.include_router(gift_routes.router)
     app.include_router(skin_routes.router)
     app.include_router(chat_routes.router)
     app.include_router(chat_routes.ws_router)

@@ -287,6 +287,40 @@ an optional end and a revoke time. Grants are made with a command on the server
 (`grant`, `revoke`, `list`); there is no HTTP route for it, so no remote admin surface. The
 operator must not sell grants: content sold to users goes through Bazaar.
 
+### Gift codes
+
+Approved by the owner on 2026-12-14. A gift code gives a group chat and a limited number of
+photos for a limited time, free. Codes are never sold. Live location is not part of it.
+
+- **The gift** is two group grants (`chat` and `media`) with the same end, made when a member uses
+  the code. The first code: 30 days from its use, at most 50 groups, 20 photos and 30 MiB
+  (31,457,280 bytes) per group, usable until 2027-01-02. All numbers are columns of the code.
+- **Who:** any active member with a verified email. Once per account and once per group for each
+  code (unique constraints), never while the group has another running gift. Accounts with the
+  same verified email count as one. This slows down a person with many accounts, it does not stop
+  them: the number of groups is the real limit. With enforcement off no code can be used.
+- **A code is public** (it is posted on Instagram), so the limits are the lock, not the secrecy.
+  It is stored folded and readable in a table the application role cannot read. Counting and
+  inserting happen under a lock on the group, then on the code, so the cap cannot be passed.
+- **Limits of the photos.** Grants get nullable `max_photos` and `max_bytes`; a grant without them
+  is unlimited as before. `event_file_add` first looks for an unlimited right of the uploader (own
+  purchase, own grant, unlimited group grant). Only when there is none, the limited grant is used:
+  the file must be a photo (`gift_photos_only`, 409), the live files of that grant stay within
+  both limits (`gift_full`, 409), and the file stores the grant. The quotas of ADR-0009 still apply.
+- **Not a purchase.** The billing views (`entitlement_active`) do not count a gift, so a member can
+  buy while it runs. The locks use the group's rights and do count it.
+- **The end.** Posting locks again: an unlock stored from the gift ends with its grant, unless the
+  organizer holds another right. A right of the organizer replaces the gift as the source of the
+  unlock at their next post or when the organizer changes, so a purchase outlives the gift. Reading stays. Uploads stop; photos of the gift stay readable for
+  at least 15 days. The job that deletes them afterwards is **not built** and needs its own
+  approval; it must touch only files that carry the grant. The app shows the end from the start.
+- **Operator commands:** `gift-create`, `gift-stop` (no new uses; running gifts go on) and
+  `gift-list` (with counts). `revoke` of the grants ends a single gift. No HTTP route creates codes.
+- **Builds.** The entry is in every build except `bazaar`, where it stays hidden until Cafe Bazaar
+  confirms in writing that a free code is allowed: its payment rules demand that features are
+  activated only through its payment channel and do not mention free gifts. The state of a running
+  gift is shown in every build.
+
 ### Data model (names provisional, one migration, number taken at merge time)
 
 `billing_intents`, `billing_purchases` (account, sku, kind, token, linked token, valid_until,

@@ -338,5 +338,7 @@ async def test_security_definer_functions(db_env: DbEnv) -> None:
     # helpers, and the 2 trigger functions that store the unlock; chat_access and chat_audience
     # are replaced, not added, and the truncate guard is an invoker) and 0022 (2:
     # media_gate_reason as a helper and media_upload_reason for the app); those of 0017 and 0023
-    # (the 4 file functions for the app) are in FUNCTIONS.
-    assert total == len(FUNCTIONS) + 4 + 3 + 2 + 3 + 8 + 6 + 12 + 4 + 7 + 2 + 9 + 28 + 13 + 8 + 2
+    # (the 4 file functions for the app) are in FUNCTIONS. 0024 adds 5 (gift_redeem, gift_state
+    # and media_gift_room for the app, media_unlimited and media_gift_grant as helpers).
+    earlier = 4 + 3 + 2 + 3 + 8 + 6 + 12 + 4 + 7 + 2 + 9 + 28 + 13 + 8 + 2
+    assert total == len(FUNCTIONS) + earlier + 5

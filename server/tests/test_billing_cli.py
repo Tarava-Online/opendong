@@ -31,7 +31,7 @@ async def clean_billing(db_env: DbEnv):
     await wipe(
         db_env.admin_url,
         "TRUNCATE event_chat_unlocks, billing_intents, billing_purchase_tokens, "
-        "billing_purchases, entitlement_grants",
+        "billing_purchases, entitlement_grants CASCADE",
     )
 
 
