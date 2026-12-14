@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../auth/auth_providers.dart';
 import '../storage/secure_key_value_store.dart';
 import 'app_skin.dart';
+import 'remote_skin_providers.dart';
 
 const String skinChoiceKey = 'app_skin';
 
@@ -58,5 +59,6 @@ final appSkinProvider = Provider<AppSkin>((ref) {
   return resolveSkin(
     ref.watch(skinChoiceProvider),
     ref.watch(skinClockProvider)(),
+    ref.watch(remoteSkinProvider),
   );
 });

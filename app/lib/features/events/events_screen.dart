@@ -16,7 +16,7 @@ import '../../theme/app_skin.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
 import '../../theme/brand_logo.dart';
-import '../../theme/yalda_art.dart';
+import '../../theme/skin_widgets.dart';
 import '../auth/auth_error_text.dart';
 import '../expenses/expense_format.dart';
 import '../groups/group_switcher.dart';
@@ -136,10 +136,10 @@ class _EventList extends ConsumerWidget {
       ),
     );
 
-    final yalda = AppSkinTheme.of(context) == AppSkin.yalda;
+    final decorated = AppSkinTheme.isDecorated(context);
 
     final items = <Widget>[
-      if (yalda) ...[const YaldaBanner(), SizedBox(height: tokens.spaceMd)],
+      if (decorated) ...[const SkinBanner(), SizedBox(height: tokens.spaceMd)],
       const HomeSummary(),
       SizedBox(height: tokens.spaceLg),
       // Wrapped, not scrolled: large text moves a chip to the next line.
@@ -176,7 +176,7 @@ class _EventList extends ConsumerWidget {
       if (events == null && error == null)
         const Center(child: CircularProgressIndicator()),
       if (events != null && events.isEmpty && error == null) ...[
-        if (yalda) const Center(child: YaldaFruit(height: 96)),
+        if (decorated) const Center(child: SkinArt(height: 96)),
         message(emptyListText(l10n, filter)),
       ],
       for (final event in events ?? const <EventSummary>[])

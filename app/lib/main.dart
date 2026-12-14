@@ -7,6 +7,7 @@ import 'app.dart';
 import 'push/push_background.dart';
 import 'push/push_platform.dart';
 import 'storage/secure_key_value_store.dart';
+import 'theme/remote_skin_providers.dart';
 import 'theme/skin_providers.dart';
 
 Future<void> main(List<String> args) async {
@@ -18,11 +19,13 @@ Future<void> main(List<String> args) async {
   if (isPushBackgroundStart(args)) return;
   // Before the first frame, so the splash already wears the right skin.
   final skin = await readSkinChoice(const FlutterSecureKeyValueStore());
+  final remoteSkin = await deviceSkinCache().read();
   runApp(
     ProviderScope(
       overrides: [
         pushPlatformProvider.overrideWithValue(push),
         initialSkinChoiceProvider.overrideWithValue(skin),
+        initialRemoteSkinProvider.overrideWithValue(remoteSkin),
       ],
       child: const DonginoApp(),
     ),

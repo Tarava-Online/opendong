@@ -9,7 +9,7 @@ import '../../theme/app_skin.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
 import '../../theme/brand_logo.dart';
-import '../../theme/yalda_art.dart';
+import '../../theme/skin_widgets.dart';
 import 'auth_widgets.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
@@ -46,8 +46,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
     final tokens = Theme.of(context).extension<AppTokens>()!;
     return AuthPage(
       children: [
-        if (AppSkinTheme.of(context) == AppSkin.yalda) ...[
-          const YaldaBanner(),
+        if (AppSkinTheme.isDecorated(context)) ...[
+          const SkinBanner(),
           SizedBox(height: tokens.spaceLg),
         ],
         const Center(child: BrandLogo(size: 128)),

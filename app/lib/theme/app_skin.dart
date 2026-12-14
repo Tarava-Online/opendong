@@ -5,9 +5,12 @@ library;
 import 'package:flutter/material.dart';
 import 'package:shamsi_date/shamsi_date.dart';
 
-enum AppSkin { classic, yalda }
+import 'remote_skin.dart';
 
-/// What the user picked. [auto] follows the calendar.
+/// [seasonal] is the one the server offers.
+enum AppSkin { classic, yalda, seasonal }
+
+/// What the user picked. [auto] follows the calendar and the server.
 enum SkinChoice { auto, classic, yalda }
 
 /// The days around the longest night: 25 Azar to 3 Dey, both included. Reads
@@ -17,8 +20,13 @@ bool isYaldaSeason(DateTime now) {
   return (day.month == 9 && day.day >= 25) || (day.month == 10 && day.day <= 3);
 }
 
-AppSkin resolveSkin(SkinChoice choice, DateTime now) => switch (choice) {
-  SkinChoice.auto => isYaldaSeason(now) ? AppSkin.yalda : AppSkin.classic,
+AppSkin resolveSkin(SkinChoice choice, DateTime now, [RemoteSkin? remote]) =>
+    switch (choice) {
+  SkinChoice.auto => remote != null && remote.isOn(now)
+      ? AppSkin.seasonal
+      : isYaldaSeason(now)
+      ? AppSkin.yalda
+      : AppSkin.classic,
   SkinChoice.classic => AppSkin.classic,
   SkinChoice.yalda => AppSkin.yalda,
 };
@@ -26,15 +34,23 @@ AppSkin resolveSkin(SkinChoice choice, DateTime now) => switch (choice) {
 /// Lets a widget ask which skin the theme around it was built for.
 @immutable
 class AppSkinTheme extends ThemeExtension<AppSkinTheme> {
-  const AppSkinTheme(this.skin);
+  const AppSkinTheme(this.skin, {this.remote});
 
   final AppSkin skin;
 
-  static AppSkin of(BuildContext context) =>
-      Theme.of(context).extension<AppSkinTheme>()?.skin ?? AppSkin.classic;
+  /// Set when [skin] is [AppSkin.seasonal].
+  final RemoteSkin? remote;
+
+  static AppSkinTheme? maybeOf(BuildContext context) =>
+      Theme.of(context).extension<AppSkinTheme>();
+
+  /// Whether the theme around [context] has a greeting and pictures.
+  static bool isDecorated(BuildContext context) =>
+      (maybeOf(context)?.skin ?? AppSkin.classic) != AppSkin.classic;
 
   @override
-  AppSkinTheme copyWith({AppSkin? skin}) => AppSkinTheme(skin ?? this.skin);
+  AppSkinTheme copyWith({AppSkin? skin, RemoteSkin? remote}) =>
+      AppSkinTheme(skin ?? this.skin, remote: remote ?? this.remote);
 
   @override
   AppSkinTheme lerp(ThemeExtension<AppSkinTheme>? other, double t) =>

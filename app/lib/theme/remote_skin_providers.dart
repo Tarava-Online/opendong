@@ -1,0 +1,179 @@
+/// Fetches the server's skin and keeps it on the phone, so the next start
+/// wears it before the first frame and it also works offline.
+library;
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:crypto/crypto.dart';
+import 'package:dio/dio.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path_provider/path_provider.dart';
+
+import '../config/app_config.dart';
+import 'remote_skin.dart';
+import 'skin_providers.dart';
+
+const int _maxImageBytes = 512 * 1024;
+const int _maxImageSide = 1024;
+
+/// How long a fetch is good for before coming back to the app asks again.
+const Duration skinRefreshAfter = Duration(hours: 6);
+
+/// The stored skin: `skin.json` and its picture in one directory.
+class SkinCache {
+  SkinCache(this._directory);
+
+  final Future<Directory> Function() _directory;
+
+  Future<File> _file(String name) async =>
+      File('${(await _directory()).path}/$name');
+
+  /// The stored skin, checked again; null when there is none. Never throws:
+  /// the app must start either way.
+  Future<RemoteSkin?> read() async {
+    try {
+      final json = await _file('skin.json');
+      if (!await json.exists()) return null;
+      final skin = RemoteSkin.tryParse(jsonDecode(await json.readAsString()));
+      if (skin == null || skin.imageSha256 == null) return skin;
+      final bytes = await (await _file('skin-banner')).readAsBytes();
+      return sha256.convert(bytes).toString() == skin.imageSha256
+          ? skin.withImage(bytes)
+          : null;
+    } on Exception {
+      return null;
+    }
+  }
+
+  Future<void> write(Map<String, Object?> json, Uint8List? image) async {
+    final directory = await _directory();
+    await directory.create(recursive: true);
+    if (image != null) {
+      await (await _file('skin-banner')).writeAsBytes(image, flush: true);
+    }
+    // Last and by rename: a half written skin is never read.
+    final temporary = await _file('skin.json.new');
+    await temporary.writeAsString(jsonEncode(json), flush: true);
+    await temporary.rename((await _file('skin.json')).path);
+  }
+
+  Future<void> clear() async {
+    for (final name in ['skin.json', 'skin-banner']) {
+      final file = await _file(name);
+      if (await file.exists()) await file.delete();
+    }
+  }
+}
+
+SkinCache deviceSkinCache() => SkinCache(
+  () async =>
+      Directory('${(await getApplicationSupportDirectory()).path}/skin'),
+);
+
+/// A small picture only: its size is read before anything decodes it.
+Future<bool> isUsableSkinImage(Uint8List bytes) async {
+  if (bytes.length > _maxImageBytes) return false;
+  try {
+    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+    final descriptor = await ui.ImageDescriptor.encoded(buffer);
+    final fits =
+        descriptor.width <= _maxImageSide && descriptor.height <= _maxImageSide;
+    descriptor.dispose();
+    buffer.dispose();
+    return fits;
+  } on Exception {
+    return false;
+  }
+}
+
+final skinCacheProvider = Provider<SkinCache>((ref) => deviceSkinCache());
+
+/// No session and no token: the request says nothing about the user. Null in a
+/// build without a server address.
+final skinDioProvider = Provider<Dio?>((ref) {
+  if (AppConfig.apiBaseUrl.isEmpty) return null;
+  final dio = Dio(
+    BaseOptions(
+      baseUrl: AppConfig.apiBaseUrl,
+      connectTimeout: const Duration(seconds: 10),
+      receiveTimeout: const Duration(seconds: 20),
+    ),
+  );
+  ref.onDispose(dio.close);
+  return dio;
+});
+
+/// The cached skin read before the first frame (see main.dart).
+final initialRemoteSkinProvider = Provider<RemoteSkin?>((ref) => null);
+
+final remoteSkinProvider = NotifierProvider<RemoteSkinController, RemoteSkin?>(
+  RemoteSkinController.new,
+);
+
+class RemoteSkinController extends Notifier<RemoteSkin?> {
+  DateTime? _fetched;
+  bool _busy = false;
+
+  @override
+  RemoteSkin? build() {
+    final listener = AppLifecycleListener(
+      onResume: () {
+        final last = _fetched;
+        final now = ref.read(skinClockProvider)();
+        if (last == null || now.difference(last) >= skinRefreshAfter) {
+          unawaited(refresh());
+        }
+      },
+    );
+    ref.onDispose(listener.dispose);
+    unawaited(Future.microtask(refresh));
+    return ref.watch(initialRemoteSkinProvider);
+  }
+
+  /// Asks the server. Anything but a clear answer (no network, a server that
+  /// does not know this endpoint, a login page of a hotel) keeps what is there.
+  Future<void> refresh() async {
+    if (_busy || !ref.mounted) return;
+    final dio = ref.read(skinDioProvider);
+    if (dio == null) return;
+    _busy = true;
+    try {
+      final answer = await dio.get<Object?>('/v1/skin');
+      final body = answer.data;
+      if (body is! Map<String, Object?> || !body.containsKey('skin')) return;
+      final cache = ref.read(skinCacheProvider);
+      var skin = RemoteSkin.tryParse(body['skin']);
+      Uint8List? image;
+      final sha = skin?.imageSha256;
+      if (sha != null) {
+        final got = await dio.get<List<int>>(
+          '/v1/skin/banner/$sha',
+          options: Options(responseType: ResponseType.bytes),
+        );
+        image = Uint8List.fromList(got.data ?? const []);
+        if (sha256.convert(image).toString() != sha) return;
+        if (!await isUsableSkinImage(image)) return;
+        skin = skin!.withImage(image);
+      }
+      if (skin == null) {
+        await cache.clear();
+      } else {
+        await cache.write(body['skin']! as Map<String, Object?>, image);
+      }
+      if (!ref.mounted) return;
+      _fetched = ref.read(skinClockProvider)();
+      state = skin;
+    } on DioException {
+      // Keep what is there.
+    } on Exception {
+      // A full disk, say: keep what is there.
+    } finally {
+      _busy = false;
+    }
+  }
+}

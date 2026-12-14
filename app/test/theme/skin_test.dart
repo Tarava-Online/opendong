@@ -3,6 +3,7 @@ import 'package:dongino/auth/session_store.dart';
 import 'package:dongino/features/profile/appearance_tile.dart';
 import 'package:dongino/theme/app_skin.dart';
 import 'package:dongino/theme/app_theme.dart';
+import 'package:dongino/theme/contrast.dart';
 import 'package:dongino/theme/skin_providers.dart';
 import 'package:dongino/theme/yalda_art.dart';
 import 'package:flutter/material.dart';
@@ -54,12 +55,6 @@ void main() {
   });
 
   test('the Yalda skin keeps text readable', () {
-    double contrast(Color a, Color b) {
-      final x = a.computeLuminance() + 0.05;
-      final y = b.computeLuminance() + 0.05;
-      return x > y ? x / y : y / x;
-    }
-
     for (final theme in [
       AppTheme.lightFor(AppSkin.yalda),
       AppTheme.darkFor(AppSkin.yalda),
@@ -82,7 +77,7 @@ void main() {
       };
       for (final MapEntry(:key, :value) in pairs.entries) {
         expect(
-          contrast(value.$1, value.$2),
+          contrastRatio(value.$1, value.$2),
           greaterThanOrEqualTo(4.5),
           reason: '$key (${s.brightness.name})',
         );

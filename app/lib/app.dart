@@ -12,6 +12,7 @@ import 'push/push_controller.dart';
 import 'push/push_opener.dart';
 import 'router/app_router.dart';
 import 'theme/app_theme.dart';
+import 'theme/remote_skin_providers.dart';
 import 'theme/skin_providers.dart';
 
 class DonginoApp extends ConsumerWidget {
@@ -41,10 +42,11 @@ class DonginoApp extends ConsumerWidget {
     ref.listen(uploadQueueProvider, (_, _) {});
     ref.listen(downloadsProvider, (_, _) {});
     final skin = ref.watch(appSkinProvider);
+    final remote = ref.watch(remoteSkinProvider);
     return MaterialApp.router(
       onGenerateTitle: (context) => AppLocalizations.of(context).appName,
-      theme: AppTheme.lightFor(skin),
-      darkTheme: AppTheme.darkFor(skin),
+      theme: AppTheme.lightFor(skin, remote),
+      darkTheme: AppTheme.darkFor(skin, remote),
       themeMode: ThemeMode.system,
       locale: const Locale('fa'),
       supportedLocales: AppLocalizations.supportedLocales,
