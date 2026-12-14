@@ -12,6 +12,7 @@ import '../../theme/app_icons.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
 import '../events/event_widgets.dart';
+import 'appearance_tile.dart';
 import 'avatar_section.dart';
 import 'notification_section.dart';
 import 'platform_services.dart';
@@ -149,6 +150,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                                 context.push(AppRoutes.profileBilling),
                           ),
                         ],
+                        const Divider(height: 1),
+                        const AppearanceTile(),
                         const Divider(height: 1),
                         const PrivacyLinkTile(),
                         const Divider(height: 1),
