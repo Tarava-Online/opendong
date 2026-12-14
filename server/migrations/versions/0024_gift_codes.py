@@ -215,7 +215,7 @@ BEGIN
     RETURN 'not_found';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM public.users u WHERE u.id = v_user
-      AND u.deleted_at IS NULL AND u.email_verified_at IS NOT NULL) THEN
+      AND u.deleted_at IS NULL AND u.email IS NOT NULL AND u.email_verified_at IS NOT NULL) THEN
     RETURN 'email_not_verified';
   END IF;
   SELECT * INTO v_code FROM public.gift_codes c WHERE c.code = p_code FOR UPDATE;
