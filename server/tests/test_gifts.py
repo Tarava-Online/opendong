@@ -189,6 +189,24 @@ async def test_a_member_starts_a_gift_for_the_whole_group(
     ]
 
 
+@pytest.mark.usefixtures("enforced")
+async def test_a_gift_is_not_shown_as_a_purchase(
+    db_env: DbEnv,
+    world: World,  # noqa: F811
+) -> None:
+    """Who may use the gift of the group can still buy: the purchase screen offers nothing to an
+    account that already holds it."""
+    await start(db_env, world.alice, world.group)
+    for user in (world.alice, world.bob):
+        r = await user.get("/v1/billing/entitlements")
+        assert r.status_code == 200, r.text
+        assert (r.json()["chat"]["active"], r.json()["media"]["active"]) == (False, False)
+    # A grant of the operator still counts.
+    await give(db_env, group=world.group["id"])
+    r = await world.bob.get("/v1/billing/entitlements")
+    assert (r.json()["chat"]["active"], r.json()["media"]["active"]) == (False, True)
+
+
 async def test_a_replay_answers_200_and_changes_nothing(
     db_env: DbEnv,
     world: World,  # noqa: F811

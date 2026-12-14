@@ -3307,7 +3307,8 @@ paths:
       summary: What the signed-in account holds, from purchases and grants
       description: |
         Always the real state. `enforced: false` means the server does not act on it (every
-        check passes). No purchase token is ever returned.
+        check passes). No purchase token is ever returned. The gift of a group is not counted
+        here, so that its members can still buy; `groupGift` tells about it.
       security: [{ bearerAuth: [] }]
       responses:
         "200":

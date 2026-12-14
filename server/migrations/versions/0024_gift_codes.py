@@ -18,13 +18,17 @@ Design: docs/adr/0011-paid-modules-bazaar.md ("Gift codes"). Run as ``opendong_o
   account that used it or an id.
 - ``media_unlimited`` and ``media_gift_grant`` split the rule of ``entitlement_active_in`` for
   media into its two halves; ``media_gift_room()`` answers for the caller of the session.
+- ``entitlement_active`` (what the billing views tell an account it holds; no lock uses it) no
+  longer counts the grants of a gift: a gift of the group must not look like a purchase, or a
+  member could not buy while it runs. ``gift_state`` tells about the gift.
 - ``event_file_add`` is the body of 0023 with one more judgement after the money: without an
   unlimited right, only photos, only within both limits of the gift.
 
 A redemption outlives its group and its account (``ON DELETE SET NULL``): it still counts as used.
 
 The downgrade refuses, and changes nothing, while a limited grant is in force or a file names one.
-The codes and their redemptions are dropped. ``event_file_add`` is again exactly that of 0023.
+The codes and their redemptions are dropped. ``event_file_add`` is again exactly that of 0023 and
+``entitlement_active`` that of 0019.
 
 Revision ID: 0024_gift_codes
 Revises: 0023_event_files
@@ -288,6 +292,36 @@ def _create_functions() -> None:
             op.execute(f"GRANT EXECUTE ON FUNCTION public.{signature} TO opendong_app")
 
 
+# ---------------------------------------------------------------- entitlement_active
+_NOT_A_GIFT = """
+          AND NOT EXISTS (SELECT 1 FROM public.gift_redemptions r
+            WHERE r.chat_grant_id = g.id OR r.media_grant_id = g.id)"""
+
+
+def _replace_entitlement_active(check: str = "") -> None:
+    """The body of 0019. Without arguments it is exactly that one. CREATE OR REPLACE keeps the
+    owner and the grants."""
+    op.execute(
+        "CREATE OR REPLACE FUNCTION public.entitlement_active(p_user uuid, p_kind text) "
+        f"RETURNS boolean LANGUAGE sql STABLE {_DEFINER} AS $fn$ "
+        f"""
+  SELECT COALESCE(
+    EXISTS (SELECT 1 FROM public.users u WHERE u.id = p_user AND u.deleted_at IS NULL)
+    AND (
+      EXISTS (SELECT 1 FROM public.billing_purchases b
+        WHERE b.user_id = p_user AND b.kind = p_kind AND b.state = 'active'
+          AND (b.valid_until IS NULL OR now() < b.valid_until))
+      OR EXISTS (SELECT 1 FROM public.entitlement_grants g
+        WHERE g.kind = p_kind AND g.revoked_at IS NULL
+          AND (g.valid_until IS NULL OR now() < g.valid_until){check}
+          AND (g.user_id = p_user OR g.group_id IN (
+            SELECT m.group_id FROM public.group_people m
+            WHERE m.user_id = p_user AND m.kind = 'member' AND m.left_at IS NULL)))),
+    false)"""
+        " $fn$"
+    )
+
+
 # ---------------------------------------------------------------- event_file_add
 def _replace_event_file_add(
     declare: str = "", check: str = "", column: str = "", value: str = ""
@@ -410,6 +444,7 @@ def upgrade() -> None:
     _create_tables()
     _add_columns()
     _create_functions()
+    _replace_entitlement_active(_NOT_A_GIFT)
     _replace_event_file_add(_GIFT_DECLARE, _GIFT_CHECK, ", gift_grant_id", ", v_gift")
 
 
@@ -433,6 +468,7 @@ def downgrade() -> None:
     op.execute("LOCK TABLE gift_codes, entitlement_grants, event_files IN ACCESS EXCLUSIVE MODE")
     op.execute(_REFUSE_WITH_GIFTS)
     _replace_event_file_add()
+    _replace_entitlement_active()
     for signature, _ in reversed(FUNCTIONS):
         op.execute(f"DROP FUNCTION public.{signature}")
     # With the columns go their index and constraints, with the tables their policies.

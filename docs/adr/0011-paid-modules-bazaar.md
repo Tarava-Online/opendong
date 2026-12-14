@@ -305,6 +305,8 @@ photos for a limited time, free. Codes are never sold. Live location is not part
   purchase, own grant, unlimited group grant). Only when there is none, the limited grant is used:
   the file must be a photo (`gift_photos_only`, 409), the live files of that grant stay within
   both limits (`gift_full`, 409), and the file stores the grant. The quotas of ADR-0009 still apply.
+- **Not a purchase.** The billing views (`entitlement_active`) do not count a gift, so a member can
+  buy while it runs. The locks use the group's rights and do count it.
 - **The end.** Posting locks again: an unlock stored from the gift ends with its grant, unless the
   organizer holds another right. Reading stays. Uploads stop; photos of the gift stay readable for
   at least 15 days. The job that deletes them afterwards is **not built** and needs its own
