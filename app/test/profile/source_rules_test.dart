@@ -41,8 +41,11 @@ void main() {
     ]);
     // file_platform.dart streams a picked file with no path into the app's
     // temporary folder, for the upload, and discards it afterwards.
+    // remote_skin_providers.dart keeps the season the server offers to
+    // everyone: colours, a greeting and a picture, nothing of the user.
     expect(matching(RegExp(r'writeAs(Bytes|String)|openWrite\(')), [
       'lib/files/file_platform.dart',
+      'lib/theme/remote_skin_providers.dart',
     ]);
   });
 

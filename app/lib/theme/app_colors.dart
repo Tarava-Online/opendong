@@ -72,4 +72,59 @@ abstract final class AppColors {
     onInverseSurface: Color(0xFF33302E),
     inversePrimary: Color(0xFF765749),
   );
+
+  /// Yalda night (25 Azar to 3 Dey): plum and antique gold by day. Built on
+  /// [light], so `secondary*` (credit) and `error*` (debt) cannot drift.
+  static final ColorScheme yaldaLight = light.copyWith(
+    primary: const Color(0xFF4B1D52),
+    onPrimary: const Color(0xFFFFFFFF),
+    primaryContainer: const Color(0xFF65316C),
+    onPrimaryContainer: const Color(0xFFFFFFFF),
+    tertiary: const Color(0xFF5A4300),
+    onTertiary: const Color(0xFFFFFFFF),
+    tertiaryContainer: const Color(0xFF6E5300),
+    onTertiaryContainer: const Color(0xFFFFE9B8),
+    surface: const Color(0xFFFFF7F9),
+    surfaceDim: const Color(0xFFE5D6DC),
+    surfaceBright: const Color(0xFFFFF7F9),
+    surfaceContainerLowest: const Color(0xFFFFFFFF),
+    surfaceContainerLow: const Color(0xFFFCEFF3),
+    surfaceContainer: const Color(0xFFF7E8EE),
+    surfaceContainerHigh: const Color(0xFFF2E2E9),
+    surfaceContainerHighest: const Color(0xFFECDCE3),
+    onSurface: const Color(0xFF201A1E),
+    onSurfaceVariant: const Color(0xFF514349),
+    outline: const Color(0xFF83727A),
+    outlineVariant: const Color(0xFFD6C1CA),
+    inverseSurface: const Color(0xFF362E32),
+    onInverseSurface: const Color(0xFFFBEDF2),
+    inversePrimary: const Color(0xFFF1B0F2),
+  );
+
+  /// The longest night: midnight indigo and candle gold.
+  static final ColorScheme yaldaDark = dark.copyWith(
+    primary: const Color(0xFFF2C46D),
+    onPrimary: const Color(0xFF3F2D00),
+    primaryContainer: const Color(0xFF5B2C63),
+    onPrimaryContainer: const Color(0xFFFFE3FA),
+    tertiary: const Color(0xFFF0B3C4),
+    onTertiary: const Color(0xFF4A1F2E),
+    tertiaryContainer: const Color(0xFF65354A),
+    onTertiaryContainer: const Color(0xFFFFD9E3),
+    surface: const Color(0xFF141026),
+    surfaceDim: const Color(0xFF141026),
+    surfaceBright: const Color(0xFF3B3552),
+    surfaceContainerLowest: const Color(0xFF0F0B1F),
+    surfaceContainerLow: const Color(0xFF1C1730),
+    surfaceContainer: const Color(0xFF211C36),
+    surfaceContainerHigh: const Color(0xFF2C2642),
+    surfaceContainerHighest: const Color(0xFF37314E),
+    onSurface: const Color(0xFFE8E0F2),
+    onSurfaceVariant: const Color(0xFFCBC3DA),
+    outline: const Color(0xFF958DA5),
+    outlineVariant: const Color(0xFF494357),
+    inverseSurface: const Color(0xFFE8E0F2),
+    onInverseSurface: const Color(0xFF322D40),
+    inversePrimary: const Color(0xFF7A5900),
+  );
 }

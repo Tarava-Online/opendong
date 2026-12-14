@@ -5,6 +5,7 @@ import 'package:dongino/groups/group_providers.dart';
 import 'package:dongino/l10n/gen/app_localizations.dart';
 import 'package:dongino/theme/app_theme.dart';
 import 'package:dongino/theme/brand_logo.dart';
+import 'package:dongino/theme/skin_providers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -67,17 +68,22 @@ Future<void> pumpApp(
   WidgetTester tester, {
   Brightness brightness = Brightness.light,
   List<Override>? overrides,
+  DateTime? now,
 }) async {
   _phoneSizedView(tester, brightness);
   await tester.pumpWidget(
     ProviderScope(
-      overrides:
-          overrides ??
-          [
-            authControllerProvider.overrideWith(SignedInAuthController.new),
-            groupsControllerProvider.overrideWith(FixedGroupsController.new),
-            eventListProvider.overrideWith(EmptyEventListController.new),
-          ],
+      overrides: [
+        // A day far from Yalda unless a test asks for another one: the skin
+        // follows the calendar and tests must not.
+        skinClockProvider.overrideWithValue(() => now ?? DateTime(2026, 11, 1)),
+        ...overrides ??
+            [
+              authControllerProvider.overrideWith(SignedInAuthController.new),
+              groupsControllerProvider.overrideWith(FixedGroupsController.new),
+              eventListProvider.overrideWith(EmptyEventListController.new),
+            ],
+      ],
       child: const DonginoApp(),
     ),
   );

@@ -1,6 +1,13 @@
 {
   "@@locale": "fa",
   "appName": "دونگینو",
+  "appearanceMenu": "ظاهر برنامه",
+  "appearanceAuto": "خودکار",
+  "appearanceAutoHint": "پوسته‌های مناسبتی مثل یلدا خودشان روشن و خاموش می‌شوند",
+  "appearanceClassic": "ساده",
+  "appearanceYalda": "یلدا",
+  "yaldaGreeting": "شب یلدا مبارک",
+  "yaldaSubtitle": "بلندترین شب سال، دور هم",
   "navEvents": "دورهمی‌ها",
   "@navEvents": {"description": "Bottom navigation: events tab"},
   "navSettlement": "تسویه و صندوق",
