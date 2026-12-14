@@ -842,7 +842,7 @@
   "giftSubmit": "Use code",
   "giftRunning": "The group gift runs until {date}",
   "giftPhotosLeft": "{left} of {max} photos left",
-  "giftAfterEnd": "After this date you can still see messages and photos, but you cannot send new ones.",
+  "giftAfterEnd": "After this date you can still read messages, but you cannot send new messages or photos. Photos of the gift stay for at least 15 more days.",
   "giftNotOpen": "A gift code cannot be used for this group right now.",
   "giftFilesPhotosOnly": "With the group gift you can send photos only.",
   "errorInvalidGiftCode": "This code is wrong or no longer valid",

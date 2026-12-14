@@ -930,7 +930,7 @@
   "@giftRunning": {"placeholders": {"date": {"type": "String"}}},
   "giftPhotosLeft": "{left} عکس از {max} عکس باقی مانده",
   "@giftPhotosLeft": {"placeholders": {"left": {"type": "int", "format": "decimalPattern"}, "max": {"type": "int", "format": "decimalPattern"}}},
-  "giftAfterEnd": "بعد از این تاریخ، پیام‌ها و عکس‌ها را می‌بینی ولی پیام یا عکس تازه نمی‌توانی بفرستی.",
+  "giftAfterEnd": "بعد از این تاریخ پیام‌ها را می‌بینی، ولی پیام یا عکس تازه نمی‌توانی بفرستی. عکس‌های هدیه دست‌کم ۱۵ روز بعد از آن می‌مانند.",
   "giftNotOpen": "الان برای این گروه نمی‌توان کد هدیه ثبت کرد.",
   "giftFilesPhotosOnly": "با هدیهٔ گروه فقط عکس می‌توانی بفرستی.",
   "errorInvalidGiftCode": "این کد درست نیست یا مهلتش تمام شده است",
