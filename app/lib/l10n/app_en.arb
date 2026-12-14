@@ -1,6 +1,13 @@
 {
   "@@locale": "en",
   "appName": "Dongino",
+  "appearanceMenu": "Appearance",
+  "appearanceAuto": "Automatic",
+  "appearanceAutoHint": "Seasonal skins such as Yalda turn on and off by themselves",
+  "appearanceClassic": "Classic",
+  "appearanceYalda": "Yalda",
+  "yaldaGreeting": "Happy Yalda night",
+  "yaldaSubtitle": "The longest night of the year, together",
   "navEvents": "Events",
   "navSettlement": "Settlement & fund",
   "navProfile": "Profile",

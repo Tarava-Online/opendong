@@ -68,6 +68,9 @@ abstract final class AppIcons {
   /// `check`
   static const IconData check = IconData(0xe5ca, fontFamily: _family);
 
+  /// `palette`
+  static const IconData appearance = IconData(0xe40a, fontFamily: _family);
+
   /// `group`
   static const IconData group = IconData(0xea21, fontFamily: _family);
 

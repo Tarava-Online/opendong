@@ -43,6 +43,12 @@ Source of truth for the app theme in E0.5. Mockup numbers/formulas are illustrat
 | inverse-on-surface | #F7EFEC | #33302E |
 | inverse-primary | #E6BEAD | #765749 |
 
+## Skins
+
+`classic` is the table above. `yalda` (25 Azar to 3 Dey, or picked in the profile) swaps the
+primary, tertiary, surface and outline colours and adds drawn artwork; `secondary*` and `error*`
+never change between skins. Values: `app/lib/theme/app_colors.dart` and `yalda_art.dart`.
+
 ## Typography (size/line-height px, weight)
 
 | role | family | size | line | weight |
