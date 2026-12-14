@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'app_colors.dart';
 import 'app_icons.dart';
+import 'app_skin.dart';
 import 'app_tokens.dart';
 import 'app_typography.dart';
 
@@ -11,10 +12,21 @@ abstract final class AppTheme {
   /// Visual size of the round back and close button; the tap target stays 48.
   static const double roundButtonSize = 36;
 
-  static ThemeData get light => _build(AppColors.light);
-  static ThemeData get dark => _build(AppColors.dark);
+  /// The classic skin.
+  static ThemeData get light => lightFor(AppSkin.classic);
+  static ThemeData get dark => darkFor(AppSkin.classic);
 
-  static ThemeData _build(ColorScheme scheme) {
+  static ThemeData lightFor(AppSkin skin) => _build(switch (skin) {
+    AppSkin.classic => AppColors.light,
+    AppSkin.yalda => AppColors.yaldaLight,
+  }, skin);
+
+  static ThemeData darkFor(AppSkin skin) => _build(switch (skin) {
+    AppSkin.classic => AppColors.dark,
+    AppSkin.yalda => AppColors.yaldaDark,
+  }, skin);
+
+  static ThemeData _build(ColorScheme scheme, AppSkin skin) {
     const tokens = AppTokens.standard;
     final textTheme = AppTypography.textTheme.apply(
       bodyColor: scheme.onSurface,
@@ -36,7 +48,7 @@ abstract final class AppTheme {
       canvasColor: scheme.surface,
       fontFamily: AppTypography.bodyFamily,
       textTheme: textTheme,
-      extensions: const <ThemeExtension<dynamic>>[tokens],
+      extensions: <ThemeExtension<dynamic>>[tokens, AppSkinTheme(skin)],
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           shape: const StadiumBorder(),

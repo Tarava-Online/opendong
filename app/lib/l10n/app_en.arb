@@ -1,6 +1,13 @@
 {
   "@@locale": "en",
   "appName": "Dongino",
+  "appearanceMenu": "Appearance",
+  "appearanceAuto": "Automatic",
+  "appearanceAutoHint": "Yalda skin from 25 Azar to 3 Dey (mid to late December)",
+  "appearanceClassic": "Classic",
+  "appearanceYalda": "Yalda",
+  "yaldaGreeting": "Happy Yalda night",
+  "yaldaSubtitle": "The longest night of the year, together",
   "navEvents": "Events",
   "navSettlement": "Settlement & fund",
   "navProfile": "Profile",
