@@ -405,6 +405,10 @@ python -m app.billing.cli grant --kind chat|media (--phone <number> | --group-id
     --reason <text> [--until YYYY-MM-DD]
 python -m app.billing.cli revoke <grant-id>
 python -m app.billing.cli list [--all]
+python -m app.billing.cli gift-create CODE --days N --max-groups N --photos N --mib N \
+    --redeem-until YYYY-MM-DD
+python -m app.billing.cli gift-stop CODE
+python -m app.billing.cli gift-list
 ```
 
 - The phone is read like at sign-up (`09121234567` and `+989121234567` are the same). A group
@@ -412,6 +416,10 @@ python -m app.billing.cli list [--all]
   its end (UTC). `granted_by` is `cli:<operating-system user>`.
 - Exit codes: `0` done, `2` wrong input (unknown phone or group, bad date, no such grant, no
   database URL), `1` the database failed. The connection URL is never printed.
+- A gift code (ADR-0011, "Gift codes") opens chat and a limited number of photos for a group, once
+  per account and once per group. Case, spaces and the Arabic or Persian form of letters and digits
+  make no difference. `gift-stop` ends new uses; running gifts go on. To end one gift, `revoke`
+  both of its grants (`list` shows them, with the limits of the media grant).
 - Do not sell grants: what users pay for goes through Bazaar.
 
 ## Run

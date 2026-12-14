@@ -5,6 +5,13 @@
     list [--all]
     sweep [--limit N] [--dry-run]
     enforce status|on|off
+    gift-create CODE --days N --max-groups N --photos N --mib N --redeem-until DATE
+    gift-stop CODE
+    gift-list
+
+**gift-…** manages the gift codes (ADR-0011, "Gift codes"). A code is folded as the API folds it
+and the folded form is printed. ``gift-stop`` ends new uses only: running gifts go on, and
+``revoke`` of both grants ends one of them. The numbers of a code never change.
 
 **enforce** shows or flips the switch that makes the server act on entitlements (ADR-0011, "Chat
 rules"). The switch is the one row of the table ``billing_config`` (default off), which the
@@ -71,6 +78,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from app.auth.phone import normalise_phone
 from app.billing.bazaar import BazaarClient
 from app.billing.cap import BazaarCallCap
+from app.billing.gifts import MAX_CODE, MIN_CODE, fold_code
 from app.billing.refresh import RefreshHalted, ask_bazaar
 from app.billing.skus import EntitlementKind
 from app.db import make_engine
@@ -90,7 +98,8 @@ class CliError(Exception):
 
 
 _LIST_COLUMNS = (
-    "SELECT id, kind, user_id, group_id, reason, granted_by, valid_until, revoked_at, created_at "
+    "SELECT id, kind, user_id, group_id, reason, granted_by, valid_until, revoked_at, created_at, "
+    "max_photos, max_bytes "
     "FROM entitlement_grants "
 )
 _LIST_ALL = text(_LIST_COLUMNS + "ORDER BY created_at, id")  # noqa: S608  # nosemgrep: avoid-sqlalchemy-text
@@ -99,6 +108,15 @@ _LIST_IN_FORCE = text(  # noqa: S608  # nosemgrep: avoid-sqlalchemy-text
     + "WHERE revoked_at IS NULL AND (valid_until IS NULL OR valid_until > now()) "
     + "ORDER BY created_at, id"
 )
+
+
+# option: (name of the argument, most, meaning)
+_GIFT_NUMBERS = {
+    "--days": ("days", 366, "length of the gift, from its use"),
+    "--max-groups": ("max_groups", 100_000, "most groups that can use the code"),
+    "--photos": ("photos", 500, "most photos per group"),
+    "--mib": ("mib", 1024, "most MiB of photos per group"),
+}
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -130,6 +148,16 @@ def _parser() -> argparse.ArgumentParser:
         "enforce", help="show or flip the entitlement switch of the database (default off)"
     )
     enforce.add_argument("action", choices=["status", "on", "off"])
+    create = commands.add_parser("gift-create", help="make a gift code (chat and a few photos)")
+    create.add_argument("code")
+    for option, (_, _, meaning) in _GIFT_NUMBERS.items():
+        create.add_argument(option, type=int, required=True, help=meaning)
+    create.add_argument(
+        "--redeem-until", required=True, help="YYYY-MM-DD: usable through the end of that day (UTC)"
+    )
+    stop = commands.add_parser("gift-stop", help="no new uses of a code; running gifts go on")
+    stop.add_argument("code")
+    commands.add_parser("gift-list", help="show every gift code and its uses")
     return parser
 
 
@@ -140,16 +168,16 @@ def _uuid(value: str, what: str) -> uuid.UUID:
         raise CliError(f"{what} is not a valid id") from None
 
 
-def _until(value: str | None) -> datetime | None:
+def _until(value: str | None, option: str = "--until") -> datetime | None:
     if value is None:
         return None
     try:
         day = date.fromisoformat(value)
     except ValueError:
-        raise CliError("--until must be a date as YYYY-MM-DD") from None
+        raise CliError(f"{option} must be a date as YYYY-MM-DD") from None
     end = datetime(day.year, day.month, day.day, tzinfo=UTC) + timedelta(days=1)
     if end <= datetime.now(UTC):
-        raise CliError("--until is in the past")
+        raise CliError(f"{option} is in the past")
     return end
 
 
@@ -237,7 +265,7 @@ async def _revoke(conn: AsyncConnection, args: argparse.Namespace, out: TextIO) 
 
 async def _list(conn: AsyncConnection, args: argparse.Namespace, out: TextIO) -> None:
     rows = (await conn.execute(_LIST_ALL if args.all else _LIST_IN_FORCE)).mappings()
-    print("id\tkind\ttarget\tuntil\trevoked\tgranted_by\tcreated\treason", file=out)
+    print("id\tkind\ttarget\tuntil\trevoked\tgranted_by\tcreated\treason\tlimits", file=out)
     for r in rows:
         target = f"user:{r['user_id']}" if r["user_id"] else f"group:{r['group_id']}"
         cells = (
@@ -249,6 +277,85 @@ async def _list(conn: AsyncConnection, args: argparse.Namespace, out: TextIO) ->
             r["granted_by"],
             r["created_at"].isoformat(),
             r["reason"],
+            f"{r['max_photos']} photos, {r['max_bytes']} bytes" if r["max_photos"] else None,
+        )
+        print("\t".join(_line(c) for c in cells), file=out)
+
+
+def _gift_code(raw: str) -> str:
+    code = fold_code(raw)
+    if code is None:
+        raise CliError(f"the code must have {MIN_CODE} to {MAX_CODE} letters, digits, - or _")
+    return code
+
+
+async def _gift_create(conn: AsyncConnection, args: argparse.Namespace, out: TextIO) -> None:
+    code = _gift_code(args.code)
+    for option, (name, most, _) in _GIFT_NUMBERS.items():
+        if not 1 <= getattr(args, name) <= most:
+            raise CliError(f"{option} must be 1 to {most}")
+    redeem_until = _until(args.redeem_until, "--redeem-until")
+    made = await conn.execute(
+        text(
+            "INSERT INTO gift_codes (code, valid_days, max_groups, max_photos, max_bytes, "
+            "redeem_until, created_by) VALUES (:code, :days, :groups, :photos, :bytes, :until, "
+            ":by) ON CONFLICT (code) DO NOTHING RETURNING id"
+        ),
+        {
+            "code": code,
+            "days": args.days,
+            "groups": args.max_groups,
+            "photos": args.photos,
+            "bytes": args.mib * 1024 * 1024,
+            "until": redeem_until,
+            "by": _operator(),
+        },
+    )
+    if made.first() is None:
+        raise CliError("this code exists already (also when it is stopped)")
+    print(
+        f"gift code {code}: {args.days} days, {args.max_groups} groups, {args.photos} photos and "
+        f"{args.mib} MiB per group; usable until {redeem_until}",
+        file=out,
+    )
+
+
+async def _gift_stop(conn: AsyncConnection, args: argparse.Namespace, out: TextIO) -> None:
+    code = _gift_code(args.code)
+    stopped = await conn.execute(
+        text(
+            "UPDATE gift_codes SET stopped_at = now() "
+            "WHERE code = :code AND stopped_at IS NULL RETURNING id"
+        ),
+        {"code": code},
+    )
+    if stopped.first() is not None:
+        print(f"stopped {code}; running gifts go on", file=out)
+        return
+    known = await conn.execute(text("SELECT 1 FROM gift_codes WHERE code = :c"), {"c": code})
+    raise CliError("the code is already stopped" if known.first() else "no such code")
+
+
+async def _gift_list(conn: AsyncConnection, args: argparse.Namespace, out: TextIO) -> None:
+    rows = await conn.execute(
+        text(
+            "SELECT c.code, c.max_groups, c.valid_days, c.max_photos, c.max_bytes, "
+            "c.redeem_until, c.stopped_at, c.created_by, "
+            "(SELECT count(*) FROM gift_redemptions r WHERE r.code_id = c.id) AS used "
+            "FROM gift_codes c ORDER BY c.created_at, c.id"
+        )
+    )
+    print("code\tused\tdays\tphotos\tbytes\tredeem_until\tstopped\tcreated_by", file=out)
+    for r in rows.mappings():
+        cells = (
+            r["code"],
+            f"{r['used']}/{r['max_groups']}",
+            r["valid_days"],
+            r["max_photos"],
+            r["max_bytes"],
+            r["redeem_until"].isoformat(),
+            r["stopped_at"].isoformat() if r["stopped_at"] else None,
+            r["created_by"],
         )
         print("\t".join(_line(c) for c in cells), file=out)
 
@@ -307,7 +414,15 @@ async def _enforce(conn: AsyncConnection, args: argparse.Namespace, out: TextIO)
     )
 
 
-_COMMANDS = {"grant": _grant, "revoke": _revoke, "list": _list, "enforce": _enforce}
+_COMMANDS = {
+    "grant": _grant,
+    "revoke": _revoke,
+    "list": _list,
+    "enforce": _enforce,
+    "gift-create": _gift_create,
+    "gift-stop": _gift_stop,
+    "gift-list": _gift_list,
+}
 
 _SWEEP_DUE = text("SELECT id, user_id, sku, kind, token, checked_at FROM billing_sweep_due(:limit)")
 # ``seen`` is the checked_at that _SWEEP_DUE returned: the row is written only if it is unchanged.
