@@ -3424,6 +3424,87 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/groups/{group_id}/gift:
+    get:
+      operationId: groupGift
+      tags: [billing]
+      summary: The gift of a group, and whether a code can be used now
+      description: |
+        For every active member of the group (404 for anybody else). It never returns the code
+        or who used it.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: group_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The state.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GroupGiftState" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404":
+          description: "`not_found`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    post:
+      operationId: groupGiftRedeem
+      tags: [billing]
+      summary: Use a gift code for a group
+      description: |
+        Any active member may use a code; it opens chat and a limited number of photos for the
+        whole group until `valid_until` (ADR-0011, "Gift codes"). One use per account and one
+        per group for each code. Using the same code again for the same group by the same
+        account while its gift exists answers 200 and changes nothing.
+
+        The server folds the code before it compares: case, surrounding and inner spaces,
+        zero-width characters, Arabic and Persian digits, Arabic yeh and kaf.
+
+        Errors: `email_not_verified` (403); `invalid_gift_code` (404: unknown, stopped or past
+        its last day, one answer for all); 409 `gift_used_up` (the code reached its number of
+        groups), `gift_account_used` (this account used it for another group),
+        `gift_group_used` (another member used it for this group), `gift_active` (the group has
+        a running gift of another code). 20 calls per hour per account; failed codes are limited
+        to 10 per hour per account and 60 per hour per address (429).
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: group_id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GiftCodeInput" }
+      responses:
+        "200":
+          description: This account had already used the code for this group.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GroupGiftState" }
+        "201":
+          description: The gift started.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GroupGiftState" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403":
+          description: "`email_not_verified`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: "`not_found` (the group) or `invalid_gift_code`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: "`gift_used_up`, `gift_account_used`, `gift_group_used` or `gift_active`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: The body does not match the schema (FastAPI `detail` list).
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
 
 components:
   parameters:
@@ -3551,6 +3632,34 @@ components:
               description: End of the purchased period; when nothing is active, the end of the last one. Null for a grant or when there never was a purchase.
             source: { type: [string, "null"], enum: [purchase, grant, null] }
             ends_in_days: { type: [integer, "null"], description: Days left, rounded up; only for a purchase that is active. }
+    GiftCodeInput:
+      type: object
+      additionalProperties: false
+      required: [code]
+      properties:
+        code: { type: string, minLength: 1, maxLength: 64 }
+    GroupGiftState:
+      type: object
+      required: [can_redeem, gift]
+      properties:
+        can_redeem:
+          type: boolean
+          description: "A hint for the app, never a security check: the server enforces entitlements, at least one code is open, and the group has no running gift."
+        gift:
+          description: The newest gift of the group, also after its end; null when there never was one or it was revoked.
+          oneOf:
+            - { $ref: "#/components/schemas/GroupGift" }
+            - { type: "null" }
+    GroupGift:
+      type: object
+      required: [active, valid_until, photos_max, photos_used, bytes_max, bytes_used]
+      properties:
+        active: { type: boolean }
+        valid_until: { type: string, format: date-time }
+        photos_max: { type: integer }
+        photos_used: { type: integer, description: Stored photos that count against the gift. Deleting one frees its place. }
+        bytes_max: { type: integer, format: int64 }
+        bytes_used: { type: integer, format: int64 }
     BillingIntentInput:
       type: object
       additionalProperties: false
@@ -3607,9 +3716,11 @@ components:
             Billing codes (ADR-0011): unknown_sku, purchase_not_valid,
             purchase_not_found, purchase_bound_to_another_account, billing_unavailable (plus
             rate_limited).
+            Gift codes (ADR-0011): invalid_gift_code, gift_used_up, gift_account_used,
+            gift_group_used, gift_active, email_not_verified (plus not_found, rate_limited).
             Shared file codes (since 0.6.0): unsupported_file, not_attendee, not_file_editor,
             event_storage_full, group_storage_full, server_storage_full, upload_id_conflict,
-            media_not_paid (plus unsupported_image, too_large, not_editable, limit_reached, not_found,
+            media_not_paid, gift_photos_only, gift_full (plus unsupported_image, too_large, not_editable, limit_reached, not_found,
             invalid_cursor, rate_limited, unavailable).
             Clients treat a code they do not know as a general failure.
           examples: [invalid_credentials]
@@ -4794,7 +4905,7 @@ components:
         can_delete: { type: boolean, description: The caller may delete this file. Never a security check. }
     EventFileList:
       type: object
-      required: [can_upload, upload_block, used_bytes, quota_bytes, files]
+      required: [can_upload, upload_block, gift_only, used_bytes, quota_bytes, files]
       properties:
         can_upload: { type: boolean, description: "The caller attends, the status allows uploads and money does not stop them (`upload_block` is null). A quota can still refuse." }
         upload_block:
@@ -4805,6 +4916,9 @@ components:
             counts in this event (ADR-0011) while the server enforces entitlements; `can_upload`
             is then false. Null otherwise, always null with enforcement off. It is reported only
             when money is the one thing in the way: a non-attendee or a draft event gets null.
+        gift_only:
+          type: boolean
+          description: The caller may upload only because of the group's gift, so only photos and only within its limits (`groupGift`). False with an own purchase or a grant without limits, and with enforcement off.
         used_bytes: { type: integer, format: int64, description: Stored bytes of all files of this event. }
         quota_bytes: { type: integer, format: int64, description: The event quota (209715200). }
         files:
