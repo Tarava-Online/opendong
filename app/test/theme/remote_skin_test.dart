@@ -164,6 +164,17 @@ void main() {
           );
           expect(kept?.id, 'christmas-2026', reason: '$status');
         }
+        // An endless or huge answer is dropped on the way.
+        final huge = exampleSkin()..['padding'] = 'x' * 100000;
+        final still = await fetch(
+          FakeAdapter((r) => jsonBody(200, {'skin': huge, 'n': 1})),
+          cache: cache,
+        );
+        expect(still?.id, 'christmas-2026');
+        expect(
+          File('${directory.path}/skin.json').lengthSync(),
+          lessThan(10000),
+        );
         final none = await fetch(
           FakeAdapter((r) => jsonBody(200, {'skin': null})),
           cache: cache,

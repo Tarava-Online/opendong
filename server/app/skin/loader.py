@@ -9,6 +9,8 @@ import hashlib
 import io
 import logging
 import re
+import stat
+import threading
 from datetime import date
 from pathlib import Path
 from typing import Annotated, NamedTuple
@@ -154,6 +156,9 @@ class SkinError(Exception):
 
 
 def _read(path: Path, limit: int) -> bytes:
+    # A pipe or a device would hold the reading thread for ever.
+    if not stat.S_ISREG(path.stat().st_mode):
+        raise SkinError(f"{path.name}: not a regular file")
     with path.open("rb") as handle:
         data = handle.read(limit + 1)
     if len(data) > limit:
@@ -168,6 +173,8 @@ def _picture(path: Path) -> Picture:
             # The size is in the header: refuse it before any pixel is decoded.
             if max(image.size) > MAX_IMAGE_SIDE:
                 raise SkinError(f"{path.name}: more than {MAX_IMAGE_SIDE} pixels on a side")
+            if getattr(image, "is_animated", False):
+                raise SkinError(f"{path.name}: animated pictures are not served")
             media_type = Image.MIME[image.format or ""]
             image.verify()
     except SkinError:
@@ -200,6 +207,17 @@ def load_skin(directory: Path) -> Skin | None:
     return Skin(body, picture)
 
 
+def _stamp(entry: Path) -> tuple[str, int, int]:
+    """What shows that a file changed. One broken link must not hide the others."""
+    for follow in (True, False):
+        try:
+            info = entry.stat(follow_symlinks=follow)
+        except OSError:
+            continue
+        return (entry.name, info.st_mtime_ns, info.st_size)
+    return (entry.name, -1, -1)
+
+
 class SkinSource:
     """Reads the directory again only when a file in it changed, so a new season needs no
     restart."""
@@ -208,29 +226,28 @@ class SkinSource:
         self.directory = directory
         self._stamp: tuple = ()
         self._skin: Skin | None = None
+        self._lock = threading.Lock()
 
     def _stamps(self, directory: Path) -> tuple:
         try:
-            return tuple(
-                sorted(
-                    (entry.name, entry.stat().st_mtime_ns, entry.stat().st_size)
-                    for entry in directory.iterdir()
-                )
-            )
+            entries = list(directory.iterdir())
         except OSError:
             return ()
+        return tuple(sorted(_stamp(entry) for entry in entries))
 
     def current(self) -> Skin | None:
         """Blocking file access: call it in a thread."""
         if self.directory is None:
             return None
-        stamp = self._stamps(self.directory)
-        if stamp != self._stamp:
-            try:
-                self._skin = load_skin(self.directory)
-            except SkinError as exc:
-                # Which rule failed; never the file's content.
-                logger.warning("skin not served: %s", str(exc).split("\n")[0])
-                self._skin = None
-            self._stamp = stamp
-        return self._skin
+        # One reader after a change, and an older read can never overwrite a newer one.
+        with self._lock:
+            stamp = self._stamps(self.directory)
+            if stamp != self._stamp:
+                try:
+                    self._skin = load_skin(self.directory)
+                except SkinError as exc:
+                    # Which rule failed; never the file's content.
+                    logger.warning("skin not served: %s", str(exc).split("\n")[0])
+                    self._skin = None
+                self._stamp = stamp
+            return self._skin

@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -97,6 +98,38 @@ def test_a_missing_picture_hides_the_skin_until_it_arrives(tmp_path: Path) -> No
     assert loaded.body["banner"]["image"] == loaded.picture.sha256
     (tmp_path / "skin.json").unlink()
     assert source.current() is None
+
+
+def test_a_broken_link_does_not_freeze_the_skin(tmp_path: Path) -> None:
+    (tmp_path / "stale").symlink_to(tmp_path / "gone")
+    source = SkinSource(write(tmp_path, skin()))
+    assert source.current() is not None
+    (tmp_path / "skin.json").unlink()
+    assert source.current() is None
+
+
+def test_a_pipe_is_refused_without_waiting(tmp_path: Path) -> None:
+    os.mkfifo(tmp_path / "skin.json")
+    with pytest.raises(SkinError):
+        load_skin(tmp_path)
+
+
+def test_an_animated_picture_is_refused(tmp_path: Path) -> None:
+    frames = [Image.new("RGB", (8, 8), colour) for colour in ("red", "blue")]
+    frames[0].save(tmp_path / "banner.png", save_all=True, append_images=frames[1:])
+    data = skin()
+    data["banner"]["image"] = "banner.png"
+    with pytest.raises(SkinError):
+        load_skin(write(tmp_path, data))
+
+
+async def test_the_picture_has_its_own_lower_limit(make_api) -> None:
+    api = await make_api()
+    path = "/v1/skin/banner/" + "0" * 64
+    for _ in range(30):
+        assert (await api.client.get(path)).status_code == 404
+    assert (await api.client.get(path)).status_code == 429
+    assert (await api.client.get("/v1/skin")).status_code == 200
 
 
 async def test_the_api_serves_the_skin_without_signing_in(make_api, tmp_path: Path) -> None:
