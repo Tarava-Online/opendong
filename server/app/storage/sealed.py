@@ -15,11 +15,12 @@ under a data key, because a data key encrypts one object once.
 import base64
 import binascii
 import hashlib
+import hmac
 import json
 import os
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -41,9 +42,13 @@ class MediaKeyError(ValueError):
     """The media keys are malformed. Never carries the value."""
 
 
-def _derive(key: bytes, purpose: bytes) -> AESGCM:
+def _derive_bytes(key: bytes, purpose: bytes) -> bytes:
     derived = HKDF(algorithm=SHA256(), length=_KEY, salt=None, info=b"opendong media " + purpose)
-    return AESGCM(derived.derive(key))
+    return derived.derive(key)
+
+
+def _derive(key: bytes, purpose: bytes) -> AESGCM:
+    return AESGCM(_derive_bytes(key, purpose))
 
 
 @dataclass(frozen=True)
@@ -51,6 +56,7 @@ class _MediaKey:
     id: bytes
     wrap: AESGCM
     url: AESGCM
+    version: bytes = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -76,7 +82,14 @@ class MediaKeys:
             if len(key) != _KEY:
                 raise MediaKeyError("a media key must be 64 hex digits")
             identity = hashlib.sha256(b"opendong media key id" + key).digest()[:_ID]
-            self._keys.append(_MediaKey(identity, _derive(key, b"wrap"), _derive(key, b"url")))
+            self._keys.append(
+                _MediaKey(
+                    identity,
+                    _derive(key, b"wrap"),
+                    _derive(key, b"url"),
+                    _derive_bytes(key, b"version"),
+                )
+            )
         if not self._keys:
             raise MediaKeyError("no media key")
 
@@ -136,6 +149,11 @@ class MediaKeys:
         nonce = os.urandom(_NONCE)
         sealed = self._keys[0].url.encrypt(nonce, json.dumps(payload).encode(), None)
         return base64.urlsafe_b64encode(nonce + sealed).rstrip(b"=").decode()
+
+    def version(self, name: str) -> str:
+        """The same short text for every URL of one object, so that a phone can keep what it has
+        loaded. It opens nothing and does not tell the object key."""
+        return hmac.new(self._keys[0].version, name.encode(), hashlib.sha256).hexdigest()[:32]
 
     def read_token(self, token: str) -> MediaLink | None:
         """None for a token that is malformed, changed, expired or of another server."""

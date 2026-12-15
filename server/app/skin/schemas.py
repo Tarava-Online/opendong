@@ -25,6 +25,7 @@ class SkinBodyOut(BaseModel):
     light: dict[str, str]
     dark: dict[str, str]
     banner: SkinBannerOut
+    cover: str | None
 
 
 class SkinOut(BaseModel):

@@ -6,7 +6,7 @@ from fastapi.concurrency import run_in_threadpool
 
 from app.auth.deps import request_ip
 from app.errors import ApiError
-from app.skin.loader import Skin
+from app.skin.loader import Picture, Skin
 from app.skin.schemas import SkinOut
 
 router = APIRouter(prefix="/v1/skin", tags=["appearance"])
@@ -29,10 +29,21 @@ async def current(request: Request) -> dict:
     return {"skin": skin.body if skin else None}
 
 
+def _answer(picture: Picture | None, sha256: str) -> Response:
+    if picture is None or picture.sha256 != sha256:
+        raise ApiError(404, "not_found")
+    return Response(picture.data, media_type=picture.media_type)
+
+
 @router.get("/banner/{sha256}", operation_id="skinBanner", response_class=Response)
 async def banner(sha256: str, request: Request) -> Response:
     """The picture of the current skin, by its SHA-256; 404 for any other."""
     skin = await _current(request, "skin-picture:ip", PICTURES_PER_IP)
-    if skin is None or skin.picture is None or skin.picture.sha256 != sha256:
-        raise ApiError(404, "not_found")
-    return Response(skin.picture.data, media_type=skin.picture.media_type)
+    return _answer(skin.picture if skin else None, sha256)
+
+
+@router.get("/cover/{sha256}", operation_id="skinCover", response_class=Response)
+async def cover(sha256: str, request: Request) -> Response:
+    """The default cover of the current skin, by its SHA-256; 404 for any other."""
+    skin = await _current(request, "skin-cover:ip", PICTURES_PER_IP)
+    return _answer(skin.cover if skin else None, sha256)

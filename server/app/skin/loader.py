@@ -1,8 +1,9 @@
 """The seasonal skin the operator offers to the apps (DONG-124).
 
-A directory holds ``skin.json`` and, optionally, one banner picture. Both are read together and
-served only when both are valid, so a half-copied season is never shown. The app checks the same
-rules again. The colours that mean credit and debt cannot be set here.
+A directory holds ``skin.json`` and, optionally, a banner picture and a default cover for new
+events. They are read together and served only when all are valid, so a half-copied season is never
+shown. The app checks the same rules again. The colours that mean credit and debt cannot be set
+here.
 """
 
 import hashlib
@@ -101,6 +102,7 @@ class SkinFile(_Strict):
     light: dict[str, Colour]
     dark: dict[str, Colour]
     banner: Banner
+    cover: str | None = None
 
     @model_validator(mode="after")
     def _check(self) -> "SkinFile":
@@ -121,8 +123,9 @@ class SkinFile(_Strict):
                     raise ValueError(f"{name}: not readable: {label}")
         if contrast(self.banner.text, self.banner.background) < MIN_CONTRAST:
             raise ValueError("banner: not readable: text on background")
-        if self.banner.image is not None and not _IMAGE_NAME.fullmatch(self.banner.image):
-            raise ValueError("banner.image: a plain .png or .webp file name")
+        for name, image in (("banner.image", self.banner.image), ("cover", self.cover)):
+            if image is not None and not _IMAGE_NAME.fullmatch(image):
+                raise ValueError(f"{name}: a plain .png or .webp file name")
         return self
 
 
@@ -149,6 +152,7 @@ class Picture(NamedTuple):
 class Skin(NamedTuple):
     body: dict
     picture: Picture | None
+    cover: Picture | None
 
 
 class SkinError(Exception):
@@ -184,6 +188,15 @@ def _picture(path: Path) -> Picture:
     return Picture(hashlib.sha256(data).hexdigest(), media_type, data)
 
 
+def _named_picture(directory: Path, name: str | None) -> Picture | None:
+    if name is None:
+        return None
+    try:
+        return _picture(directory / name)
+    except OSError as exc:
+        raise SkinError(f"{name}: {type(exc).__name__}") from exc
+
+
 def load_skin(directory: Path) -> Skin | None:
     """None when there is no ``skin.json``; raises SkinError when the directory is wrong."""
     try:
@@ -196,15 +209,12 @@ def load_skin(directory: Path) -> Skin | None:
         skin = SkinFile.model_validate_json(raw)
     except ValueError as exc:
         raise SkinError(f"{SKIN_FILE}: {exc}") from exc
-    picture = None
-    if skin.banner.image is not None:
-        try:
-            picture = _picture(directory / skin.banner.image)
-        except OSError as exc:
-            raise SkinError(f"{skin.banner.image}: {type(exc).__name__}") from exc
+    picture = _named_picture(directory, skin.banner.image)
+    cover = _named_picture(directory, skin.cover)
     body = skin.model_dump(mode="json", by_alias=True)
     body["banner"]["image"] = picture.sha256 if picture else None
-    return Skin(body, picture)
+    body["cover"] = cover.sha256 if cover else None
+    return Skin(body, picture, cover)
 
 
 def _stamp(entry: Path) -> tuple[str, int, int]:

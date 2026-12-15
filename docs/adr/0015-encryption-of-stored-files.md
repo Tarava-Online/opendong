@@ -38,7 +38,8 @@ off or put in the place of another. The store sees no file name and no content t
 A presigned URL of the store would give encrypted bytes. The API answers instead with
 `<OPENDONG_PUBLIC_URL>/v1/media/<token>`. The token names one object, its type and its download
 name, is encrypted and authenticated, and lives as long as the presigned URL did (5 minutes). It
-is the permission: the access check happens before it is handed out, and the request carries no
+is the permission, and the query parameter `v` is not: it is an HMAC of the object key, the same in
+every URL of one object, so that the app can keep a picture it has loaded (0.11.1). The access check happens before it is handed out, and the request carries no
 bearer token. The app needs no change, because it loads the URLs it is given. A file is decrypted
 chunk by chunk, so a download holds about half a MiB; at most 200 run at once per process and
 40 per client address, and one that does not move for 30 seconds is broken off together with its connection.
