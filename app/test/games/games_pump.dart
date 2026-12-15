@@ -70,7 +70,15 @@ Future<void> pumpGame(
       ),
     ),
   );
-  await tester.pump();
+  await settleRequests(tester);
+}
+
+/// Lets fake requests of the screen answer: dio and Riverpod use timers, so the
+/// clock must move a little. Not `pumpAndSettle`: countdowns tick forever.
+Future<void> settleRequests(WidgetTester tester) async {
+  for (var i = 0; i < 5; i++) {
+    await tester.pump(const Duration(milliseconds: 1));
+  }
 }
 
 /// Scrolls the page of a game down until [finder] is visible, then taps it.
