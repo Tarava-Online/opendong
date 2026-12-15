@@ -128,12 +128,17 @@ state when nothing is over. Actions are not allowed to depend on anything outsid
 `PackItem` is `{id, text, level, difficulty, category, kind}`. `kind` is a string or null. A player below
 the band `adult` only gets items of the level `family`. Items do not repeat in a room until the pool is
 empty. When no item of a preferred difficulty is left, the next one in the list counts; after that any
-item that the level rule allows.
+item that the level rule allows. The level rule looks at the player whose turn it is: a child in the
+room does not lower the level of the turns of the others.
 
 Registry: `server/app/games/registry.py` has `ENGINES: dict[str, Engine]`. Packs:
 `server/app/games/packs/<game>.json` as `{"pack": "<game>", "version": 1, "items": [...]}`.
 
 ## 4. Games
+
+`mine` in `vote` and `ratings` is an object `{player_id: bool}` with the votes that the players of this
+phone have already cast. The actions `next` (truth_dare), `confirm` and `finish` belong to the host: the
+service checks that, the engine does not know the host.
 
 `secret` in a view is `{"player_id", "text", "category"}` and is only sent to the phone that controls that
 player. The phone covers it until the player taps.
@@ -177,7 +182,7 @@ mine}}`. The card is public. `passes_left` is that of the current player (2 at t
 | `finished` | | |
 
 `done` starts the vote; half or more `agree`, or no vote at all, gives 1 point. `pass` costs one pass; with
-none left it costs 1 point (not below 0, never for nokhodi). With 2 players the other one votes alone. The
+none left it costs 1 point (not below 0, never for nokhodi). It ends the turn. With 2 players the other one votes alone. The
 host may send `next` in any phase when the current player is gone or sleeps.
 
 ### 4.3 esm_famil (forms, 2 to 20 players, family)
@@ -208,7 +213,7 @@ same answer as someone else gives 5. `confirm` adds the points and starts the ne
 
 Options: `mode`: `chore`, `qahvechi`, `dice` or `wheel`. The weights are always shown.
 
-View: `{phase, mode, card: {id, text} | null, weights: [{player_id, weight}], picked_id, face, sips, ratings: {yes, no,
+View: `{phase, mode, card: {id, text} | null, weights: [{player_id, weight}], picked_id, face, face_weights, sips, ratings: {yes, no,
 mine}, history: [{player_id, text, face}]}`. `history` has the last 10.
 
 | Phase | Actions |
@@ -221,8 +226,8 @@ mine}, history: [{player_id, text, face}]}`. `history` has the last 10.
 - `qahvechi`: picks who serves this round, same weights. The others rate with `rate`; one point per
   `agree`. The last one picked is never picked again at once.
 - `dice`: the picked player is next in order. Faces 1 to 6 have the weights 34, 27, 19, 12, 5, 3. Faces 1 to 4 show
-  `sips` with that number; 5 means "you choose someone" and 6 means "everyone", both with `sips` null. The drink
-  is whatever is in the glass; the app never names one.
+  `sips` with that number; 5 means "you choose someone" and 6 means "everyone", both with `sips` null. `face_weights` is the
+  list of the six weights, null in the other modes. The drink is whatever is in the glass; the app never names one.
 - `wheel`: one fair pick among all players.
 
 There is no deadline. It ends when the host sends `finish`.
