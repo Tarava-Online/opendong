@@ -144,7 +144,10 @@ async def insert(s: AsyncSession, room: Room) -> None:
 
 
 async def update(s: AsyncSession, room: Room) -> None:
-    await s.execute(_UPDATE, _params(room))
+    params = _params(room)
+    for name in ("g", "game", "level"):  # the group, the game and the level never change
+        del params[name]
+    await s.execute(_UPDATE, params)
 
 
 async def delete(s: AsyncSession, room_id: uuid.UUID) -> None:

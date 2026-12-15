@@ -44,10 +44,10 @@ class Waiter:
         self.event = asyncio.Event()
         self.displaced = False
 
-    async def wait(self, timeout: float) -> None:
-        """Returns when the event is set or after ``timeout`` seconds."""
+    async def wait(self, seconds: float) -> None:
+        """Returns when the event is set or after ``seconds``."""
         with contextlib.suppress(TimeoutError):
-            async with asyncio.timeout(max(0.0, timeout)):
+            async with asyncio.timeout(max(0.0, seconds)):
                 await self.event.wait()
 
 
@@ -72,7 +72,7 @@ class RoomHub:
         self._live = False
         self._armed = False
         self._stopping = False
-        self._ready = asyncio.Event()
+        self._tried = asyncio.Event()  # the first attempt to subscribe is over, well or not
         self._task: asyncio.Task[None] | None = None
         self._probe: Any = None
 
@@ -87,8 +87,8 @@ class RoomHub:
         self._stopping = False
         self._task = asyncio.create_task(self._run(), name="games-hub")
         with contextlib.suppress(TimeoutError):
-            async with asyncio.timeout(REDIS_TIMEOUT_SECONDS):
-                await self._ready.wait()
+            async with asyncio.timeout(REDIS_TIMEOUT_SECONDS + 1):
+                await self._tried.wait()
 
     async def stop(self) -> None:
         """Ends the subscriber and answers every waiting request."""
@@ -168,7 +168,7 @@ class RoomHub:
                     await pubsub.psubscribe(PATTERN)
                 self._armed = True
                 self._live = True
-                self._ready.set()
+                self._tried.set()
                 while True:
                     async with asyncio.timeout(REDIS_TIMEOUT_SECONDS + 1):
                         message = await pubsub.get_message(
@@ -185,6 +185,7 @@ class RoomHub:
             finally:
                 self._live = False
                 self._armed = False
+                self._tried.set()
                 self._wake_all()  # the waiting requests find out that nobody can wake them
                 if pubsub is not None:
                     with contextlib.suppress(Exception):
