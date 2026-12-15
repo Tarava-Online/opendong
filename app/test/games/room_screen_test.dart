@@ -174,7 +174,7 @@ void main() {
     // The loop tries again after half a second and the strip goes.
     await tester.pump(const Duration(milliseconds: 500));
     repo.polls[2].answer(_room(rev: 2));
-    await tester.pump();
+    await settleRequests(tester);
     expect(find.byKey(const Key('room-offline')), findsNothing);
     await _unmount(tester);
   });
