@@ -7,7 +7,7 @@
     {"id": "ch-0003", "text": "کیسه‌ی زباله را ببند و کنار در بگذار.", "level": "family", "difficulty": 1, "category": "chore", "kind": null},
     {"id": "ch-0004", "text": "یک آهنگ شاد برای همه پخش کن.", "level": "family", "difficulty": 1, "category": "chore", "kind": null},
     {"id": "ch-0005", "text": "از همه یک عکس گروهی بگیر.", "level": "family", "difficulty": 1, "category": "chore", "kind": null},
-    {"id": "ch-0006", "text": "دنگ امروز را در برنامه ببند و نتیجه را بلند اعلام کن.", "level": "family", "difficulty": 1, "category": "chore", "kind": null},
+    {"id": "ch-0006", "text": "دونگ امروز را در برنامه ببند و نتیجه را بلند اعلام کن.", "level": "family", "difficulty": 1, "category": "chore", "kind": null},
     {"id": "ch-0007", "text": "برای برگشت، تاکسی اینترنتی سفارش بده.", "level": "family", "difficulty": 1, "category": "chore", "kind": null},
     {"id": "ch-0008", "text": "سفره را پهن کن.", "level": "family", "difficulty": 1, "category": "chore", "kind": null},
     {"id": "ch-0009", "text": "سفره را جمع کن.", "level": "family", "difficulty": 1, "category": "chore", "kind": null},
@@ -69,7 +69,7 @@
     {"id": "ch-0065", "text": "سطل زباله‌ی کوچک را کنار میز بگذار.", "level": "family", "difficulty": 1, "category": "chore", "kind": null},
     {"id": "ch-0066", "text": "صندلی‌ها را برای بازی دایره‌ای بچین.", "level": "family", "difficulty": 1, "category": "chore", "kind": null},
     {"id": "ch-0067", "text": "برای هر کس یک لیوان بگذار و اسمش را رویش بنویس.", "level": "family", "difficulty": 1, "category": "chore", "kind": null},
-    {"id": "ch-0068", "text": "یک دور اتاق را بگرد و چیزهای جاماندگان را پیدا کن.", "level": "family", "difficulty": 1, "category": "chore", "kind": null},
+    {"id": "ch-0068", "text": "یک دور اتاق را بگرد و چیزهای جامانده را پیدا کن.", "level": "family", "difficulty": 1, "category": "chore", "kind": null},
     {"id": "ch-0069", "text": "به گلدان‌ها آب بده.", "level": "family", "difficulty": 1, "category": "chore", "kind": null},
     {"id": "ch-0070", "text": "بشقاب‌های تمیز را در قفسه بچین.", "level": "family", "difficulty": 1, "category": "chore", "kind": null}
   ]
