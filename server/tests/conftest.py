@@ -78,6 +78,9 @@ async def _setup_roles(admin_url: str, owner_pw: str, app_pw: str) -> None:
 
 
 RESET_STATEMENTS = [
+    # 0025_games.
+    "DROP TABLE IF EXISTS game_rooms CASCADE",
+    "DROP FUNCTION IF EXISTS games_allowed()",
     # 0024_gift_codes.
     "DROP TABLE IF EXISTS gift_redemptions, gift_codes CASCADE",
     "DROP FUNCTION IF EXISTS gift_redeem(text)",

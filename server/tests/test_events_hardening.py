@@ -1047,8 +1047,8 @@ async def test_every_function_searches_the_temporary_schema_last(db_env: DbEnv) 
     # for the app, media_gate_reason as its helper); 0023 adds 4 definer functions for the app
     # and 2 invoker trigger functions (event_files_guard, event_files_queue_object); 0024 adds 5
     # definer functions (gift_redeem, gift_state and media_gift_room for the app,
-    # media_unlimited and media_gift_grant as helpers).
-    assert len(rows) == 97 + 28 + 13 + 8 + 1 + 2 + 6 + 5
+    # media_unlimited and media_gift_grant as helpers); 0025 adds 1 (games_allowed, for the app).
+    assert len(rows) == 97 + 28 + 13 + 8 + 1 + 2 + 6 + 5 + 1
 
 
 async def test_a_temporary_type_runs_no_code_as_the_owner(

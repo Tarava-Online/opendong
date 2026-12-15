@@ -695,7 +695,7 @@ async def test_the_downgrade_refuses_while_a_file_exists(db_env: DbEnv, world: W
     assert await asyncio.to_thread(_schema, db_env.admin_url) == schema
     assert await file_keys(db_env) == keys
     assert await admin_query(db_env.admin_url, "SELECT version_num FROM alembic_version") == [
-        ("0024_gift_codes",)
+        ("0025_games",)
     ]
 
 
