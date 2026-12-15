@@ -59,6 +59,7 @@ Future<FakeGamesRepository> _open(WidgetTester tester) async {
 /// Unmounts the screen so that its timers are cancelled.
 Future<void> _unmount(WidgetTester tester) async {
   await tester.pumpWidget(const SizedBox());
+  await settleRequests(tester);
 }
 
 void main() {
