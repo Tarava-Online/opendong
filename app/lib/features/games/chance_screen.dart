@@ -9,10 +9,6 @@ import '../profile/profile_widgets.dart';
 import 'game_widgets.dart';
 import 'games_text.dart';
 
-/// The chance of each dice face in percent (contract section 4.4). Shown
-/// only; the server draws.
-const _diceOdds = [34, 27, 19, 12, 5, 3];
-
 /// All phases of the draw game (contract section 4.4). The result is always
 /// the one of the server: the roll animation only runs through the names or
 /// faces in order and then shows what the server picked.
@@ -81,14 +77,17 @@ class ChanceScreen extends StatelessWidget {
     final l10n = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     final roller = _adult;
+    final faces = view.faceWeights ?? const <int>[];
+    final total = faces.fold<int>(0, (sum, w) => sum + w);
     final odds = [
-      for (var i = 0; i < _diceOdds.length; i++)
-        '${digits(i + 1)}=${digits(_diceOdds[i])}٪',
+      if (total > 0)
+        for (var i = 0; i < faces.length; i++)
+          '${digits(i + 1)}=${digits((faces[i] * 100 / total).round())}٪',
     ].join('  ');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (view.mode == ChanceView.dice)
+        if (odds.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: Text(
@@ -112,11 +111,9 @@ class ChanceScreen extends StatelessWidget {
 
   Widget _result(BuildContext context, ChanceView view) {
     final l10n = AppLocalizations.of(context);
-    final scheme = Theme.of(context).colorScheme;
     final picked = room.player(view.pickedId);
     final name = picked?.name ?? '';
     final next = _adult;
-    final voter = firstMine(room, (p) => p.id != view.pickedId);
 
     Widget headline(String text) => Text(
       text,
@@ -166,51 +163,26 @@ class ChanceScreen extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         BigPanel(child: Column(children: body)),
-        if (view.mode == ChanceView.qahvechi && voter != null) ...[
-          if (view.ratings.mine == null) ...[
-            Text(
-              l10n.gamesChRate,
-              textAlign: TextAlign.center,
-              style: AppTypography.titleMd,
-            ),
-            BigButton(
-              key: const Key('ch-rate-yes'),
-              label: l10n.gamesChRateGood,
-              onPressed: () => sendAction(
-                context,
-                controller,
-                voter.id,
-                'rate',
-                data: {'agree': true},
-              ),
-            ),
-            BigButton(
-              key: const Key('ch-rate-no'),
-              label: l10n.gamesChRateBad,
-              kind: BigButtonKind.tonal,
-              onPressed: () => sendAction(
-                context,
-                controller,
-                voter.id,
-                'rate',
-                data: {'agree': false},
-              ),
-            ),
-          ] else
-            Text(
-              l10n.gamesVoted,
-              key: const Key('ch-rated'),
-              textAlign: TextAlign.center,
-              style: AppTypography.bodyMd.copyWith(color: scheme.primary),
-            ),
-          Text(
-            l10n.gamesVoteCount(view.ratings.yes, view.ratings.no),
-            textAlign: TextAlign.center,
-            style: AppTypography.bodySm.copyWith(
-              color: scheme.onSurfaceVariant,
+        if (view.mode == ChanceView.qahvechi &&
+            room.mine.any((p) => p.id != view.pickedId))
+          VotePanel(
+            question: l10n.gamesChRate,
+            room: room,
+            vote: view.ratings,
+            eligible: (p) => p.id != view.pickedId,
+            yesLabel: l10n.gamesChRateGood,
+            noLabel: l10n.gamesChRateBad,
+            yesKey: const Key('ch-rate-yes'),
+            noKey: const Key('ch-rate-no'),
+            doneKey: const Key('ch-rated'),
+            onVote: (playerId, agree) => sendAction(
+              context,
+              controller,
+              playerId,
+              'rate',
+              data: {'agree': agree},
             ),
           ),
-        ],
         if (next != null)
           BigButton(
             key: const Key('ch-next'),

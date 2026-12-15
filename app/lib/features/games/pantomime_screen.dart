@@ -226,10 +226,10 @@ class PantomimeScreen extends StatelessWidget {
           label: l10n.gamesPtObject,
           kind: BigButtonKind.outlined,
           onPressed: () =>
-              sendAction(context, controller, objector!.id, 'object'),
+              sendAction(context, controller, objector.id, 'object'),
         ),
         Text(
-          l10n.gamesPtObjectionsLeft(view.objectionsLeft[losing!]),
+          l10n.gamesPtObjectionsLeft(view.objectionsLeft[losing]),
           textAlign: TextAlign.center,
           style: AppTypography.bodySm.copyWith(color: scheme.onSurfaceVariant),
         ),
@@ -239,18 +239,18 @@ class PantomimeScreen extends StatelessWidget {
 
   List<Widget> _vote(BuildContext context, PantomimeView view) {
     final l10n = AppLocalizations.of(context);
-    final voter = firstMine(room, (p) => p.id != view.actorId);
     return [
       Countdown(controller: controller, deadline: room.deadline, size: 40),
       _lastCard(context, view),
       VotePanel(
         question: l10n.gamesPtVoteQuestion,
+        room: room,
         vote: view.vote,
-        canVote: voter != null,
-        onVote: (agree) => sendAction(
+        eligible: (p) => p.id != view.actorId,
+        onVote: (playerId, agree) => sendAction(
           context,
           controller,
-          voter!.id,
+          playerId,
           'vote',
           data: {'agree': agree},
         ),

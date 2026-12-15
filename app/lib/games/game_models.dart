@@ -183,18 +183,21 @@ class VoteInfo {
       yes: _int(json['yes']),
       no: _int(json['no']),
       voters: voters is List ? voters.length : _int(voters),
-      mine: json['mine'] is bool ? json['mine']! as bool : null,
+      mine: {
+        for (final e in _map(json['mine']).entries)
+          if (e.value is bool) e.key: e.value! as bool,
+      },
     );
   }
 
-  static const empty = VoteInfo(yes: 0, no: 0, voters: 0, mine: null);
+  static const empty = VoteInfo(yes: 0, no: 0, voters: 0, mine: {});
 
   final int yes;
   final int no;
   final int voters;
 
-  /// What this phone voted; null while it has not.
-  final bool? mine;
+  /// The votes already cast by the players of this phone, by player id.
+  final Map<String, bool> mine;
 }
 
 /// `secret` of the pantomime view.
@@ -510,6 +513,7 @@ class ChanceView extends GameView {
     required this.weights,
     required this.pickedId,
     required this.face,
+    required this.faceWeights,
     required this.sips,
     required this.ratings,
     required this.history,
@@ -517,7 +521,11 @@ class ChanceView extends GameView {
 
   factory ChanceView.fromJson(Map<String, Object?> json) {
     final card = json['card'];
+    final faces = _list(json['face_weights']);
     return ChanceView(
+      faceWeights: faces.length == 6 && faces.every((w) => w is int)
+          ? faces.cast<int>()
+          : null,
       phase: _str(json['phase']) ?? '',
       mode: _str(json['mode']) ?? '',
       cardText: card is Map ? _str(card['text']) : null,
@@ -558,6 +566,9 @@ class ChanceView extends GameView {
   final List<ChanceWeight> weights;
   final String? pickedId;
   final int? face;
+
+  /// The weights of the six dice faces; null in the other modes.
+  final List<int>? faceWeights;
 
   /// 1 to 4 for the dice faces of the same number, else null.
   final int? sips;

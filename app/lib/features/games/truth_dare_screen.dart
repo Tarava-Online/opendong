@@ -113,17 +113,17 @@ class TruthDareScreen extends StatelessWidget {
           ],
         ];
       case TruthDareView.voting:
-        final voter = firstMine(room, (p) => p.id != view.playerId);
         return [
           _card(context, view),
           VotePanel(
             question: l10n.gamesTdVoteQuestion,
+            room: room,
             vote: view.vote,
-            canVote: voter != null,
-            onVote: (agree) => sendAction(
+            eligible: (p) => p.id != view.playerId,
+            onVote: (playerId, agree) => sendAction(
               context,
               controller,
-              voter!.id,
+              playerId,
               'vote',
               data: {'agree': agree},
             ),

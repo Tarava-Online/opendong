@@ -12,6 +12,7 @@ Map<String, Object?> _view(
   Map<String, Object?>? card,
   String? picked,
   int? face,
+  List<int>? faceWeights,
   int? sips,
   Map<String, Object?>? ratings,
   List<Map<String, Object?>> history = const [],
@@ -26,15 +27,21 @@ Map<String, Object?> _view(
   ],
   'picked_id': picked,
   'face': face,
+  'face_weights': faceWeights,
   'sips': sips,
-  'ratings': ratings ?? {'yes': 0, 'no': 0, 'mine': null},
+  'ratings': ratings ?? {'yes': 0, 'no': 0, 'mine': <String, Object?>{}},
   'history': history,
 };
 
-Room _room(Map<String, Object?> view, {List<String> mine = const ['p1']}) =>
+Room _room(
+  Map<String, Object?> view, {
+  List<String> mine = const ['p1'],
+  bool host = true,
+}) =>
     parseRoom(
       roomJson(
         game: 'chance',
+        isHost: host,
         mine: mine,
         view: view,
         players: [
@@ -82,9 +89,23 @@ void main() {
   });
 
   testWidgets('ready: dice show the chance of each face', (tester) async {
+    // Not the weights of the contract: they must come from the view.
+    await _pump(
+      tester,
+      _room(
+        _view('ready', mode: 'dice', faceWeights: [40, 25, 15, 10, 6, 4]),
+      ),
+    );
+    final odds = textOf(tester, const Key('ch-dice-odds'));
+    expect(odds, contains('۱=۴۰٪'));
+    expect(odds, contains('۶=۴٪'));
+  });
+
+  testWidgets('ready: no chances of the faces without face_weights', (
+    tester,
+  ) async {
     await _pump(tester, _room(_view('ready', mode: 'dice')));
-    expect(find.byKey(const Key('ch-dice-odds')), findsOneWidget);
-    expect(textOf(tester, const Key('ch-dice-odds')), contains('۳۴'));
+    expect(find.byKey(const Key('ch-dice-odds')), findsNothing);
   });
 
   testWidgets('the roll runs through the list, then shows the server pick', (
@@ -212,13 +233,52 @@ void main() {
           'shown',
           mode: 'qahvechi',
           picked: 'p2',
-          ratings: {'yes': 1, 'no': 0, 'mine': true},
+          ratings: {
+            'yes': 1,
+            'no': 0,
+            'mine': {'p1': true},
+          },
         ),
       ),
     );
     await tester.pump(const Duration(seconds: 2));
     expect(find.byKey(const Key('ch-rate-yes')), findsNothing);
     expect(find.byKey(const Key('ch-rated')), findsOneWidget);
+  });
+
+  testWidgets('shown qahvechi: two players on one phone rate in turn', (
+    tester,
+  ) async {
+    Future<GameRig> show(Map<String, bool> cast) => _pump(
+      tester,
+      _room(
+        _view(
+          'shown',
+          mode: 'qahvechi',
+          picked: 'p2',
+          ratings: {'yes': cast.length, 'no': 0, 'mine': cast},
+        ),
+        mine: ['p1', 'p2', 'p3'],
+      ),
+    );
+    var rig = await show({});
+    expect(textOf(tester, const Key('vote-player')), 'علی');
+    await tapKey(tester, const Key('ch-rate-yes'));
+    expect(rig.lastAction.playerId, 'p1');
+    rig = await show({'p1': true});
+    expect(textOf(tester, const Key('vote-player')), 'نیکا');
+    await tapKey(tester, const Key('ch-rate-yes'));
+    expect(rig.lastAction.playerId, 'p3');
+    await show({'p1': true, 'p3': true});
+    expect(find.byKey(const Key('ch-rated')), findsOneWidget);
+  });
+
+  testWidgets('a phone that is not the host has next but no finish', (
+    tester,
+  ) async {
+    await _pump(tester, _room(_view('shown', picked: 'p2'), host: false));
+    expect(find.byKey(const Key('ch-next')), findsOneWidget);
+    expect(find.byKey(const Key('ch-finish')), findsNothing);
   });
 
   testWidgets('the host can end the game after a confirmation', (
@@ -263,7 +323,9 @@ void main() {
   testWidgets('dark theme at scale 1.3 does not overflow', (tester) async {
     await _pump(
       tester,
-      _room(_view('ready', mode: 'dice')),
+      _room(
+        _view('ready', mode: 'dice', faceWeights: [34, 27, 19, 12, 5, 3]),
+      ),
       brightness: Brightness.dark,
     );
     await _pump(

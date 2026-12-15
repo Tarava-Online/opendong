@@ -32,7 +32,7 @@ Map<String, Object?> _view(
   'word': word,
   'objection': objection ? {'team': 1} : null,
   'objections_left': [1, 1],
-  'vote': vote ?? {'yes': 0, 'no': 0, 'voters': 3, 'mine': null},
+  'vote': vote ?? {'yes': 0, 'no': 0, 'voters': 3, 'mine': <String, Object?>{}},
   'last': last,
 };
 
@@ -282,12 +282,53 @@ void main() {
         _view(
           'vote',
           last: last,
-          vote: {'yes': 1, 'no': 0, 'voters': 3, 'mine': true},
+          vote: {
+            'yes': 1,
+            'no': 0,
+            'voters': 3,
+            'mine': {'p2': true},
+          },
         ),
         mine: ['p2'],
       ),
     );
     expect(find.byKey(const Key('vote-yes')), findsNothing);
+    expect(find.byKey(const Key('vote-done')), findsOneWidget);
+  });
+
+  testWidgets('vote: two players on one phone vote one after the other', (
+    tester,
+  ) async {
+    final last = {'team': 0, 'actor_id': 'p1', 'outcome': 'foul'};
+    Future<GameRig> show(Map<String, bool> cast) => _pump(
+      tester,
+      _room(
+        _view(
+          'vote',
+          last: last,
+          vote: {'yes': cast.length, 'no': 0, 'voters': 3, 'mine': cast},
+        ),
+        // The actor is on this phone too and is skipped.
+        mine: ['p1', 'p2', 'p4'],
+      ),
+    );
+
+    var rig = await show({});
+    expect(textOf(tester, const Key('vote-player')), 'رضا');
+    expect(find.byKey(const Key('vote-done')), findsNothing);
+    await tapKey(tester, const Key('vote-yes'));
+    expect(rig.lastAction.playerId, 'p2');
+
+    rig = await show({'p2': true});
+    expect(textOf(tester, const Key('vote-player')), 'نیکا');
+    expect(find.byKey(const Key('vote-done')), findsNothing);
+    await tapKey(tester, const Key('vote-no'));
+    expect(rig.lastAction.playerId, 'p4');
+    expect(rig.lastAction.data, {'agree': false});
+
+    await show({'p2': true, 'p4': false});
+    expect(find.byKey(const Key('vote-yes')), findsNothing);
+    expect(find.byKey(const Key('vote-player')), findsNothing);
     expect(find.byKey(const Key('vote-done')), findsOneWidget);
   });
 

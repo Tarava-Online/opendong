@@ -80,7 +80,12 @@ void main() {
           'word': null,
           'objection': null,
           'objections_left': [1, 0],
-          'vote': {'yes': 1, 'no': 2, 'voters': 5, 'mine': true},
+          'vote': {
+            'yes': 1,
+            'no': 2,
+            'voters': 5,
+            'mine': {'p2': true, 'p3': false},
+          },
           'last': {
             'team': 0,
             'actor_id': 'p2',
@@ -99,7 +104,7 @@ void main() {
     expect(v.objection, isFalse);
     expect(v.objectionsLeft, [1, 0]);
     expect(v.vote.voters, 5);
-    expect(v.vote.mine, isTrue);
+    expect(v.vote.mine, {'p2': true, 'p3': false});
     expect(v.last!.outcome, 'foul');
   });
 
@@ -127,7 +132,7 @@ void main() {
     expect(v.card!.kind, 'truth');
     expect(v.cardsLeft, 12);
     expect(v.passesLeft, 1);
-    expect(v.vote.mine, isNull);
+    expect(v.vote.mine, isEmpty);
   });
 
   test('esm_famil view with a sheet', () {
@@ -195,8 +200,13 @@ void main() {
           ],
           'picked_id': 'p2',
           'face': 3,
+          'face_weights': [34, 27, 19, 12, 5, 3],
           'sips': 3,
-          'ratings': {'yes': 1, 'no': 0, 'mine': false},
+          'ratings': {
+            'yes': 1,
+            'no': 0,
+            'mine': {'p1': false},
+          },
           'history': [
             {'player_id': 'p1', 'text': null, 'face': 5},
           ],
@@ -210,7 +220,8 @@ void main() {
     expect(v.face, 3);
     expect(v.sips, 3);
     expect(v.ratings.yes, 1);
-    expect(v.ratings.mine, isFalse);
+    expect(v.ratings.mine, {'p1': false});
+    expect(v.faceWeights, [34, 27, 19, 12, 5, 3]);
     expect(v.history.single.face, 5);
   });
 

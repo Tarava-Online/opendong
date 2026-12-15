@@ -18,7 +18,7 @@ Map<String, Object?> _view(
   'card': card,
   'cards_left': 14,
   'passes_left': passes,
-  'vote': vote ?? {'yes': 0, 'no': 0, 'voters': 2, 'mine': null},
+  'vote': vote ?? {'yes': 0, 'no': 0, 'voters': 2, 'mine': <String, Object?>{}},
 };
 
 const _card = {'id': 'c1', 'kind': 'truth', 'text': 'بزرگ‌ترین ترست چیست؟'};
@@ -117,6 +117,29 @@ void main() {
     expect(rig.lastAction.data, {'agree': true});
     await _pump(tester, _room(_view('vote', card: _card)));
     expect(find.byKey(const Key('vote-yes')), findsNothing);
+  });
+
+  testWidgets('vote: two players on one phone vote one after the other', (
+    tester,
+  ) async {
+    Room room(Map<String, bool> cast) => _room(
+      _view(
+        'vote',
+        card: _card,
+        vote: {'yes': cast.length, 'no': 0, 'voters': 2, 'mine': cast},
+      ),
+      mine: ['p2', 'p3'],
+    );
+    var rig = await _pump(tester, room({}));
+    expect(textOf(tester, const Key('vote-player')), 'رضا');
+    await tapKey(tester, const Key('vote-yes'));
+    expect(rig.lastAction.playerId, 'p2');
+    rig = await _pump(tester, room({'p2': true}));
+    expect(textOf(tester, const Key('vote-player')), 'نیکا');
+    await tapKey(tester, const Key('vote-yes'));
+    expect(rig.lastAction.playerId, 'p3');
+    await _pump(tester, room({'p2': true, 'p3': true}));
+    expect(find.byKey(const Key('vote-done')), findsOneWidget);
   });
 
   testWidgets('the host can skip a player who is gone', (tester) async {

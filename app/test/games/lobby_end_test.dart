@@ -231,7 +231,7 @@ void main() {
       'team': null,
       'actor_id': null,
       'team_scores': scores,
-      'vote': {'yes': 0, 'no': 0, 'voters': 0, 'mine': null},
+      'vote': {'yes': 0, 'no': 0, 'voters': 0, 'mine': <String, Object?>{}},
     };
 
     Future<(GameRig, List<int>)> pumpEnd(

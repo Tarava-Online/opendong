@@ -70,8 +70,8 @@ class BigButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final style = ButtonStyle(
-      minimumSize: const WidgetStatePropertyAll(Size.fromHeight(56)),
+    const style = ButtonStyle(
+      minimumSize: WidgetStatePropertyAll(Size.fromHeight(56)),
     );
     final text = Text(label, textAlign: TextAlign.center);
     Widget button;
@@ -269,28 +269,45 @@ class TeamScores extends StatelessWidget {
   }
 }
 
-/// A yes/no vote: the question, the buttons while this phone may vote, and
-/// the tally.
+/// A yes/no vote: the question, the buttons and the tally. The eligible
+/// players of this phone vote one after the other; the buttons are for the
+/// first one who has no vote yet.
 class VotePanel extends StatelessWidget {
   const VotePanel({
     required this.question,
+    required this.room,
     required this.vote,
-    required this.canVote,
+    required this.eligible,
     required this.onVote,
+    this.yesLabel,
+    this.noLabel,
+    this.yesKey = const Key('vote-yes'),
+    this.noKey = const Key('vote-no'),
+    this.doneKey = const Key('vote-done'),
     super.key,
   });
 
   final String question;
+  final Room room;
   final VoteInfo vote;
-  final bool canVote;
-  final void Function(bool agree) onVote;
+  final bool Function(RoomPlayer) eligible;
+  final void Function(String playerId, bool agree) onVote;
+  final String? yesLabel;
+  final String? noLabel;
+  final Key yesKey;
+  final Key noKey;
+  final Key doneKey;
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     final tokens = Theme.of(context).extension<AppTokens>()!;
-    final voted = vote.mine != null;
+    final voters = room.mine.where(eligible).toList();
+    final next = firstMine(
+      room,
+      (p) => eligible(p) && !vote.mine.containsKey(p.id),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -300,22 +317,29 @@ class VotePanel extends StatelessWidget {
           style: AppTypography.headlineMd,
         ),
         SizedBox(height: tokens.spaceMd),
-        if (canVote && !voted) ...[
+        if (next != null) ...[
+          if (room.mine.length > 1)
+            Text(
+              next.name,
+              key: const Key('vote-player'),
+              textAlign: TextAlign.center,
+              style: AppTypography.titleMd,
+            ),
           BigButton(
-            key: const Key('vote-yes'),
-            label: l10n.gamesVoteYes,
-            onPressed: () => onVote(true),
+            key: yesKey,
+            label: yesLabel ?? l10n.gamesVoteYes,
+            onPressed: () => onVote(next.id, true),
           ),
           BigButton(
-            key: const Key('vote-no'),
-            label: l10n.gamesVoteNo,
+            key: noKey,
+            label: noLabel ?? l10n.gamesVoteNo,
             kind: BigButtonKind.tonal,
-            onPressed: () => onVote(false),
+            onPressed: () => onVote(next.id, false),
           ),
-        ] else if (voted)
+        ] else if (voters.isNotEmpty)
           Text(
             l10n.gamesVoted,
-            key: const Key('vote-done'),
+            key: doneKey,
             textAlign: TextAlign.center,
             style: AppTypography.bodyMd.copyWith(color: scheme.primary),
           ),
