@@ -61,9 +61,8 @@ class PictureCache {
     return key == null ? NetworkImage(url) : KeptPicture(this, key, url);
   }
 
-  Future<File> _file(String key) async => File(
-    '${(await _directory()).path}/${sha256.convert(utf8.encode(key))}',
-  );
+  Future<File> _file(String key) async =>
+      File('${(await _directory()).path}/${sha256.convert(utf8.encode(key))}');
 
   /// The picture from the phone, else from [url].
   Future<Uint8List> load(String key, String url) =>
@@ -186,9 +185,7 @@ class KeptPicture extends ImageProvider<KeptPicture> {
     } catch (_) {
       // Damaged on the phone, or a new URL is needed: the next try starts over.
       await cache.drop(pictureKey);
-      scheduleMicrotask(
-        () => PaintingBinding.instance.imageCache.evict(this),
-      );
+      scheduleMicrotask(() => PaintingBinding.instance.imageCache.evict(this));
       rethrow;
     }
   }

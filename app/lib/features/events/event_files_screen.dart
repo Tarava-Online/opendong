@@ -34,9 +34,7 @@ String fileSizeText(AppLocalizations l10n, int bytes) {
   }
 
   if (bytes < 1024 * 1024) {
-    return l10n.sizeKilobytes(
-      localDigits(l10n, '${(bytes / 1024).ceil()}'),
-    );
+    return l10n.sizeKilobytes(localDigits(l10n, '${(bytes / 1024).ceil()}'));
   }
   return l10n.sizeMegabytes(number(bytes / (1024 * 1024)));
 }
@@ -267,35 +265,37 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
       isScrollControlled: true,
       useRootNavigator: true,
       builder: (context) => SafeArea(
-        child: SingleChildScrollView(child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              key: const Key('pick-photos'),
-              leading: const Icon(AppIcons.gallery),
-              title: Text(l10n.filesPickPhotos),
-              onTap: () => Navigator.of(context).pop(true),
-            ),
-            ListTile(
-              key: const Key('pick-documents'),
-              leading: const Icon(AppIcons.file),
-              title: Text(l10n.filesPickDocuments),
-              onTap: () => Navigator.of(context).pop(false),
-            ),
-            const Divider(height: 1),
-            StatefulBuilder(
-              builder: (context, setSheetState) => SwitchListTile(
-                key: const Key('remove-location'),
-                secondary: const Icon(AppIcons.locationOff),
-                title: Text(l10n.filesRemoveLocation),
-                subtitle: Text(l10n.filesRemoveLocationNote),
-                value: _removeLocation,
-                onChanged: (value) =>
-                    setSheetState(() => _removeLocation = value),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                key: const Key('pick-photos'),
+                leading: const Icon(AppIcons.gallery),
+                title: Text(l10n.filesPickPhotos),
+                onTap: () => Navigator.of(context).pop(true),
               ),
-            ),
-          ],
-        )),
+              ListTile(
+                key: const Key('pick-documents'),
+                leading: const Icon(AppIcons.file),
+                title: Text(l10n.filesPickDocuments),
+                onTap: () => Navigator.of(context).pop(false),
+              ),
+              const Divider(height: 1),
+              StatefulBuilder(
+                builder: (context, setSheetState) => SwitchListTile(
+                  key: const Key('remove-location'),
+                  secondary: const Icon(AppIcons.locationOff),
+                  title: Text(l10n.filesRemoveLocation),
+                  subtitle: Text(l10n.filesRemoveLocationNote),
+                  value: _removeLocation,
+                  onChanged: (value) =>
+                      setSheetState(() => _removeLocation = value),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
     if (photos != null && mounted) await _pick(photos: photos);
@@ -411,9 +411,9 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
     final gift = ref.watch(groupGiftProvider(widget.groupId));
     // A gift that starts opens uploading without leaving the screen.
     ref.listen(
-      groupGiftProvider(widget.groupId).select(
-        (s) => s.hasValue ? s.requireValue.running != null : null,
-      ),
+      groupGiftProvider(
+        widget.groupId,
+      ).select((s) => s.hasValue ? s.requireValue.running != null : null),
       (was, now) {
         if (was != false || now != true) return;
         ref.read(uploadQueueProvider.notifier).retryUnpaid(widget.groupId);
@@ -421,51 +421,53 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
       },
     );
     final giftFull = _giftOnly && (gift.value?.running?.full ?? false);
-    return ScreenshotsAllowed(child: Scaffold(
-      appBar: AppBar(title: Text(l10n.filesTitle)),
-      floatingActionButton:
-          _canUpload && _files != null && !_blocked && !giftFull
-          ? FloatingActionButton.extended(
-              key: const Key('add-files'),
-              onPressed: _add,
-              icon: const Icon(AppIcons.add),
-              label: Text(l10n.filesAdd),
-            )
-          : null,
-      body: SafeArea(
-        child: RefreshIndicator(
-          onRefresh: _refresh,
-          child: CustomScrollView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            slivers: [
-              SliverPadding(
-                padding: EdgeInsets.fromLTRB(
-                  tokens.pageMargin,
-                  tokens.pageMargin,
-                  tokens.pageMargin,
-                  0,
+    return ScreenshotsAllowed(
+      child: Scaffold(
+        appBar: AppBar(title: Text(l10n.filesTitle)),
+        floatingActionButton:
+            _canUpload && _files != null && !_blocked && !giftFull
+            ? FloatingActionButton.extended(
+                key: const Key('add-files'),
+                onPressed: _add,
+                icon: const Icon(AppIcons.add),
+                label: Text(l10n.filesAdd),
+              )
+            : null,
+        body: SafeArea(
+          child: RefreshIndicator(
+            onRefresh: _refresh,
+            child: CustomScrollView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              slivers: [
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(
+                    tokens.pageMargin,
+                    tokens.pageMargin,
+                    tokens.pageMargin,
+                    0,
+                  ),
+                  sliver: SliverList.list(children: _head(context)),
                 ),
-                sliver: SliverList.list(children: _head(context)),
-              ),
-              SliverPadding(
-                padding: EdgeInsets.symmetric(horizontal: tokens.pageMargin),
-                sliver: _grid(context),
-              ),
-              SliverPadding(
-                padding: EdgeInsets.fromLTRB(
-                  tokens.pageMargin,
-                  tokens.spaceMd,
-                  tokens.pageMargin,
-                  // Room under the button.
-                  88,
+                SliverPadding(
+                  padding: EdgeInsets.symmetric(horizontal: tokens.pageMargin),
+                  sliver: _grid(context),
                 ),
-                sliver: SliverList.list(children: _rest(context)),
-              ),
-            ],
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(
+                    tokens.pageMargin,
+                    tokens.spaceMd,
+                    tokens.pageMargin,
+                    // Room under the button.
+                    88,
+                  ),
+                  sliver: SliverList.list(children: _rest(context)),
+                ),
+              ],
+            ),
           ),
         ),
       ),
-    ));
+    );
   }
 
   Widget _grid(BuildContext context) {
@@ -580,9 +582,7 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
       children: [
         if (gift != null) ...[
           Text(
-            l10n.giftRunning(
-              formatJalaliDay(l10n, gift.validUntil.toLocal()),
-            ),
+            l10n.giftRunning(formatJalaliDay(l10n, gift.validUntil.toLocal())),
           ),
           Text(l10n.giftPhotosLeft(gift.photosLeft, gift.photosMax)),
         ],
@@ -604,30 +604,30 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
       context,
       key: const Key('files-media-not-paid'),
       children: [
-          Text(l10n.filesUploadNeedsSubscription),
-          if (canBuy) ...[
-            SizedBox(height: tokens.spaceSm),
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: FilledButton(
-                key: const Key('files-open-purchase'),
-                onPressed: _openPurchase,
-                child: Text(l10n.filesUploadNeedsSubscriptionAction),
-              ),
+        Text(l10n.filesUploadNeedsSubscription),
+        if (canBuy) ...[
+          SizedBox(height: tokens.spaceSm),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: FilledButton(
+              key: const Key('files-open-purchase'),
+              onPressed: _openPurchase,
+              child: Text(l10n.filesUploadNeedsSubscriptionAction),
             ),
-          ],
-          if (ref.watch(giftEntryProvider(widget.groupId))) ...[
-            SizedBox(height: tokens.spaceSm),
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: OutlinedButton.icon(
-                key: const Key('files-gift-entry'),
-                onPressed: () => context.push(AppRoutes.groupGift),
-                icon: const Icon(AppIcons.gift),
-                label: Text(l10n.giftCodeAction),
-              ),
+          ),
+        ],
+        if (ref.watch(giftEntryProvider(widget.groupId))) ...[
+          SizedBox(height: tokens.spaceSm),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: OutlinedButton.icon(
+              key: const Key('files-gift-entry'),
+              onPressed: () => context.push(AppRoutes.groupGift),
+              icon: const Icon(AppIcons.gift),
+              label: Text(l10n.giftCodeAction),
             ),
-          ],
+          ),
+        ],
       ],
     );
   }
@@ -710,12 +710,12 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
     return [
       for (final file in files ?? const <EventFile>[])
         if (file.kind != FileKind.photo)
-        _FileCard(
-          key: Key('file-${file.id}'),
-          file: file,
-          onTap: () => _tap(file),
-          onDelete: file.canDelete ? () => _delete(file) : null,
-        ),
+          _FileCard(
+            key: Key('file-${file.id}'),
+            file: file,
+            onTap: () => _tap(file),
+            onDelete: file.canDelete ? () => _delete(file) : null,
+          ),
       if (_moreError case final more?)
         Text(
           eventErrorText(l10n, more),
@@ -769,14 +769,11 @@ class _FileCard extends ConsumerWidget {
     );
     final running = download != null && !download.failed;
     final muted = AppTypography.bodySm.copyWith(color: scheme.onSurfaceVariant);
-    final icon = Icon(
-      switch (file.kind) {
-        FileKind.photo => AppIcons.gallery,
-        FileKind.music => AppIcons.music,
-        FileKind.file => AppIcons.file,
-      },
-      color: scheme.onSurfaceVariant,
-    );
+    final icon = Icon(switch (file.kind) {
+      FileKind.photo => AppIcons.gallery,
+      FileKind.music => AppIcons.music,
+      FileKind.file => AppIcons.file,
+    }, color: scheme.onSurfaceVariant);
     return Card(
       margin: EdgeInsets.only(bottom: tokens.spaceSm),
       clipBehavior: Clip.antiAlias,
@@ -790,10 +787,7 @@ class _FileCard extends ConsumerWidget {
                 borderRadius: BorderRadius.circular(tokens.radiusMd),
                 child: ColoredBox(
                   color: scheme.surfaceContainerHigh,
-                  child: SizedBox.square(
-                    dimension: 56,
-                    child: icon,
-                  ),
+                  child: SizedBox.square(dimension: 56, child: icon),
                 ),
               ),
               SizedBox(width: tokens.spaceMd),

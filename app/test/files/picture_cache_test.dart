@@ -64,17 +64,20 @@ void main() {
       expect(await pictures.load(_version, _url('a')), [1, 2, 3]);
     });
 
-    test('nothing is left after the session, not even what was on its way', () async {
-      final pictures = cache();
-      await pictures.load(_version, _url('a'));
-      final late = pictures.load('f' * 32, _url('b', 'f' * 32));
-      await pictures.clear();
-      await late;
-      expect(
-        folder.existsSync() ? folder.listSync() : const <FileSystemEntity>[],
-        isEmpty,
-      );
-    });
+    test(
+      'nothing is left after the session, not even what was on its way',
+      () async {
+        final pictures = cache();
+        await pictures.load(_version, _url('a'));
+        final late = pictures.load('f' * 32, _url('b', 'f' * 32));
+        await pictures.clear();
+        await late;
+        expect(
+          folder.existsSync() ? folder.listSync() : const <FileSystemEntity>[],
+          isEmpty,
+        );
+      },
+    );
   });
 
   group('photos of the app', () {

@@ -427,12 +427,7 @@ class _ViewerPageState extends ConsumerState<_ViewerPage> {
     const scale = 2.5;
     // The touched point stays under the finger.
     _view.value = Matrix4.identity()
-      ..translateByDouble(
-        -_at.dx * (scale - 1),
-        -_at.dy * (scale - 1),
-        0,
-        1,
-      )
+      ..translateByDouble(-_at.dx * (scale - 1), -_at.dy * (scale - 1), 0, 1)
       ..scaleByDouble(scale, scale, 1, 1);
   }
 
@@ -481,7 +476,10 @@ class _ViewerPageState extends ConsumerState<_ViewerPage> {
             : downloads.fetchPhoto(widget.groupId, widget.eventId, file),
         child: Stack(
           fit: StackFit.expand,
-          children: [photo, _DownloadMark(file: file)],
+          children: [
+            photo,
+            _DownloadMark(file: file),
+          ],
         ),
       ),
     );
