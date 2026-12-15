@@ -63,7 +63,7 @@ async def test_next_of_truth_dare_belongs_to_the_host(w: World) -> None:
 
 
 async def test_finish_of_chance_belongs_to_the_host(w: World) -> None:
-    room = await play(w, "chance")
+    room = await play(w, "chance", mode="chore")
     rolled = await act(w, w.bob, room, w.b, "roll")
     assert rolled.status_code == 200, rolled.text
     texts = {item.text for item in PACKS.items("chance", "family")}

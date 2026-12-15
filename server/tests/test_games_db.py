@@ -251,24 +251,21 @@ async def test_the_table_and_the_function(db_env: DbEnv) -> None:
     )
     assert "games_allowed()" in insert[0][0] and "app_current_group_id()" in insert[0][0]
     # The group of a room is the group of the session; the empty setting is NULL there.
-    assert (
-        await admin_query(
-            db_env.admin_url,
-            "SELECT p.prosecdef, p.proconfig, pg_get_userbyid(p.proowner), "
-            "ARRAY(SELECT CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE "
-            "pg_get_userbyid(a.grantee)::text END FROM aclexplode(p.proacl) a ORDER BY 1), "
-            "pg_get_function_arguments(p.oid) FROM pg_proc p WHERE p.proname = 'games_allowed'",
+    assert await admin_query(
+        db_env.admin_url,
+        "SELECT p.prosecdef, p.proconfig, pg_get_userbyid(p.proowner), "
+        "ARRAY(SELECT CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE "
+        "pg_get_userbyid(a.grantee)::text END FROM aclexplode(p.proacl) a ORDER BY 1), "
+        "pg_get_function_arguments(p.oid) FROM pg_proc p WHERE p.proname = 'games_allowed'",
+    ) == [
+        (
+            True,
+            ["search_path=pg_catalog, public, pg_temp"],
+            "opendong_owner",
+            ["opendong_app", "opendong_owner"],
+            "",
         )
-        == [
-            (
-                True,
-                ["search_path=pg_catalog, public, pg_temp"],
-                "opendong_owner",
-                ["opendong_app", "opendong_owner"],
-                "",
-            )
-        ]
-    )
+    ]
     # The rooms go with their group; a person is only a host inside the group.
     cascade = await admin_query(
         db_env.admin_url,

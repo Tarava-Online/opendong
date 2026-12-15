@@ -166,9 +166,7 @@ def create_app(
             PACKS.validate()  # a bad word pack stops the start, not a game
             games_hub = RoomHub(chat_redis)
             await games_hub.start()
-            app.state.games = GameService(
-                app.state.auth, ENGINES, PACKS.items, games_hub
-            )
+            app.state.games = GameService(app.state.auth, ENGINES, PACKS.items, games_hub)
             sweeper = asyncio.create_task(
                 deletes.run(settings.object_sweep_interval_seconds), name="object-sweeper"
             )

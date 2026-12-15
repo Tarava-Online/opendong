@@ -224,10 +224,10 @@ _FOLD = str.maketrans(
         "آ": "ا",  # alef with madda: counts as alef
         "ؤ": "و",  # waw with hamza
         "ـ": "",  # tatweel
-        "‌": "",  # half space
-        "‍": "",
-        "‎": "",
-        "‏": "",
+        "\u200c": "",  # half space
+        "\u200d": "",
+        "\u200e": "",
+        "\u200f": "",
     }
 )
 

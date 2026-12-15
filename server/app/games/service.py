@@ -110,9 +110,7 @@ def controlled(roster: Roster) -> frozenset[uuid.UUID]:
     """The people the caller's phone plays for: itself and the dependents it guards."""
     me = roster.me.id
     guarded = {
-        p.id
-        for p in roster.people.values()
-        if p.kind == "dependent" and p.guardian_person_id == me
+        p.id for p in roster.people.values() if p.kind == "dependent" and p.guardian_person_id == me
     }
     return frozenset({me, *guarded})
 
