@@ -1,0 +1,548 @@
+"""Truth or dare engine (contract/games.md, 4.2). Pure tests, no database."""
+
+import pytest
+
+from app.games.engine import Ctx, Player
+from app.games.registry import ENGINES
+from tests.test_games_common import (
+    at,
+    dump,
+    jsonable,
+    make_ctx,
+    make_items,
+    make_players,
+    make_rng,
+    pure,
+    random_play,
+    refused,
+    viewers,
+)
+
+E = ENGINES["truth_dare"]
+ITEMS = make_items(family=2, friends=2, kinds=True)
+T0 = 1_000_000
+TYPES = ["choose", "done", "pass", "vote", "next"]
+
+
+def new(n=3, seed=1, bands=None, nokhodi=(), items=ITEMS, **opts):
+    ctx = make_ctx(items, T0, seed)
+    return E.start(make_players(n, bands, nokhodi), E.options(opts), ctx), ctx
+
+
+def go(state, ctx, pid, typ, data=None, now=T0):
+    return E.apply(state, pid, typ, data or {}, at(ctx, now))
+
+
+def others(state):
+    return [p["id"] for p in state["players"] if p["id"] != state["current"] and not p["left"]]
+
+
+def to_card(n=3, kind="truth", **kw):
+    state, ctx = new(n, **kw)
+    state = go(state, ctx, state["current"], "choose", {"kind": kind})
+    return state, ctx
+
+
+def to_vote(n=3, **kw):
+    state, ctx = to_card(n, **kw)
+    return go(state, ctx, state["current"], "done"), ctx
+
+
+# --- options and start --------------------------------------------------------------------
+
+
+def test_options():
+    assert E.options({}) == {"cards": 20}
+    assert E.options({"cards": 5}) == {"cards": 5} and E.options({"cards": 60}) == {"cards": 60}
+    for bad in ({"cards": 4}, {"cards": 61}, {"cards": True}, {"cards": "9"}, {"x": 1}):
+        refused("invalid_action", E.options, bad)
+    assert (E.min_players, E.max_players, E.teams, E.late_join) == (2, 20, False, True)
+
+
+def test_start():
+    state, ctx = new(4, cards=7)
+    jsonable(state)
+    assert state["phase"] == "choose" and state["cards_left"] == 7
+    assert state["current"] in {"p0", "p1", "p2", "p3"}
+    assert E.deadline(state) is None and not E.finished(state)
+    assert E.scores(state) == {f"p{i}": 0 for i in range(4)}
+    assert E.view(state, frozenset(), ctx) == {
+        "phase": "choose",
+        "player_id": state["current"],
+        "card": None,
+        "cards_left": 7,
+        "passes_left": 2,
+        "vote": None,
+    }
+    firsts = {new(4, seed=s)[0]["current"] for s in range(12)}
+    assert len(firsts) > 1
+
+
+def test_start_refusals():
+    ctx = make_ctx(ITEMS, T0)
+    refused("not_enough_players", E.start, make_players(1), E.options({}), ctx)
+    refused("invalid_action", E.start, make_players(21), E.options({}), ctx)
+    refused("invalid_action", E.start, make_players(2) + make_players(1), E.options({}), ctx)
+    no_dares = [i for i in make_items(kinds=True) if i.kind == "truth"]
+    assert {i.kind for i in no_dares} == {"truth"}
+    refused("invalid_action", E.start, make_players(3), E.options({}), make_ctx(no_dares))
+    friends_only = make_items(family=0, friends=2, kinds=True)
+    E.start(make_players(3), E.options({}), make_ctx(friends_only))
+    refused(
+        "invalid_action",
+        E.start,
+        make_players(3, bands={1: "teen"}),
+        E.options({}),
+        make_ctx(friends_only),
+    )
+
+
+# --- a turn -------------------------------------------------------------------------------
+
+
+def test_choose_draws_a_public_card_of_the_kind():
+    for kind in ("truth", "dare"):
+        state, ctx = new(cards=10)
+        cur = state["current"]
+        out = pure(E.apply, state, cur, "choose", {"kind": kind}, at(ctx, T0))
+        assert out["phase"] == "card" and out["cards_left"] == 9
+        assert out["card"]["kind"] == kind
+        for mine in viewers(["p0", "p1", "p2"]):
+            view = E.view(out, mine, ctx)
+            assert view["card"] == {
+                "id": out["card"]["id"],
+                "kind": kind,
+                "text": out["card"]["text"],
+            }
+            assert view["cards_left"] == 9 and view["player_id"] == cur
+        assert "level" not in E.view(out, frozenset(), ctx)["card"]
+
+
+def test_choose_refusals():
+    state, ctx = new()
+    cur = state["current"]
+    other = others(state)[0]
+    refused("not_allowed", go, state, ctx, other, "choose", {"kind": "truth"})
+    refused("not_allowed", go, state, ctx, "ghost", "choose", {"kind": "truth"})
+    refused("invalid_action", go, state, ctx, cur, "choose", {"kind": "maybe"})
+    refused("invalid_action", go, state, ctx, cur, "choose", {})
+    refused("invalid_action", go, state, ctx, cur, "choose", {"kind": ["truth"]})
+    refused("wrong_phase", go, state, ctx, cur, "done")
+    refused("wrong_phase", go, state, ctx, cur, "pass")
+    refused("wrong_phase", go, state, ctx, other, "vote", {"agree": True})
+    refused("invalid_action", go, state, ctx, cur, "juggle")
+    refused("invalid_action", E.apply, state, cur, "choose", [], at(ctx, T0))
+    card, _ = to_card()
+    refused("wrong_phase", go, card, ctx, card["current"], "choose", {"kind": "dare"})
+
+
+def test_done_and_pass_only_for_the_current_player():
+    state, ctx = to_card()
+    other = others(state)[0]
+    refused("not_allowed", go, state, ctx, other, "done")
+    refused("not_allowed", go, state, ctx, other, "pass")
+    refused("wrong_phase", go, state, ctx, state["current"], "vote", {"agree": True})
+
+
+def test_done_opens_a_vote_of_the_others_for_twenty_seconds():
+    state, ctx = to_card(4)
+    state = go(state, ctx, state["current"], "done", now=T0 + 500)
+    assert state["phase"] == "vote" and E.deadline(state) == T0 + 500 + 20_000
+    view = E.view(state, frozenset({others(state)[0]}), ctx)
+    assert view["vote"] == {"yes": 0, "no": 0, "voters": 3, "mine": {}}
+    assert view["card"] is not None
+    refused("not_allowed", go, state, ctx, state["current"], "vote", {"agree": True})
+    refused("not_allowed", go, state, ctx, "ghost", "vote", {"agree": True})
+    refused("invalid_action", go, state, ctx, others(state)[0], "vote", {"agree": 1})
+    refused("invalid_action", go, state, ctx, others(state)[0], "vote", {})
+
+
+def test_half_or_more_agree_gives_a_point():
+    # 4 players, 3 voters: 2 yes, 1 no; 1 yes, 1 no, 1 open; 1 yes, 2 no.
+    for votes, point in (
+        ([True, True, False], 1),
+        ([True, False], 1),
+        ([True], 1),
+        ([False], 0),
+        ([False, False], 0),
+        ([True, False, False], 0),
+        ([False, False, True], 0),
+    ):
+        state, ctx = to_vote(4)
+        cur = state["current"]
+        for pid, agree in zip(others(state), votes, strict=False):
+            state = go(state, ctx, pid, "vote", {"agree": agree}, T0 + 1000)
+        if len(votes) < 3:
+            assert state["phase"] == "vote"
+            state = E.tick(state, at(ctx, T0 + 20_000))
+        assert state["phase"] == "choose" and state["current"] != cur
+        assert state["scores"][cur] == point, votes
+
+
+def test_no_vote_at_all_gives_a_point():
+    state, ctx = to_vote(4)
+    cur = state["current"]
+    assert pure(E.tick, state, at(ctx, T0 + 19_999)) == state
+    out = pure(E.tick, state, at(ctx, T0 + 20_000))
+    assert out["scores"][cur] == 1 and out["phase"] == "choose"
+
+
+def test_with_two_players_the_other_one_votes_alone():
+    state, ctx = to_vote(2)
+    cur = state["current"]
+    other = others(state)[0]
+    assert E.view(state, frozenset(), ctx)["vote"]["voters"] == 1
+    out = go(state, ctx, other, "vote", {"agree": True})
+    assert out["scores"][cur] == 1 and out["current"] == other and out["phase"] == "choose"
+
+
+def test_the_vote_ends_early_when_everybody_has_voted_and_a_vote_cannot_be_repeated():
+    state, ctx = to_vote(3)
+    first, second = others(state)
+    state = go(state, ctx, first, "vote", {"agree": True})
+    refused("wrong_phase", go, state, ctx, first, "vote", {"agree": False})
+    view = E.view(state, frozenset({first, second}), ctx)
+    assert view["vote"] == {"yes": 1, "no": 0, "voters": 2, "mine": {first: True}}
+    state = go(state, ctx, second, "vote", {"agree": False})
+    assert state["phase"] == "choose"
+    refused("wrong_phase", go, state, ctx, second, "vote", {"agree": False})
+
+
+def test_the_next_player_is_the_next_in_the_order_who_is_still_here():
+    state, ctx = new(4)
+    order = [p["id"] for p in state["players"]]
+    start = order.index(state["current"])
+    seen = []
+    for _ in range(5):
+        seen.append(state["current"])
+        state = go(state, ctx, state["current"], "choose", {"kind": "truth"})
+        state = go(state, ctx, state["current"], "pass")
+    assert seen == [order[(start + k) % 4] for k in range(5)]
+    state, ctx = new(4, cards=60)
+    gone = order[(order.index(state["current"]) + 1) % 4]
+    state = E.leave(state, gone, ctx)
+    seen = []
+    for _ in range(3):
+        seen.append(state["current"])
+        state = go(state, ctx, state["current"], "next")
+    assert gone not in seen and len(set(seen)) == 3
+
+
+# --- passes -------------------------------------------------------------------------------
+
+
+def test_two_passes_are_free_and_the_third_costs_a_point():
+    state, ctx = new(2, cards=60)
+    state["scores"] = {"p0": 2, "p1": 2}
+    taken = {"p0": 0, "p1": 0}
+    for _ in range(6):  # each player passes three times
+        who = state["current"]
+        before = state["scores"][who]
+        assert E.view(state, frozenset(), ctx)["passes_left"] == max(0, 2 - taken[who])
+        state = go(state, ctx, who, "choose", {"kind": "dare"})
+        state = go(state, ctx, who, "pass")
+        taken[who] += 1
+        assert state["scores"][who] == before - (1 if taken[who] > 2 else 0)
+    assert state["scores"] == {"p0": 1, "p1": 1}
+
+
+def test_a_pass_without_passes_left_costs_a_point_but_never_below_zero():
+    for score, expected in ((3, 2), (1, 0), (0, 0)):
+        state, ctx = to_card(3)
+        cur = state["current"]
+        state["passes"][cur] = 0
+        state["scores"][cur] = score
+        out = pure(E.apply, state, cur, "pass", {}, at(ctx, T0))
+        assert out["scores"][cur] == expected
+        assert out["current"] != cur and out["phase"] == "choose"
+    state, ctx = to_card(3)
+    cur = state["current"]
+    state["passes"][cur] = 1
+    out = go(state, ctx, cur, "pass")
+    assert out["passes"][cur] == 0 and out["scores"][cur] == 0
+
+
+def test_a_nokhodi_player_loses_nothing_for_a_pass():
+    state, ctx = to_card(3, nokhodi=(0, 1, 2))
+    cur = state["current"]
+    state["passes"][cur] = 0
+    state["scores"][cur] = 2
+    assert go(state, ctx, cur, "pass")["scores"][cur] == 2
+
+
+def test_passes_are_per_player_and_start_with_two():
+    state, ctx = new(3, cards=60)
+    first = state["current"]
+    state = go(state, ctx, first, "choose", {"kind": "truth"})
+    state = go(state, ctx, first, "pass")
+    assert E.view(state, frozenset(), ctx)["passes_left"] == 2  # the next player has his own
+    assert state["passes"][first] == 1
+
+
+# --- next, finish -------------------------------------------------------------------------
+
+
+def test_next_skips_the_current_player_in_every_phase():
+    for steps in range(3):
+        state, ctx = new(3)
+        if steps >= 1:
+            state = go(state, ctx, state["current"], "choose", {"kind": "truth"})
+        if steps >= 2:
+            state = go(state, ctx, state["current"], "done")
+        cur = state["current"]
+        scores = dict(state["scores"])
+        out = pure(E.apply, state, others(state)[0], "next", {}, at(ctx, T0 + 5))
+        assert out["current"] != cur and out["phase"] == "choose" and out["card"] is None
+        assert out["scores"] == scores  # nobody gets or loses a point
+        assert out["votes"] == {} and E.deadline(out) is None
+    refused("not_allowed", go, state, ctx, "ghost", "next")
+
+
+def test_the_game_finishes_after_the_last_card():
+    state, ctx = new(3, cards=5)
+    for n in range(5):
+        assert not E.finished(state)
+        state = go(state, ctx, state["current"], "choose", {"kind": "dare"})
+        assert state["cards_left"] == 4 - n
+        state = go(state, ctx, state["current"], "done")
+        state = E.tick(state, at(ctx, T0 + 30_000))
+    assert E.finished(state) and E.deadline(state) is None
+    assert sum(E.scores(state).values()) == 5  # nobody voted: a point each time
+    view = E.view(state, frozenset(), ctx)
+    assert view["phase"] == "finished" and view["player_id"] is None and view["card"] is None
+    assert view["cards_left"] == 0 and view["passes_left"] == 0
+    for typ in TYPES:
+        refused("wrong_phase", go, state, ctx, "p0", typ, {"agree": True, "kind": "truth"})
+    refused("wrong_phase", E.join, state, Player("p9", "adult", False, None), ctx)
+
+
+def test_next_cannot_keep_a_finished_game_alive_and_the_last_pass_finishes():
+    state, ctx = new(2, cards=5)
+    for _ in range(5):
+        state = go(state, ctx, state["current"], "choose", {"kind": "truth"})
+        state = go(state, ctx, state["current"], "pass")
+    assert E.finished(state)
+
+
+# --- leave and join -----------------------------------------------------------------------
+
+
+def test_leave_of_the_current_player_passes_the_turn_in_every_phase():
+    for steps in range(3):
+        state, ctx = new(4, cards=30)
+        if steps >= 1:
+            state = go(state, ctx, state["current"], "choose", {"kind": "truth"})
+        if steps >= 2:
+            state = go(state, ctx, state["current"], "done")
+        cur = state["current"]
+        out = pure(E.leave, state, cur, at(ctx, T0 + 5))
+        assert out["current"] != cur and out["phase"] == "choose" and out["card"] is None
+        assert E.scores(out)[cur] == 0 and out["votes"] == {}
+        refused("not_allowed", go, out, ctx, cur, "choose", {"kind": "truth"})
+        assert E.leave(out, cur, ctx) == out
+        assert E.leave(out, "ghost", ctx) == out
+
+
+def test_leave_of_a_voter_ends_the_vote_when_the_rest_has_voted():
+    state, ctx = to_vote(4)
+    cur = state["current"]
+    a, b, c = others(state)
+    state = go(state, ctx, a, "vote", {"agree": True})
+    state = go(state, ctx, b, "vote", {"agree": True})
+    out = E.leave(state, c, at(ctx, T0 + 100))
+    assert out["phase"] == "choose" and out["scores"][cur] == 1
+    state, ctx = to_vote(4)
+    state = go(state, ctx, a, "vote", {"agree": True})
+    out = E.leave(state, c, at(ctx, T0 + 100))
+    assert out["phase"] == "vote"
+    assert E.view(out, frozenset(), ctx)["vote"]["voters"] == 2
+
+
+def test_below_two_players_the_game_finishes_in_every_phase():
+    for steps in range(3):
+        state, ctx = new(2)
+        if steps >= 1:
+            state = go(state, ctx, state["current"], "choose", {"kind": "truth"})
+        if steps >= 2:
+            state = go(state, ctx, state["current"], "done")
+        out = pure(E.leave, state, others(state)[0], at(ctx, T0 + 5))
+        assert E.finished(out) and E.deadline(out) is None
+    after = E.leave(out, out["players"][0]["id"], ctx)
+    assert all(p["left"] for p in after["players"])
+
+
+def test_join_adds_a_player_with_two_passes_at_the_end_of_the_order():
+    for steps in range(3):
+        state, ctx = new(2, cards=30)
+        if steps >= 1:
+            state = go(state, ctx, state["current"], "choose", {"kind": "truth"})
+        if steps >= 2:
+            state = go(state, ctx, state["current"], "done")
+        out = pure(E.join, state, Player("p9", "adult", False, None), at(ctx, T0 + 5))
+        jsonable(out)
+        assert out["players"][-1]["id"] == "p9" and out["passes"]["p9"] == 2
+        assert E.scores(out)["p9"] == 0
+        assert out["phase"] == state["phase"] and out["current"] == state["current"]
+        assert E.join(out, Player("p9", "adult", False, None), ctx) == out  # already there
+    # In the vote of the last round the new player votes too: the other one and the new one.
+    assert E.view(out, frozenset(), ctx)["vote"]["voters"] == 2
+
+
+def test_a_player_who_left_can_join_again_and_keeps_the_score():
+    state, ctx = new(3, cards=30)
+    state["scores"]["p2"] = 4
+    state = E.leave(state, "p2", ctx)
+    assert state["players"][2]["left"]
+    state = E.join(state, Player("p2", "teen", False, None), ctx)
+    assert not state["players"][2]["left"] and state["players"][2]["band"] == "teen"
+    assert state["scores"]["p2"] == 4 and len(state["players"]) == 3
+
+
+def test_a_dependent_cannot_join_without_family_cards():
+    state, ctx = to_card(2, cards=30)
+    kid = Player("k", "child", False, None)
+    E.join(state, kid, ctx)  # a friends card on the table does not matter
+    state["card"]["level"] = "friends"
+    E.join(state, kid, ctx)
+    friends_only = make_items(family=0, friends=2, kinds=True)
+    state, ctx = new(2, items=friends_only)
+    refused("not_allowed", E.join, state, kid, make_ctx(friends_only))
+    E.join(state, Player("a", "adult", False, None), make_ctx(friends_only))
+
+
+# --- bands and the pool -------------------------------------------------------------------
+
+
+def test_the_level_follows_the_current_player_not_the_room():
+    adult_levels, child_levels = set(), set()
+    for seed in range(30):
+        state, ctx = new(3, bands={2: "child"}, cards=60, seed=seed)
+        for n in range(30):
+            cur = state["current"]
+            state = go(state, ctx, cur, "choose", {"kind": ("truth", "dare")[n % 2]})
+            (child_levels if cur == "p2" else adult_levels).add(state["card"]["level"])
+            state = go(state, ctx, cur, "pass")
+    assert child_levels == {"family"}
+    assert adult_levels == {"family", "friends"}
+
+
+def test_a_child_who_joins_later_does_not_change_the_cards_of_adults():
+    state, ctx = new(2, cards=60, seed=4)
+    state = E.join(state, Player("k", "child", False, None), ctx)
+    adult_levels = set()
+    for n in range(45):
+        cur = state["current"]
+        state = go(state, ctx, cur, "choose", {"kind": ("truth", "dare")[n % 2]})
+        if cur == "k":
+            assert state["card"]["level"] == "family"
+        else:
+            adult_levels.add(state["card"]["level"])
+        state = go(state, ctx, cur, "pass")
+    assert adult_levels == {"family", "friends"}
+
+
+def test_cards_do_not_repeat_until_the_pool_of_the_kind_is_empty():
+    # A pool of exactly one truth and one dare.
+    items = [i for i in make_items("q", family=2, friends=0, kinds=True) if i.difficulty == 3]
+    items = [i for i in items if i.id.endswith(("-0", "-1"))]
+    assert sorted(i.kind for i in items) == ["dare", "truth"]
+    state, ctx = new(2, items=items, cards=60)
+    ids = []
+    for _ in range(6):
+        state = go(state, ctx, state["current"], "choose", {"kind": "truth"})
+        ids.append(state["card"]["id"])
+        state = go(state, ctx, state["current"], "pass")
+    assert len(set(ids)) == 1  # one truth card: it comes back when the pool is empty
+    state = go(state, ctx, state["current"], "choose", {"kind": "dare"})
+    assert state["card"]["kind"] == "dare"
+    big = make_items("b", family=3, friends=3, kinds=True)
+    state, ctx = new(2, items=big, cards=60)
+    truths = {i.id for i in big if i.kind == "truth"}
+    drawn = []
+    for _ in range(len(truths)):
+        state = go(state, ctx, state["current"], "choose", {"kind": "truth"})
+        drawn.append(state["card"]["id"])
+        state = go(state, ctx, state["current"], "pass")
+    assert set(drawn) == truths and len(drawn) == len(set(drawn))
+
+
+def test_the_difficulty_follows_the_band_of_the_current_player():
+    items = make_items(family=2, friends=0, kinds=True)
+    for band, expected in (("adult", "3"), ("teen", "2"), ("child", "1"), ("small", "1")):
+        state, ctx = new(2, bands={0: band, 1: band}, items=items)
+        state = go(state, ctx, state["current"], "choose", {"kind": "dare"})
+        assert state["card"]["id"].split("-")[-2] == expected, band
+
+
+# --- no leak, purity ----------------------------------------------------------------------
+
+
+def test_the_view_holds_only_the_public_fields():
+    state, ctx = to_vote(3)
+    for mine in viewers(["p0", "p1", "p2"]):
+        view = E.view(state, mine, ctx)
+        assert set(view) == {"phase", "player_id", "card", "cards_left", "passes_left", "vote"}
+        assert set(view["card"]) == {"id", "kind", "text"}
+        text = dump(view)
+        assert "level" not in text and "used" not in text
+
+
+def test_nothing_changes_its_input():
+    state, ctx = new(3, cards=30)
+    cur = state["current"]
+    moves = [
+        (cur, "choose", {"kind": "truth"}),
+        (cur, "done", {}),
+        (others(state)[0], "vote", {"agree": True}),
+        (others(state)[1], "vote", {"agree": False}),
+    ]
+    now = T0
+    for pid, typ, data in moves:
+        now += 100
+        state = pure(E.apply, state, pid, typ, data, at(ctx, now))
+        jsonable(state)
+        pure(E.view, state, frozenset({pid}), at(ctx, now))
+        pure(E.tick, state, at(ctx, now + 30_000))
+        pure(E.leave, state, "p2", at(ctx, now))
+        pure(E.join, state, Player("zz", "adult", False, None), at(ctx, now))
+
+
+# --- random play --------------------------------------------------------------------------
+
+
+def finish(state, items, seed):
+    rng = make_rng(seed)
+    now = 10**9
+    for _ in range(400):
+        now += 100_000
+        ctx = Ctx(now, rng, items)
+        state = E.tick(state, ctx)
+        if E.finished(state):
+            return state
+        cur = state["current"]
+        if state["phase"] == "choose":
+            state = E.apply(state, cur, "choose", {"kind": rng.choice(["truth", "dare"])}, ctx)
+        elif state["phase"] == "card":
+            state = E.apply(state, cur, "pass", {}, ctx)
+    raise AssertionError("the game does not finish")
+
+
+@pytest.mark.parametrize("batch", range(6))
+def test_random_games_only_raise_game_errors_and_can_finish(batch):
+    for k in range(50):
+        seed = batch * 50 + k
+        rng = make_rng(seed)
+        n = rng.randint(2, 6)
+        bands = {i: rng.choice(["adult", "adult", "teen", "child", "small"]) for i in range(n)}
+        nokhodi = tuple(i for i in range(n) if rng.random() < 0.3)
+        items = ITEMS if seed % 4 else make_items(family=2, friends=0, kinds=True)
+        ctx = make_ctx(items, T0, seed)
+        state = E.start(
+            make_players(n, bands, nokhodi), E.options({"cards": rng.randint(5, 12)}), ctx
+        )
+        ids = [f"p{i}" for i in range(n)] + ["j0", "j1"]
+        joiners = [Player("j0", "adult", False, None), Player("j1", "child", False, None)]
+        state, _ = random_play(E, state, items, ids, TYPES, seed, joiners=joiners)
+        state = finish(state, items, seed)
+        assert E.finished(state)
+        assert all(v >= 0 for v in E.scores(state).values())

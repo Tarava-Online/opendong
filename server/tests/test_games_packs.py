@@ -1,0 +1,233 @@
+"""The pack loader (app/games/packs.py). Pure tests: files in a temporary directory."""
+
+import json
+
+import pytest
+
+from app.games.engine import PackItem
+from app.games.packs import PACK_DIR, PackError, PackMissing, Packs, cut_level, parse_pack
+
+
+def item(n=1, **over):
+    base = {"id": f"i{n}", "text": f"text {n}", "level": "family", "difficulty": 2}
+    return {**base, **over}
+
+
+def pack(game="pantomime", items=None, **over):
+    body = {"pack": game, "version": 1, "items": [item(1)] if items is None else items}
+    return {**body, **over}
+
+
+def write(directory, game, body):
+    text = body if isinstance(body, str) else json.dumps(body, ensure_ascii=False)
+    (directory / f"{game}.json").write_text(text, encoding="utf-8")
+
+
+# --- parse_pack ---------------------------------------------------------------------------
+
+
+def test_a_valid_pack_gives_pack_items():
+    items = parse_pack(
+        "pantomime",
+        pack(
+            items=[
+                item(1, category="animal"),
+                item(2, level="friends", difficulty=4, text="x" * 200),
+                item(3, difficulty=1, text="آب‌پاش"),
+            ]
+        ),
+    )
+    assert items == (
+        PackItem("i1", "text 1", "family", 2, "animal", None),
+        PackItem("i2", "x" * 200, "friends", 4, None, None),
+        PackItem("i3", "آب‌پاش", "family", 1, None, None),
+    )
+
+
+def test_an_empty_pack_is_valid():
+    assert parse_pack("chance", pack("chance", items=[])) == ()
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        item(1, id=""),
+        item(1, id=5),
+        {k: v for k, v in item(1).items() if k != "id"},
+        item(1, text=""),
+        item(1, text="   "),
+        item(1, text="x" * 201),
+        item(1, text=7),
+        {k: v for k, v in item(1).items() if k != "text"},
+        item(1, level="adult"),
+        item(1, level="Family"),
+        item(1, level=None),
+        {k: v for k, v in item(1).items() if k != "level"},
+        item(1, difficulty=0),
+        item(1, difficulty=5),
+        item(1, difficulty=True),
+        item(1, difficulty="2"),
+        item(1, difficulty=2.0),
+        item(1, difficulty=None),
+        {k: v for k, v in item(1).items() if k != "difficulty"},
+        item(1, category=3),
+        item(1, kind="truth"),  # only for truth_dare
+        item(1, kind="dare"),
+        item(1, kind=""),
+        "text",
+        None,
+        [],
+    ],
+)
+def test_a_bad_item_is_refused(bad):
+    with pytest.raises(PackError):
+        parse_pack("pantomime", pack(items=[item(0), bad]))
+
+
+def test_ids_must_be_unique_in_a_pack():
+    with pytest.raises(PackError, match="duplicate id i1"):
+        parse_pack("pantomime", pack(items=[item(1), item(2), item(1, text="other")]))
+    parse_pack("pantomime", pack(items=[item(1), item(2)]))
+
+
+def test_truth_dare_items_need_a_kind():
+    ok = parse_pack(
+        "truth_dare",
+        pack("truth_dare", items=[item(1, kind="truth"), item(2, kind="dare")]),
+    )
+    assert [i.kind for i in ok] == ["truth", "dare"]
+    for bad in (item(1), item(1, kind=None), item(1, kind="both"), item(1, kind=1)):
+        with pytest.raises(PackError):
+            parse_pack("truth_dare", pack("truth_dare", items=[bad]))
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pack(version=2),
+        pack(version=True),
+        pack(version="1"),
+        pack(version=None),
+        pack("chance"),  # the file says another game
+        pack(items={}),
+        pack(items="x"),
+        {"pack": "pantomime", "version": 1, "items": None},
+        {"pack": "pantomime", "items": []},
+        {"version": 1, "items": []},
+        [],
+        "x",
+        None,
+    ],
+)
+def test_a_bad_envelope_is_refused(body):
+    with pytest.raises(PackError):
+        parse_pack("pantomime", body)
+
+
+def test_extra_fields_are_ignored():
+    items = parse_pack("pantomime", pack(items=[item(1, note="hello")], title="x"))
+    assert len(items) == 1
+
+
+# --- cut_level ----------------------------------------------------------------------------
+
+
+def test_the_level_of_the_room_cuts_the_items():
+    items = parse_pack(
+        "pantomime",
+        pack(items=[item(1), item(2, level="friends"), item(3), item(4, level="friends")]),
+    )
+    assert [i.id for i in cut_level(items, "family")] == ["i1", "i3"]
+    # `friends` includes the `family` items.
+    assert [i.id for i in cut_level(items, "friends")] == ["i1", "i2", "i3", "i4"]
+    with pytest.raises(PackError):
+        cut_level(items, "adult")
+
+
+# --- Packs --------------------------------------------------------------------------------
+
+
+def test_items_come_cut_to_the_level(tmp_path):
+    write(tmp_path, "pantomime", pack(items=[item(1), item(2, level="friends")]))
+    packs = Packs(tmp_path)
+    assert [i.id for i in packs.items("pantomime", "family")] == ["i1"]
+    assert [i.id for i in packs.items("pantomime", "friends")] == ["i1", "i2"]
+
+
+def test_a_missing_file_is_an_error_only_when_the_game_is_started(tmp_path):
+    write(tmp_path, "pantomime", pack())
+    packs = Packs(tmp_path)
+    packs.validate()  # truth_dare, esm_famil and chance have no file yet: fine
+    assert packs.items("pantomime", "family")
+    for game in ("truth_dare", "esm_famil", "chance"):
+        with pytest.raises(PackMissing):
+            packs.items(game, "family")
+    assert issubclass(PackMissing, PackError)
+    # The content can land later without a restart of the check.
+    write(tmp_path, "chance", pack("chance"))
+    assert packs.items("chance", "friends")
+
+
+def test_a_directory_that_does_not_exist_is_like_no_files(tmp_path):
+    packs = Packs(tmp_path / "nowhere")
+    packs.validate()
+    with pytest.raises(PackMissing):
+        packs.items("pantomime", "family")
+
+
+def test_a_bad_file_raises_at_startup(tmp_path):
+    write(tmp_path, "pantomime", pack())
+    write(tmp_path, "chance", pack("chance", items=[item(1, difficulty=9)]))
+    with pytest.raises(PackError, match="chance"):
+        Packs(tmp_path).validate()
+    # Also a bad file of a game that is never used.
+    (tmp_path / "chance.json").unlink()
+    write(tmp_path, "esm_famil", "{not json")
+    with pytest.raises(PackError, match="not JSON"):
+        Packs(tmp_path).validate()
+
+
+@pytest.mark.parametrize("content", ["", "[]", "null", '{"pack": "pantomime"}', "﻿{}"])
+def test_bad_content_raises(tmp_path, content):
+    write(tmp_path, "pantomime", content)
+    with pytest.raises(PackError):
+        Packs(tmp_path).validate()
+    with pytest.raises(PackError):
+        Packs(tmp_path).items("pantomime", "family")
+
+
+def test_a_file_that_is_not_utf8_raises(tmp_path):
+    (tmp_path / "pantomime.json").write_bytes(b'{"pack": "\xff\xfe"}')
+    with pytest.raises(PackError):
+        Packs(tmp_path).validate()
+
+
+def test_a_file_of_the_wrong_game_raises(tmp_path):
+    write(tmp_path, "pantomime", pack("chance"))
+    with pytest.raises(PackError):
+        Packs(tmp_path).validate()
+
+
+def test_an_unknown_game_and_a_bad_level_raise(tmp_path):
+    write(tmp_path, "pantomime", pack())
+    packs = Packs(tmp_path)
+    with pytest.raises(PackError):
+        packs.items("poker", "family")
+    with pytest.raises(PackError):
+        packs.items("pantomime", "adult")
+    # A name that could point out of the directory is not a game.
+    with pytest.raises(PackError):
+        packs.items("../pantomime", "family")
+
+
+def test_a_pack_is_read_once(tmp_path):
+    write(tmp_path, "pantomime", pack())
+    packs = Packs(tmp_path)
+    first = packs.items("pantomime", "family")
+    write(tmp_path, "pantomime", "{broken")
+    assert packs.items("pantomime", "family") == first
+
+
+def test_the_packs_of_the_repository_are_valid():
+    # The content may not be there yet; what is there must load.
+    Packs(PACK_DIR).validate()
