@@ -106,6 +106,9 @@ class FakeGamesRepository implements GamesRepository {
   List<RoomSummary> roomList = const [];
   Map<String, Object?>? lastOpen;
 
+  /// What `open` throws; null lets it succeed.
+  GamesException? openFailure;
+
   @override
   Future<Room?> room(
     String groupId,
@@ -151,6 +154,8 @@ class FakeGamesRepository implements GamesRepository {
   }) async {
     calls.add('open');
     lastOpen = {'game': game, 'level': level, 'options': options};
+    final failure = openFailure;
+    if (failure != null) throw failure;
     return answer;
   }
 

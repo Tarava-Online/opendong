@@ -281,12 +281,18 @@ class RollReveal extends StatefulWidget {
 
 class _RollRevealState extends State<RollReveal>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(
-    vsync: this,
-    duration: widget.duration,
-    // Joining in the middle of a round shows the result at once.
-    value: widget.phase == ChanceView.shown ? 1 : 0,
-  );
+  late final AnimationController _c;
+
+  @override
+  void initState() {
+    super.initState();
+    _c = AnimationController(
+      vsync: this,
+      duration: widget.duration,
+      // Joining in the middle of a round shows the result at once.
+      value: widget.phase == ChanceView.shown ? 1 : 0,
+    );
+  }
 
   @override
   void didUpdateWidget(RollReveal old) {

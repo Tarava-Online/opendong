@@ -6,7 +6,6 @@ import '../../l10n/gen/app_localizations.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
 import 'game_widgets.dart';
-import 'games_text.dart';
 
 /// All phases of pantomime (contract section 4.1).
 class PantomimeScreen extends StatelessWidget {

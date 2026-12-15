@@ -68,36 +68,40 @@ class GamesHomeScreen extends ConsumerWidget {
       body: SafeArea(
         child: RefreshIndicator(
           onRefresh: refresh,
-          child: ListView(
+          // A short list: a column keeps every card built.
+          child: SingleChildScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
             padding: EdgeInsets.all(tokens.pageMargin),
-            children: [
-              ...home.when(
-                loading: () => const [
-                  Center(child: CircularProgressIndicator()),
-                ],
-                error: (error, _) => [
-                  Text(
-                    l10n.gamesLoadFailed,
-                    key: const Key('games-load-failed'),
-                    textAlign: TextAlign.center,
-                    style: AppTypography.bodyMd,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ...home.when(
+                  loading: () => const [
+                    Center(child: CircularProgressIndicator()),
+                  ],
+                  error: (error, _) => [
+                    Text(
+                      l10n.gamesLoadFailed,
+                      key: const Key('games-load-failed'),
+                      textAlign: TextAlign.center,
+                      style: AppTypography.bodyMd,
+                    ),
+                    TextButton(
+                      onPressed: refresh,
+                      child: Text(l10n.retryButton),
+                    ),
+                  ],
+                  data: (data) => _content(
+                    context,
+                    ref,
+                    groupId,
+                    data,
+                    rooms.value ?? const [],
                   ),
-                  TextButton(
-                    onPressed: refresh,
-                    child: Text(l10n.retryButton),
-                  ),
-                ],
-                data: (data) => _content(
-                  context,
-                  ref,
-                  groupId,
-                  data,
-                  rooms.value ?? const [],
                 ),
-              ),
-              for (final build in gamesHomeExtraCards) build(context),
-            ],
+                for (final build in gamesHomeExtraCards) build(context),
+              ],
+            ),
           ),
         ),
       ),

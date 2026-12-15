@@ -12,21 +12,22 @@ final gamesRepositoryProvider = Provider<GamesRepository>((ref) {
   return GamesApi(ref.watch(dioProvider));
 });
 
+/// A failed load shows its error and a retry button; no silent retries.
+Duration? _noRetry(int retryCount, Object error) => null;
+
 /// `GET /games`: whether this account may open a room, and the games.
-final gamesHomeProvider = FutureProvider.autoDispose.family<GamesHome, String>((
-  ref,
-  groupId,
-) {
-  ref.watch(authControllerProvider.select((auth) => auth.user?.id));
-  return ref.read(gamesRepositoryProvider).home(groupId);
-});
+final gamesHomeProvider = FutureProvider.autoDispose
+    .family<GamesHome, String>((ref, groupId) {
+      ref.watch(authControllerProvider.select((auth) => auth.user?.id));
+      return ref.read(gamesRepositoryProvider).home(groupId);
+    }, retry: _noRetry);
 
 /// The open rooms of a group, newest first.
 final openRoomsProvider = FutureProvider.autoDispose
     .family<List<RoomSummary>, String>((ref, groupId) {
       ref.watch(authControllerProvider.select((auth) => auth.user?.id));
       return ref.read(gamesRepositoryProvider).rooms(groupId);
-    });
+    }, retry: _noRetry);
 
 /// The people this phone may play for: the signed-in member and the
 /// dependents they are the guardian of.
@@ -40,5 +41,5 @@ final myGamePeopleProvider = FutureProvider.autoDispose
               (p.isMe || (me != null && p.guardianPersonId == me)))
             p,
       ];
-    });
+    }, retry: _noRetry);
 
