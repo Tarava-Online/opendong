@@ -65,15 +65,16 @@ class SecureWindow {
   final _screens = <_WindowScreen>[];
   bool _secure = false;
 
-  void acquire() {
-    _screens.add(_WindowScreen(secure: true));
+  /// Protects the window until what it returns is passed to [release].
+  Object acquire() {
+    final screen = _WindowScreen(secure: true);
+    _screens.add(screen);
     _update();
+    return screen;
   }
 
-  void release() {
-    final index = _screens.lastIndexWhere((s) => s.secure);
-    if (index < 0) return;
-    _screens.removeAt(index);
+  void release(Object screen) {
+    _screens.remove(screen);
     _update();
   }
 
@@ -134,16 +135,18 @@ class SecureScreen extends ConsumerStatefulWidget {
 
 class _SecureScreenState extends ConsumerState<SecureScreen> {
   late final SecureWindow _window;
+  late final Object _screen;
 
   @override
   void initState() {
     super.initState();
-    _window = ref.read(secureWindowProvider)..acquire();
+    _window = ref.read(secureWindowProvider);
+    _screen = _window.acquire();
   }
 
   @override
   void dispose() {
-    _window.release();
+    _window.release(_screen);
     super.dispose();
   }
 

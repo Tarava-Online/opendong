@@ -508,6 +508,21 @@ void main() {
       expect(server.transfers.photos.kept, {'e1/f2'});
     });
 
+    testWidgets('one that somebody else deleted leaves this phone', (
+      tester,
+    ) async {
+      final server = _Server(files: [photo('f1'), photo('f2')]);
+      await server.open(tester);
+      await tapVisible(tester, tile('f1'));
+      expect(server.transfers.photos.kept, {'e1/f1'});
+
+      server.files = [photo('f2')];
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, 400));
+      await tester.pumpAndSettle();
+      expect(tile('f1'), findsNothing);
+      expect(server.transfers.photos.kept, isEmpty);
+    });
+
     testWidgets('who sent one sees it without a download', (tester) async {
       final server = _Server(
         files: [],

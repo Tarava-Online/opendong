@@ -133,6 +133,9 @@ class AuthController extends Notifier<AuthState> {
       // Nobody is signed in: no chat file or key may exist (a crash, a kill or
       // a failed wipe can leave them). Awaited, so it is done when this ends.
       await _wipeChatLeftovers();
+      if (!ref.mounted || state.status != AuthStatus.signedOut) return;
+      await ref.read(pictureCacheProvider).clear();
+      await ref.read(photoStoreProvider).clear();
       return;
     }
     state = const AuthState.signedIn();

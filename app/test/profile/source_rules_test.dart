@@ -57,8 +57,9 @@ void main() {
       'lib/files/picture_cache.dart',
     ]);
     final endSession = sources['lib/auth/auth_providers.dart']!;
-    expect(endSession, contains('pictureCacheProvider).clear()'));
-    expect(endSession, contains('photoStoreProvider).clear()'));
+    // At the end of a session and at a start without one (a killed logout).
+    expect('pictureCacheProvider).clear()'.allMatches(endSession), hasLength(2));
+    expect('photoStoreProvider).clear()'.allMatches(endSession), hasLength(2));
     expect(
       matching(RegExp(r'cached_network_image|flutter_cache_manager')),
       isEmpty,

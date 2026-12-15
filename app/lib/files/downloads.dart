@@ -88,6 +88,9 @@ class DownloadsController extends Notifier<DownloadsState> {
 
   /// What [fetchAllPhotos] is loading now.
   final _batch = <String>{};
+
+  /// Photos sent from here that no list of the server has shown yet.
+  final _unlisted = <String>{};
   int _generation = 0;
   String? _userId;
 
@@ -103,6 +106,7 @@ class DownloadsController extends Notifier<DownloadsState> {
       _tokens.clear();
       _busy.clear();
       _batch.clear();
+      _unlisted.clear();
     });
     return const DownloadsState();
   }
@@ -164,11 +168,13 @@ class DownloadsController extends Notifier<DownloadsState> {
           if (listed.contains(key)) key: value,
       },
     );
+    _unlisted.removeAll(listed);
     if (complete) {
       for (final id in kept.keys) {
-        if (!listed.contains(id) && !state.photos.containsKey(id)) {
-          await store.remove(eventId, id);
-        }
+        if (listed.contains(id) || _unlisted.contains(id)) continue;
+        _keepPhoto(id, null);
+        await store.remove(eventId, id);
+        if (!_isCurrent(generation)) return;
       }
       if (!_isCurrent(generation)) return;
     }
@@ -252,6 +258,7 @@ class DownloadsController extends Notifier<DownloadsState> {
   Future<void> adoptPhoto(String eventId, EventFile file, String path) async {
     if (file.kind != FileKind.photo) return;
     final generation = _generation;
+    _unlisted.add(file.id);
     final kept = await ref
         .read(photoStoreProvider)
         .keep(eventId, file.id, path);
@@ -386,6 +393,10 @@ class DownloadsController extends Notifier<DownloadsState> {
             .read(photoStoreProvider)
             .keep(eventId, file.id, path);
         if (token.isCancelled || !_isCurrent(generation)) {
+          // Stopped at the last moment: not on the screen, so not kept.
+          if (ref.mounted) {
+            await ref.read(photoStoreProvider).remove(eventId, file.id);
+          }
           return TapOutcome.done;
         }
         if (kept == null) {

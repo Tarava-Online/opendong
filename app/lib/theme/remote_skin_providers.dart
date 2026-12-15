@@ -239,7 +239,10 @@ class RemoteSkinController extends Notifier<RemoteSkin?> {
         );
       }
       if (!ref.mounted) return;
-      _fetched = ref.read(skinClockProvider)();
+      // A cover that did not arrive is asked for at the next chance.
+      if (coverSha == null || cover != null) {
+        _fetched = ref.read(skinClockProvider)();
+      }
       state = skin;
     } on DioException {
       // Keep what is there.
