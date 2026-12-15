@@ -1057,5 +1057,27 @@
   "gamesEndTeamWin": "Team {team} won",
   "gamesEndDraw": "A draw",
   "gamesAgain": "Again",
-  "gamesWaitAgain": "Waiting for the host to start a new game"
+  "gamesWaitAgain": "Waiting for the host to start a new game",
+
+  "falTitle": "Hafez fal",
+  "falCardTitle": "Hafez fal",
+  "falCardBody": "Make a wish, draw a poem and read it to the group",
+  "falWishLine": "Make a wish and draw",
+  "falDrawButton": "Draw",
+  "falNewButton": "New fal",
+  "falShareButton": "Send the fal as text",
+  "falForGroupButton": "For someone in the group",
+  "falForEveryone": "For everyone",
+  "falForSheetTitle": "Who is the fal for?",
+  "falForTitle": "Fal for {name}",
+  "@falForTitle": {"placeholders": {"name": {"type": "String"}}},
+  "falPoemNumber": "Ghazal number {number}",
+  "@falPoemNumber": {"placeholders": {"number": {"type": "String"}}},
+  "falShareHeading": "Hafez fal, ghazal {number}",
+  "@falShareHeading": {"placeholders": {"number": {"type": "String"}}},
+  "falMeaningTitle": "A simple reading",
+  "falDisclaimer": "The fal is only for fun",
+  "falLockedTitle": "The Hafez fal is still closed",
+  "falLockedBody": "The fal is for people who have opened the chat, or whose group has a running gift.",
+  "falLoadFailed": "The poems could not be loaded"
 }

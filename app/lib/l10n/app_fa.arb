@@ -1171,5 +1171,27 @@
   "@gamesEndTeamWin": {"placeholders": {"team": {"type": "int", "format": "decimalPattern"}}},
   "gamesEndDraw": "مساوی شد",
   "gamesAgain": "دوباره",
-  "gamesWaitAgain": "منتظر میزبان برای بازی تازه"
+  "gamesWaitAgain": "منتظر میزبان برای بازی تازه",
+
+  "falTitle": "فال حافظ",
+  "falCardTitle": "فال حافظ",
+  "falCardBody": "نیت کن، یک غزل بزن و برای جمع بخوان",
+  "falWishLine": "نیت کن و بزن",
+  "falDrawButton": "بزن",
+  "falNewButton": "فال تازه",
+  "falShareButton": "فرستادن متن فال",
+  "falForGroupButton": "برای یکی از گروه",
+  "falForEveryone": "برای همه",
+  "falForSheetTitle": "فال برای کیست؟",
+  "falForTitle": "فال برای {name}",
+  "@falForTitle": {"placeholders": {"name": {"type": "String"}}},
+  "falPoemNumber": "غزل شمارهٔ {number}",
+  "@falPoemNumber": {"placeholders": {"number": {"type": "String"}}},
+  "falShareHeading": "فال حافظ، غزل {number}",
+  "@falShareHeading": {"placeholders": {"number": {"type": "String"}}},
+  "falMeaningTitle": "یک برداشت ساده",
+  "falDisclaimer": "فال فقط برای سرگرمی است",
+  "falLockedTitle": "فال حافظ هنوز بسته است",
+  "falLockedBody": "فال برای کسانی است که چت را باز کرده‌اند، یا گروهشان هدیهٔ فعال دارد.",
+  "falLoadFailed": "غزل‌ها بارگذاری نشد"
 }
