@@ -1,0 +1,268 @@
+"""Chance: pickers for chores, coffee, a loaded dice and a wheel (contract/games.md, 4.4)."""
+
+import copy
+from collections.abc import Sequence
+
+from app.games.engine import Ctx, GameError, Player
+from app.games.engines.common import (
+    active,
+    add_score,
+    check_keys,
+    draw,
+    ensure_pool,
+    family_only,
+    find,
+    need_bool,
+    need_data,
+    player_row,
+    require_player,
+    snap,
+    start_rows,
+)
+
+MODES = ("chore", "qahvechi", "dice", "wheel")
+START_WEIGHT = 100
+MAX_WEIGHT = 300
+GROW = 20
+FACE_WEIGHTS = (34, 27, 19, 12, 5, 3)  # faces 1 to 6
+HISTORY = 10
+ACTIONS = ("roll", "swap", "rate", "next", "finish")
+
+
+def _eligible(s: dict) -> list[dict]:
+    """Who can be picked: in `chore` and `dice` not nokhodi players, children or small ones."""
+    rows = active(s)
+    if s["mode"] in ("chore", "dice"):
+        return [p for p in rows if not p["nokhodi"] and p["band"] in ("adult", "teen")]
+    return rows
+
+
+def _pick_weighted(s: dict, ctx: Ctx, exclude: set[str]) -> str:
+    ids = [p["id"] for p in _eligible(s) if p["id"] not in exclude]
+    if not ids:
+        raise GameError("not_enough_players")
+    return ctx.rng.choices(ids, weights=[s["weights"][i] for i in ids])[0]
+
+
+def _update_weights(s: dict, picked: str) -> None:
+    """The picked one drops to a third, everybody else grows."""
+    for i, w in s["weights"].items():
+        s["weights"][i] = max(1, w // 3) if i == picked else min(MAX_WEIGHT, w + GROW)
+
+
+def _remember(s: dict, player_id: str, face: int | None, replace: bool = False) -> None:
+    entry = {"player_id": player_id, "text": s["card"]["text"] if s["card"] else None, "face": face}
+    if replace:
+        s["history"][-1] = entry
+    else:
+        s["history"] = [*s["history"], entry][-HISTORY:]
+
+
+class Chance:
+    game = "chance"
+    levels = ("family", "friends")
+    min_players = 1
+    max_players = 30
+    teams = False
+    late_join = True
+
+    def options(self, raw: dict) -> dict:
+        raw = check_keys(raw, ("mode",))
+        mode = raw.get("mode", "wheel")
+        if mode not in MODES:
+            raise GameError("invalid_action")
+        return {"mode": mode}
+
+    def start(self, players: Sequence[Player], options: dict, ctx: Ctx) -> dict:
+        opts = self.options(options)
+        rows = start_rows(players, self.min_players, self.max_players)
+        if opts["mode"] == "chore":
+            ensure_pool(ctx.items, any(r["band"] != "adult" for r in rows))
+        return {
+            "game": self.game,
+            "phase": "ready",
+            "mode": opts["mode"],
+            "players": rows,
+            "weights": {r["id"]: START_WEIGHT for r in rows},
+            "scores": {r["id"]: 0 for r in rows},
+            "picked": None,
+            "last_picked": None,
+            "card": None,
+            "face": None,
+            "sips": None,
+            "ratings": {},
+            "swapped": [],
+            "before": None,
+            "dice_at": -1,
+            "history": [],
+            "used": [],
+        }
+
+    def deadline(self, state: dict) -> int | None:
+        return None
+
+    def finished(self, state: dict) -> bool:
+        return state["phase"] == "finished"
+
+    def scores(self, state: dict) -> dict[str, int]:
+        return {p["id"]: state["scores"].get(p["id"], 0) for p in state["players"]}
+
+    def tick(self, state: dict, ctx: Ctx) -> dict:
+        return copy.deepcopy(state)
+
+    def join(self, state: dict, player: Player, ctx: Ctx) -> dict:
+        s = copy.deepcopy(state)
+        if s["phase"] == "finished":
+            raise GameError("wrong_phase")
+        row = player_row(player)
+        old = find(s, player.id)
+        if old is not None and not old["left"]:
+            return s
+        if row["band"] != "adult":
+            if s["card"] is not None and s["card"]["level"] != "family":
+                raise GameError("wrong_phase")
+            if s["mode"] == "chore":
+                try:
+                    ensure_pool(ctx.items, True)
+                except GameError:
+                    raise GameError("not_allowed") from None
+        if old is None:
+            s["players"].append(row)
+            s["scores"][row["id"]] = 0
+        else:
+            old.update(band=row["band"], nokhodi=row["nokhodi"], team=row["team"], left=False)
+        s["weights"][row["id"]] = START_WEIGHT
+        return s
+
+    def leave(self, state: dict, player_id: str, ctx: Ctx) -> dict:
+        s = copy.deepcopy(state)
+        p = find(s, player_id)
+        if p is None or p["left"]:
+            return s
+        p["left"] = True
+        if s["phase"] != "finished" and not active(s):
+            s["phase"] = "finished"
+        return s
+
+    def apply(self, state: dict, player_id: str, type: str, data: dict, ctx: Ctx) -> dict:
+        s = copy.deepcopy(state)
+        if type not in ACTIONS:
+            raise GameError("invalid_action")
+        data = need_data(data)
+        p = require_player(s, player_id)
+        phase = s["phase"]
+        if phase == "finished":
+            raise GameError("wrong_phase")
+        if type == "finish":  # the route lets the host send it
+            s["phase"] = "finished"
+        elif type == "roll":
+            if phase != "ready":
+                raise GameError("wrong_phase")
+            if p["band"] != "adult":
+                raise GameError("not_allowed")
+            self._roll(s, ctx)
+        elif type == "next":
+            if phase != "shown":
+                raise GameError("wrong_phase")
+            if p["band"] != "adult":
+                raise GameError("not_allowed")
+            s.update(phase="ready", picked=None, card=None, face=None, sips=None, ratings={})
+        elif type == "rate":
+            if phase != "shown":
+                raise GameError("wrong_phase")
+            if player_id == s["picked"]:
+                raise GameError("not_allowed")
+            agree = need_bool(data, "agree")
+            if player_id in s["ratings"]:
+                raise GameError("wrong_phase")
+            s["ratings"][player_id] = agree
+            if agree and s["mode"] == "qahvechi":
+                add_score(s["scores"], s["picked"], 1)
+        else:
+            self._swap(s, p, ctx)
+        return s
+
+    def _roll(self, s: dict, ctx: Ctx) -> None:
+        mode = s["mode"]
+        face = None
+        if mode in ("chore", "qahvechi"):
+            exclude = set()
+            if mode == "qahvechi" and s["last_picked"] and len(_eligible(s)) > 1:
+                exclude.add(s["last_picked"])
+            picked = _pick_weighted(s, ctx, exclude)
+            s["before"] = dict(s["weights"])
+            _update_weights(s, picked)
+            if mode == "chore":
+                item, s["used"] = draw(
+                    ctx.items,
+                    s["used"],
+                    find(s, picked)["band"],
+                    family_only(s),
+                    ctx.rng,
+                )
+                s["card"] = snap(item)
+        elif mode == "dice":
+            rows = s["players"]
+            ok = {p["id"] for p in _eligible(s)}
+            if not ok:
+                raise GameError("not_enough_players")
+            at = s["dice_at"]
+            for k in range(1, len(rows) + 1):
+                idx = (at + k) % len(rows)
+                if rows[idx]["id"] in ok:
+                    break
+            s["dice_at"] = idx
+            picked = rows[idx]["id"]
+            face = ctx.rng.choices(range(1, 7), weights=FACE_WEIGHTS)[0]
+            s["face"] = face
+            s["sips"] = face if face <= 4 else None
+        else:
+            picked = ctx.rng.choice([p["id"] for p in active(s)])
+        s.update(phase="shown", picked=picked, last_picked=picked, ratings={})
+        _remember(s, picked, face)
+
+    def _swap(self, s: dict, p: dict, ctx: Ctx) -> None:
+        if s["phase"] != "shown" or s["mode"] != "chore":
+            raise GameError("wrong_phase")
+        if p["id"] != s["picked"]:
+            raise GameError("not_allowed")
+        if p["id"] in s["swapped"]:
+            raise GameError("wrong_phase")
+        for i, w in s["before"].items():
+            if i in s["weights"]:
+                s["weights"][i] = w
+        picked = _pick_weighted(s, ctx, {p["id"]})
+        _update_weights(s, picked)
+        s["swapped"].append(p["id"])
+        s.update(picked=picked, last_picked=picked, ratings={})
+        _remember(s, picked, None, replace=True)
+
+    def view(self, state: dict, mine: frozenset[str], ctx: Ctx) -> dict:
+        s = state
+        card = None
+        if s["card"] is not None:
+            card = {"id": s["card"]["id"], "text": s["card"]["text"]}
+        if s["mode"] in ("dice", "wheel"):
+            shown = {p["id"]: START_WEIGHT for p in _eligible(s)}
+        else:
+            shown = {p["id"]: s["weights"][p["id"]] for p in _eligible(s)}
+        raters = [p["id"] for p in active(s) if p["id"] != s["picked"]]
+        votes = [s["ratings"][i] for i in raters if i in s["ratings"]]
+        view = {
+            "phase": s["phase"],
+            "mode": s["mode"],
+            "card": card,
+            "weights": [{"player_id": i, "weight": w} for i, w in shown.items()],
+            "picked_id": s["picked"],
+            "face": s["face"],
+            "sips": s["sips"],
+            "ratings": {
+                "yes": votes.count(True),
+                "no": votes.count(False),
+                "mine": {i: s["ratings"][i] for i in raters if i in mine and i in s["ratings"]},
+            },
+            "history": copy.deepcopy(s["history"]),
+        }
+        if s["mode"] == "dice":
+            view["face_weights"] = list(FACE_WEIGHTS)
+        return view
