@@ -475,7 +475,7 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
     return SliverGrid.builder(
       gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
         // Three on a phone.
-        maxCrossAxisExtent: 160,
+        maxCrossAxisExtent: 140,
         mainAxisSpacing: tokens.spaceXs,
         crossAxisSpacing: tokens.spaceXs,
       ),
@@ -660,8 +660,11 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
       if (files == null && error == null)
         const Center(child: CircularProgressIndicator()),
       if (files != null) ...[
-        Text(l10n.filesPrivacyNote, style: muted),
-        SizedBox(height: tokens.spaceMd),
+        // Below the files once there are some.
+        if (files.isEmpty) ...[
+          Text(l10n.filesPrivacyNote, style: muted),
+          SizedBox(height: tokens.spaceMd),
+        ],
         Text(
           l10n.filesSpace(
             fileSizeText(l10n, _used),
@@ -701,6 +704,7 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
   List<Widget> _rest(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
+    final tokens = Theme.of(context).extension<AppTokens>()!;
     final files = _files;
     if (_unsupported) return const [];
     return [
@@ -726,6 +730,13 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
                 onPressed: _loadMore,
                 child: Text(l10n.filesLoadMore),
               ),
+      if (files != null && files.isNotEmpty) ...[
+        SizedBox(height: tokens.spaceMd),
+        Text(
+          l10n.filesPrivacyNote,
+          style: AppTypography.bodySm.copyWith(color: scheme.onSurfaceVariant),
+        ),
+      ],
     ];
   }
 }
