@@ -267,9 +267,7 @@ class GameService:
         }
 
     # ---- the pure rules on a working copy of a room
-    def _remove(
-        self, room: Room, engine: Engine | None, ctx: Ctx | None, ids: set[str]
-    ) -> None:
+    def _remove(self, room: Room, engine: Engine | None, ctx: Ctx | None, ids: set[str]) -> None:
         """Takes players out: gone in a lobby, skipped (``left``) in a game."""
         if not ids:
             return
@@ -282,15 +280,11 @@ class GameService:
                     room.state = engine.leave(room.state, entry["id"], ctx)
                 entry["left"] = True
 
-    def _settle(
-        self, room: Room, engine: Engine | None, ctx: Ctx | None, roster: Roster
-    ) -> bool:
+    def _settle(self, room: Room, engine: Engine | None, ctx: Ctx | None, roster: Roster) -> bool:
         """After every change: players who left the group are skipped, a host who left is
         replaced, a game below ``min_players`` or over finishes. True when nobody is left."""
         known = set(roster.people)
-        gone = {
-            p["id"] for p in room.players if not p["left"] and uuid.UUID(p["id"]) not in known
-        }
+        gone = {p["id"] for p in room.players if not p["left"] and uuid.UUID(p["id"]) not in known}
         self._remove(room, engine, ctx, gone)
         active = [p for p in room.players if not p["left"]]
         if not active:
@@ -635,9 +629,7 @@ class GameService:
     def _op_leave(self, t: Txn, player_ids: list[uuid.UUID] | None) -> None:
         room = t.room
         if player_ids is None:
-            gone = {
-                p["id"] for p in room.players if not p["left"] and uuid.UUID(p["id"]) in t.mine
-            }
+            gone = {p["id"] for p in room.players if not p["left"] and uuid.UUID(p["id"]) in t.mine}
         else:
             gone = set()
             for pid in dict.fromkeys(player_ids):
