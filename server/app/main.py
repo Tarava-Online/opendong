@@ -3,7 +3,7 @@
 import asyncio
 import logging
 from collections import Counter
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 
 import httpx
@@ -36,6 +36,9 @@ from app.events.lifecycle import Clock, system_clock
 from app.events.service import EventService
 from app.expenses import routes as expense_routes
 from app.expenses.service import ExpenseService
+from app.games import routes as game_routes
+from app.games.poll import RoomHub
+from app.games.service import GameService
 from app.groups import routes as group_routes
 from app.groups.codes import build_invite_codes
 from app.groups.service import GroupService
@@ -67,6 +70,19 @@ READY_TIMEOUT_SECONDS = 5
 logger = logging.getLogger("opendong.readyz")
 
 
+def load_game_registry() -> tuple[dict, Callable[[str, str], Sequence]]:
+    """The engines and the packs of the party games (ADR-0016). They are written in a change of
+    their own: until app.games.registry exists the registry is empty, no room can be opened and
+    the other game routes answer as for a room that is not there."""
+    try:
+        from app.games import registry
+    except ModuleNotFoundError as exc:
+        if exc.name != "app.games.registry":
+            raise
+        return {}, lambda game, level: ()
+    return registry.ENGINES, getattr(registry, "items_for", lambda game, level: ())
+
+
 def create_app(
     settings: Settings | None = None,
     *,
@@ -94,6 +110,7 @@ def create_app(
         sending = None
         gateway = None
         billing = None
+        games_hub = None
         try:
             check_billing(settings, await read_enforced(sessionmaker))
             app.state.auth, created_redis = build_auth(
@@ -156,6 +173,11 @@ def create_app(
             gateway = ChatGateway(chat_redis, chat_identity, app.state.chat.access)
             app.state.chat_gateway = gateway
             await gateway.start()
+            # Long poll of the games: one Redis subscriber per process (ADR-0016).
+            engines, items = load_game_registry()
+            games_hub = RoomHub(chat_redis)
+            await games_hub.start()
+            app.state.games = GameService(app.state.auth, engines, items, games_hub)
             sweeper = asyncio.create_task(
                 deletes.run(settings.object_sweep_interval_seconds), name="object-sweeper"
             )
@@ -176,6 +198,8 @@ def create_app(
                 await asyncio.wait(tasks)
             if sender is not None:
                 await sender.aclose()
+            if games_hub is not None:
+                await games_hub.stop()
             if gateway is not None:
                 await gateway.stop()
             if billing is not None:
@@ -210,6 +234,7 @@ def create_app(
     app.include_router(ledger_routes.router)
     app.include_router(billing_routes.router)
     app.include_router(gift_routes.router)
+    app.include_router(game_routes.router)
     app.include_router(skin_routes.router)
     app.include_router(chat_routes.router)
     app.include_router(chat_routes.ws_router)
