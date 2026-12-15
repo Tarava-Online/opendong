@@ -9,6 +9,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../files/picture_cache.dart';
+
 enum PhotoSource { camera, gallery }
 
 /// Returns the chosen photo, or null when the user cancelled.
@@ -44,28 +46,61 @@ final saveFileProvider = Provider<SaveFile>((ref) {
 
 /// How an avatar URL becomes an image.
 final avatarImageProvider = Provider<ImageProvider<Object> Function(String url)>(
-  (ref) => NetworkImage.new,
+  (ref) => ref.watch(pictureCacheProvider).image,
 );
 
-/// How an event cover URL becomes an image: in the memory cache only.
+/// How an event cover URL becomes an image.
 final coverImageProvider = Provider<ImageProvider<Object> Function(String url)>(
-  (ref) => NetworkImage.new,
+  (ref) => ref.watch(pictureCacheProvider).image,
 );
 
 /// Android `FLAG_SECURE`: no screenshots, no screen recording and a blank
-/// preview in the recent apps list while at least one holder is active.
+/// preview in the recent apps list while the newest screen that has a say
+/// wants it: a screen under another one no longer counts once the upper one
+/// allows screenshots.
 class SecureWindow {
   static const MethodChannel channel = MethodChannel('dongino/secure_window');
 
-  int _holders = 0;
+  /// Oldest first.
+  final _screens = <_WindowScreen>[];
+  bool _secure = false;
 
   void acquire() {
-    if (_holders++ == 0) _set(true);
+    _screens.add(_WindowScreen(secure: true));
+    _update();
   }
 
   void release() {
-    if (_holders == 0) return;
-    if (--_holders == 0) _set(false);
+    final index = _screens.lastIndexWhere((s) => s.secure);
+    if (index < 0) return;
+    _screens.removeAt(index);
+    _update();
+  }
+
+  /// Registers a screen that allows screenshots while [setCovers] says that it
+  /// covers the ones below.
+  Object allow() {
+    final screen = _WindowScreen(secure: false);
+    _screens.add(screen);
+    return screen;
+  }
+
+  void setCovers(Object screen, {required bool covers}) {
+    (screen as _WindowScreen).covers = covers;
+    _update();
+  }
+
+  void removeAllowed(Object screen) {
+    _screens.remove(screen);
+    _update();
+  }
+
+  void _update() {
+    final top = _screens.where((s) => s.secure || s.covers).lastOrNull;
+    final secure = top?.secure ?? false;
+    if (secure == _secure) return;
+    _secure = secure;
+    _set(secure);
   }
 
   Future<void> _set(bool secure) async {
@@ -76,6 +111,13 @@ class SecureWindow {
       // No native side (tests).
     }
   }
+}
+
+class _WindowScreen {
+  _WindowScreen({required this.secure});
+
+  final bool secure;
+  bool covers = false;
 }
 
 final secureWindowProvider = Provider<SecureWindow>((ref) => SecureWindow());
@@ -102,6 +144,53 @@ class _SecureScreenState extends ConsumerState<SecureScreen> {
   @override
   void dispose() {
     _window.release();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+/// Allows screenshots of [child] although a screen below it is protected. Only
+/// while its route covers the whole window: not during the way in or out.
+class ScreenshotsAllowed extends ConsumerStatefulWidget {
+  const ScreenshotsAllowed({required this.child, super.key});
+
+  final Widget child;
+
+  @override
+  ConsumerState<ScreenshotsAllowed> createState() => _ScreenshotsAllowedState();
+}
+
+class _ScreenshotsAllowedState extends ConsumerState<ScreenshotsAllowed> {
+  late final SecureWindow _window;
+  late final Object _screen;
+  Animation<double>? _route;
+
+  @override
+  void initState() {
+    super.initState();
+    _window = ref.read(secureWindowProvider);
+    _screen = _window.allow();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context)?.animation;
+    if (route == _route) return;
+    _route?.removeStatusListener(_onStatus);
+    _route = route?..addStatusListener(_onStatus);
+    _onStatus(route?.status ?? AnimationStatus.completed);
+  }
+
+  void _onStatus(AnimationStatus status) =>
+      _window.setCovers(_screen, covers: status == AnimationStatus.completed);
+
+  @override
+  void dispose() {
+    _route?.removeStatusListener(_onStatus);
+    _window.removeAllowed(_screen);
     super.dispose();
   }
 

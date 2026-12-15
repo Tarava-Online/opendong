@@ -2,6 +2,8 @@
 /// session keeps it.
 library;
 
+import 'dart:typed_data';
+
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -9,6 +11,7 @@ import '../auth/auth_providers.dart';
 import '../storage/secure_key_value_store.dart';
 import 'app_skin.dart';
 import 'remote_skin_providers.dart';
+import 'yalda_art.dart';
 
 const String skinChoiceKey = 'app_skin';
 
@@ -62,3 +65,17 @@ final appSkinProvider = Provider<AppSkin>((ref) {
     ref.watch(remoteSkinProvider),
   );
 });
+
+/// Draws the cover of the built-in Yalda skin; tests replace it.
+final yaldaCoverProvider = Provider<Future<Uint8List> Function()>(
+  (ref) => drawYaldaCover,
+);
+
+/// The default cover of a new event in the skin worn now; null in a skin
+/// without one, as the classic skin.
+Future<Uint8List?> defaultCover(WidgetRef ref) async =>
+    switch (ref.read(appSkinProvider)) {
+      AppSkin.classic => null,
+      AppSkin.yalda => await ref.read(yaldaCoverProvider)(),
+      AppSkin.seasonal => ref.read(remoteSkinProvider)?.cover,
+    };

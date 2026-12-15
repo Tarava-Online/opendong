@@ -13,6 +13,8 @@ import '../chat/store/chat_store_directory.dart';
 import '../chat/store/encrypted_chat_store.dart';
 import '../config/app_config.dart';
 import '../events/map_cache.dart';
+import '../files/photo_store.dart';
+import '../files/picture_cache.dart';
 import '../push/push_registration.dart';
 import 'session_store.dart';
 
@@ -309,6 +311,8 @@ class AuthController extends Notifier<AuthState> {
   Future<void> _endSession() async {
     if (!ref.mounted) return;
     unawaited(ref.read(mapTileCacheProvider).clear());
+    unawaited(ref.read(pictureCacheProvider).clear());
+    unawaited(ref.read(photoStoreProvider).clear());
     // Expiry and account deletion: the server drops the subscription with the
     // session (or the sender does), only the phone is left to do.
     unawaited(_releasePush());
