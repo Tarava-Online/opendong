@@ -455,8 +455,9 @@ void main() {
       server.transfers.hold = Completer<void>();
       await server.open(tester);
       await tester.tap(find.byKey(const Key('download-all')));
-      await tester.pump();
-      await tester.pump();
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
       await tester.tap(find.byKey(const Key('stop-downloads')));
       await tester.pumpAndSettle();
 
@@ -545,9 +546,9 @@ void main() {
       await tapVisible(tester, tile('f1'));
       expect(calls.last, isFalse);
 
-      await tester.pageBack();
+      await tester.tap(find.byType(BackButton).last);
       await tester.pumpAndSettle();
-      await tester.pageBack();
+      await tester.tap(find.byType(BackButton).last);
       // Already while the event comes back into view.
       await tester.pump();
       expect(calls.last, isTrue);

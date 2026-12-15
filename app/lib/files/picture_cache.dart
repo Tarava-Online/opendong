@@ -68,10 +68,10 @@ class PictureCache {
   /// The picture from the phone, else from [url].
   Future<Uint8List> load(String key, String url) =>
       // Two sizes of one picture are one download.
-      _loading[key] ??= _load(
-        key,
-        url,
-      ).whenComplete(() => _loading.remove(key));
+      _loading[key] ??= _load(key, url).whenComplete(() {
+        // Not as the result: the future would wait for itself.
+        _loading.remove(key);
+      });
 
   Future<Uint8List> _load(String key, String url) async {
     final epoch = _epoch;
