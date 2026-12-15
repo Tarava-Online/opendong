@@ -20,7 +20,7 @@ import json
 import os
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -56,7 +56,7 @@ class _MediaKey:
     id: bytes
     wrap: AESGCM
     url: AESGCM
-    version: bytes
+    version: bytes = field(repr=False)
 
 
 @dataclass(frozen=True)

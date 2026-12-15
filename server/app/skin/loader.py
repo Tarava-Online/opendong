@@ -1,8 +1,9 @@
 """The seasonal skin the operator offers to the apps (DONG-124).
 
 A directory holds ``skin.json`` and, optionally, a banner picture and a default cover for new
-events. They are read together and served only when all are valid, so a half-copied season is never shown. The app checks the same
-rules again. The colours that mean credit and debt cannot be set here.
+events. They are read together and served only when all are valid, so a half-copied season is never
+shown. The app checks the same rules again. The colours that mean credit and debt cannot be set
+here.
 """
 
 import hashlib
