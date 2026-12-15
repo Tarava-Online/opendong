@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../api/file_models.dart';
+import '../../core/jalali_format.dart';
 import '../../files/downloads.dart';
 import '../../files/photo_store.dart';
 import '../../l10n/gen/app_localizations.dart';
@@ -14,7 +15,6 @@ import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
 import '../profile/platform_services.dart';
 import '../profile/profile_widgets.dart';
-import 'event_format.dart';
 
 /// The photo when it is on the phone, else its tiny blurred preview.
 class _Photo extends ConsumerWidget {

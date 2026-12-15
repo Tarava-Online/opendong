@@ -3,8 +3,12 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:dongino/api/api_error.dart';
 import 'package:dongino/files/file_platform.dart';
+import 'package:dongino/files/photo_store.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show MemoryImage;
 import 'package:flutter_riverpod/misc.dart' show Override;
+
+import 'profile.dart' show tinyPng;
 
 Map<String, Object?> fileJson({
   String id = 'f1',
@@ -133,9 +137,43 @@ class FakeFilePlatform implements FilePlatform {
   }
 }
 
+/// The photos inside the app, in memory.
+class FakePhotoStore implements PhotoStore {
+  /// `event/file`.
+  final kept = <String>{};
+  final sources = <String>[];
+  int clears = 0;
+  bool full = false;
+
+  @override
+  Future<Map<String, String>> all(String eventId) async => {
+    for (final key in kept)
+      if (key.startsWith('$eventId/')) key.split('/').last: '/photos/$key',
+  };
+
+  @override
+  Future<String?> keep(String eventId, String fileId, String path) async {
+    if (full) return null;
+    sources.add(path);
+    kept.add('$eventId/$fileId');
+    return '/photos/$eventId/$fileId';
+  }
+
+  @override
+  Future<void> remove(String eventId, String fileId) async =>
+      kept.remove('$eventId/$fileId');
+
+  @override
+  Future<void> clear() async {
+    clears++;
+    kept.clear();
+  }
+}
+
 /// The storage host and the clock of the upload queue.
 class FakeTransfers {
   final platform = FakeFilePlatform();
+  final photos = FakePhotoStore();
 
   final fetched = <String>[];
 
@@ -147,6 +185,8 @@ class FakeTransfers {
 
   List<Override> get overrides => [
     filePlatformProvider.overrideWithValue(platform),
+    photoStoreProvider.overrideWithValue(photos),
+    photoFileImageProvider.overrideWithValue((_) => MemoryImage(tinyPng)),
     fetchToFileProvider.overrideWithValue((
       url,
       path, {

@@ -48,11 +48,7 @@ FetchPicture _network(Dio dio) => (url) async {
 };
 
 class PictureCache {
-  PictureCache({
-    required Future<Directory> Function() directory,
-    required FetchPicture fetch,
-  }) : _directory = directory,
-       _fetch = fetch;
+  PictureCache(this._directory, this._fetch);
 
   final Future<Directory> Function() _directory;
   final FetchPicture _fetch;
@@ -220,8 +216,8 @@ final pictureCacheProvider = Provider<PictureCache>((ref) {
   );
   ref.onDispose(dio.close);
   return PictureCache(
-    directory: () async =>
+    () async =>
         Directory('${(await getApplicationCacheDirectory()).path}/pictures'),
-    fetch: _network(dio),
+    _network(dio),
   );
 });
