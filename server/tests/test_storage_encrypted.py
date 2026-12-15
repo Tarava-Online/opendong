@@ -348,15 +348,15 @@ async def test_a_client_that_stops_reading_loses_its_place(
     monkeypatch.setattr(media_routes, "STALL_SECONDS", 0.05)
     await store.put(NAME, b"photo", "image/jpeg")
     app = http.app  # type: ignore[attr-defined]
-    path = store.presigned_get_url(NAME, 300).removeprefix(PUBLIC)
+    url = httpx.URL(store.presigned_get_url(NAME, 300))
     scope = {
         "type": "http",
         "asgi": {"version": "3.0", "spec_version": "2.4"},
         "http_version": "1.1",
         "method": "GET",
-        "path": path,
-        "raw_path": path.encode(),
-        "query_string": b"",
+        "path": url.path,
+        "raw_path": url.path.encode(),
+        "query_string": url.query,
         "root_path": "",
         "scheme": "https",
         "headers": [],
