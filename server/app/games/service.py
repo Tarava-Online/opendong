@@ -1,0 +1,714 @@
+"""Rooms of the party games (ADR-0016, contract/games.md).
+
+Every change is one transaction of the caller in the group: the room row is locked
+(``SELECT ... FOR UPDATE``), the deadlines that are over are passed (``tick``), the change is
+applied, ``rev`` goes up by one, and the new ``rev`` is published after the commit. A read that
+finds an overdue deadline writes the ticked state the same way. The phone controls its own
+person and the dependents whose guardian it is, and that is checked on every action here, never
+taken from the request. The raw state never leaves this module: an answer is built by the
+engine's ``view`` for the people the phone controls.
+
+Names are read from the group at request time and never stored. Nothing here logs a state, a
+secret or an answer.
+"""
+
+import copy
+import json
+import math
+import random
+import time
+import uuid
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.auth.service import AuthService
+from app.db import tenant_session
+from app.errors import ApiError
+from app.games import store
+from app.games.engine import Ctx, Engine, GameError, PackItem, Player
+from app.games.poll import RoomHub
+from app.games.schemas import ActionIn, PlayerPatchIn, RoomCreateIn
+from app.games.store import Room
+from app.groups.membership import Person, Roster, locked_roster, not_found, read_roster
+from app.groups.service import Membership
+
+# Rate limits: (limit, window in seconds), per user.
+ROOMS_PER_USER = (10, 3600)
+ACTIONS_PER_USER = (120, 60)
+MAX_OPEN_ROOMS = 5
+RECENT_ACTIONS = 50
+MAX_DATA_BYTES = 8 * 1024
+MAX_DATA_LEVELS = 2
+LEVELS = ("family", "friends")
+# Actions of the host only, per game ("" is every game). The engines do not know the host.
+HOST_ACTIONS = {"": frozenset({"confirm", "finish"}), "truth_dare": frozenset({"next"})}
+# The SQLSTATE of a row that the insert policy refused.
+_INSUFFICIENT_PRIVILEGE = "42501"
+
+_ALLOWED = text("SELECT games_allowed()")
+_PROFILES = text("SELECT person_id, display_name FROM group_member_profiles()")
+
+ItemsFn = Callable[[str, str], Sequence[PackItem]]
+Clock = Callable[[], int]
+
+
+def now_ms() -> int:
+    return time.time_ns() // 1_000_000
+
+
+def game_error(exc: GameError) -> ApiError:
+    status = {"wrong_phase": 409, "not_allowed": 403, "not_enough_players": 409}.get(exc.code)
+    return ApiError(422, "invalid_action") if status is None else ApiError(status, exc.code)
+
+
+def valid_json(value: Any, level: int = 0) -> bool:
+    """JSON that fits the limits of a request: two levels of containers at most, finite numbers,
+    text keys, and no NUL character (the database cannot store one)."""
+    if isinstance(value, dict):
+        if level >= MAX_DATA_LEVELS:
+            return False
+        return all(
+            isinstance(k, str) and "\x00" not in k and valid_json(v, level + 1)
+            for k, v in value.items()
+        )
+    if isinstance(value, list):
+        if level >= MAX_DATA_LEVELS:
+            return False
+        return all(valid_json(v, level + 1) for v in value)
+    if isinstance(value, str):
+        return "\x00" not in value
+    if isinstance(value, float):
+        return math.isfinite(value)
+    return True
+
+
+def check_body_json(value: dict[str, Any]) -> None:
+    """``data`` of an action and ``options`` of a room: at most 8 KiB and 2 levels deep."""
+    if not valid_json(value):
+        raise ApiError(422, "invalid_action")
+    if len(json.dumps(value, ensure_ascii=False).encode("utf-8")) > MAX_DATA_BYTES:
+        raise ApiError(422, "invalid_action")
+
+
+def default_band(person: Person) -> str:
+    """The band of a new player: every member is an adult; a dependent by the share weight."""
+    if person.is_member or person.weight_permille >= 1000:
+        return "adult"
+    if person.weight_permille >= 700:
+        return "teen"
+    if person.weight_permille >= 400:
+        return "child"
+    return "small"
+
+
+def controlled(roster: Roster) -> frozenset[uuid.UUID]:
+    """The people the caller's phone plays for: itself and the dependents it guards."""
+    me = roster.me.id
+    guarded = {
+        p.id
+        for p in roster.people.values()
+        if p.kind == "dependent" and p.guardian_person_id == me
+    }
+    return frozenset({me, *guarded})
+
+
+def new_player(person: Person) -> dict[str, Any]:
+    return {
+        "id": str(person.id),
+        "band": default_band(person),
+        "nokhodi": False,
+        "team": None,
+        "left": False,
+    }
+
+
+def engine_player(entry: dict[str, Any]) -> Player:
+    return Player(entry["id"], entry["band"], entry["nokhodi"], entry["team"])
+
+
+def next_host(room: Room, roster: Roster) -> uuid.UUID | None:
+    """The member who joined first and is still there; for a dependent, the guardian."""
+    for entry in room.players:
+        if entry["left"]:
+            continue
+        person = roster.people.get(uuid.UUID(entry["id"]))
+        if person is None:
+            continue
+        if person.is_member:
+            return person.id
+        guardian = person.guardian_person_id
+        if guardian is not None and guardian in roster.people:
+            return guardian
+    return None
+
+
+def effective_host(room: Room, roster: Roster) -> uuid.UUID:
+    """The host as of now: a host who left, or is not in the group any more, is replaced."""
+    host = str(room.host_id)
+    if room.host_id in roster.people and any(
+        p["id"] == host and not p["left"] for p in room.players
+    ):
+        return room.host_id
+    return next_host(room, roster) or room.host_id
+
+
+@dataclass
+class Txn:
+    """What an operation works on, inside the transaction of ``_change``."""
+
+    s: AsyncSession
+    roster: Roster
+    room: Room
+    engine: Engine
+    ctx: Ctx
+    mine: frozenset[uuid.UUID]
+    touched: list[tuple[uuid.UUID, int]]
+    deleted: bool = False
+
+
+async def _noop(_: Txn) -> None:
+    return None
+
+
+class GameService:
+    """``engines`` is the registry (game name to engine) and ``items`` gives the pack of a game
+    cut to a level; both are arguments so that tests can bring their own."""
+
+    def __init__(
+        self,
+        auth: AuthService,
+        engines: dict[str, Engine],
+        items: ItemsFn,
+        hub: RoomHub,
+        *,
+        clock: Clock = now_ms,
+        rng: random.Random | None = None,
+    ) -> None:
+        self.auth = auth
+        self.engines = engines
+        self.items = items
+        self.hub = hub
+        self.clock = clock
+        self.rng = rng or random.SystemRandom()
+
+    # ------------------------------------------------------------------ helpers
+    def _session(self, member: Membership):  # noqa: ANN202 - context manager
+        return tenant_session(member.user_id, member.group_id, sessionmaker=self.auth.sm)
+
+    def _engine(self, game: str) -> Engine:
+        engine = self.engines.get(game)
+        if engine is None:
+            raise not_found()
+        return engine
+
+    def _ctx(self, room: Room) -> Ctx:
+        return Ctx(now=self.clock(), rng=self.rng, items=self.items(room.game, room.level))
+
+    async def _names(self, s: AsyncSession, roster: Roster) -> dict[uuid.UUID, str]:
+        rows = (await s.execute(_PROFILES)).all()
+        names = {row.person_id: row.display_name or "" for row in rows}
+        for person in roster.people.values():
+            if not person.is_member:
+                names[person.id] = person.display_name or ""
+        return names
+
+    def _present(
+        self, room: Room, engine: Engine, ctx: Ctx, roster: Roster, names: dict[uuid.UUID, str]
+    ) -> dict[str, Any]:
+        """The ``Room`` of the contract for the caller's phone. A player who is not in the group
+        any more shows as left."""
+        mine = controlled(roster)
+        scores = engine.scores(room.state) if room.status != "lobby" else {}
+        players: list[dict[str, Any]] = []
+        my_ids: list[uuid.UUID] = []
+        for entry in room.players:
+            pid = uuid.UUID(entry["id"])
+            person = roster.people.get(pid)
+            gone = entry["left"] or person is None
+            players.append(
+                {
+                    "id": pid,
+                    "name": names.get(pid, ""),
+                    "dependent": person is not None and not person.is_member,
+                    "band": entry["band"],
+                    "nokhodi": entry["nokhodi"],
+                    "team": entry["team"],
+                    "score": int(scores.get(entry["id"], 0)),
+                    "left": gone,
+                }
+            )
+            if not gone and pid in mine:
+                my_ids.append(pid)
+        host = effective_host(room, roster)
+        view = None
+        deadline = None
+        if room.status != "lobby":
+            view = engine.view(room.state, frozenset(str(i) for i in my_ids), ctx)
+            if room.status == "playing":
+                deadline = engine.deadline(room.state)
+        return {
+            "id": room.id,
+            "group_id": room.group_id,
+            "game": room.game,
+            "level": room.level,
+            "status": room.status,
+            "rev": room.rev,
+            "now": ctx.now,
+            "deadline": deadline,
+            "host_id": host,
+            "is_host": host == roster.me.id,
+            "my_player_ids": my_ids,
+            "players": players,
+            "options": room.options,
+            "view": view,
+        }
+
+    # ---- the pure rules on a working copy of a room
+    def _remove(self, room: Room, engine: Engine | None, ctx: Ctx | None, ids: set[str]) -> None:
+        """Takes players out: gone in a lobby, skipped (``left``) in a game."""
+        if not ids:
+            return
+        if room.status == "lobby":
+            room.players = [p for p in room.players if p["id"] not in ids]
+            return
+        for entry in room.players:
+            if entry["id"] in ids and not entry["left"]:
+                if room.status == "playing" and engine is not None and ctx is not None:
+                    room.state = engine.leave(room.state, entry["id"], ctx)
+                entry["left"] = True
+
+    def _settle(self, room: Room, engine: Engine | None, ctx: Ctx | None, roster: Roster) -> bool:
+        """After every change: players who left the group are skipped, a host who left is
+        replaced, a game below ``min_players`` or over finishes. True when nobody is left."""
+        known = set(roster.people)
+        gone = {p["id"] for p in room.players if not p["left"] and uuid.UUID(p["id"]) not in known}
+        self._remove(room, engine, ctx, gone)
+        active = [p for p in room.players if not p["left"]]
+        if not active:
+            return True
+        room.host_id = effective_host(room, roster)
+        if room.status == "playing" and engine is not None:
+            if engine.finished(room.state) or len(active) < engine.min_players:
+                room.status = "finished"
+        return False
+
+    def _depart(self, room: Room, ids: set[str], roster: Roster) -> bool:
+        """Takes players out of a room that is not the one of the request. True: delete it."""
+        engine = self.engines.get(room.game)
+        ctx = self._ctx(room) if engine is not None else None
+        if room.status == "playing" and engine is not None and ctx is not None:
+            room.state = engine.tick(room.state, ctx)
+        self._remove(room, engine, ctx, ids)
+        return self._settle(room, engine, ctx, roster)
+
+    async def _save(
+        self,
+        s: AsyncSession,
+        room: Room,
+        loaded: Room,
+        deleted: bool,
+        touched: list[tuple[uuid.UUID, int]],
+    ) -> None:
+        if deleted:
+            await store.delete(s, room.id)
+            touched.append((room.id, loaded.rev + 1))
+        elif room != loaded:
+            room.rev = loaded.rev + 1
+            await store.update(s, room)
+            touched.append((room.id, room.rev))
+
+    async def _leave_elsewhere(
+        self,
+        s: AsyncSession,
+        roster: Roster,
+        keep: uuid.UUID | None,
+        touched: list[tuple[uuid.UUID, int]],
+    ) -> None:
+        """A phone is in one room of a group: its players leave every other open room. The caller
+        holds the lock of the group, so two such requests cannot run together."""
+        mine = {str(i) for i in controlled(roster)}
+        for other in await store.open_rooms(s, roster.group_id, lock=True):
+            ids = {p["id"] for p in other.players if not p["left"] and p["id"] in mine}
+            if other.id == keep or not ids:
+                continue
+            loaded = copy.deepcopy(other)
+            empty = self._depart(other, ids, roster)
+            await self._save(s, other, loaded, empty, touched)
+
+    async def _publish(self, touched: list[tuple[uuid.UUID, int]]) -> None:
+        for room_id, rev in touched:
+            await self.hub.publish(room_id, rev)
+
+    async def _change(
+        self,
+        member: Membership,
+        room_id: uuid.UUID,
+        op: Callable[[Txn], Awaitable[None]],
+        *,
+        lock_group: bool = False,
+    ) -> dict[str, Any] | None:
+        """The one way to change a room. ``op`` works on a ``Txn`` and raises ``ApiError`` or
+        ``GameError`` to refuse; the deadlines that were over are still written then. Returns the
+        room for the caller, or None when the room is gone."""
+        touched: list[tuple[uuid.UUID, int]] = []
+        failure: ApiError | GameError | None = None
+        response: dict[str, Any] | None = None
+        async with self._session(member) as s:
+            # Lock order: the group (when asked for), then the room, then the people are read.
+            if lock_group:
+                roster = await locked_roster(s, member.group_id, member.user_id)
+            room = await store.fetch(s, room_id, lock=True)
+            if room is None or room.group_id != member.group_id:
+                raise not_found()
+            if not lock_group:
+                roster = await read_roster(s, member.group_id, member.user_id)
+            engine = self._engine(room.game)
+            ctx = self._ctx(room)
+            loaded = copy.deepcopy(room)
+            if room.status == "playing":
+                room.state = engine.tick(room.state, ctx)
+            t = Txn(s, roster, room, engine, ctx, controlled(roster), touched)
+            t.deleted = self._settle(room, engine, ctx, roster)
+            if t.deleted:
+                failure = not_found()  # nobody is in the room any more
+            else:
+                ticked = copy.deepcopy(room)
+                try:
+                    await op(t)
+                except (ApiError, GameError) as exc:
+                    failure = exc
+                    t.room, t.deleted = ticked, False
+                else:
+                    if not t.deleted:
+                        t.deleted = self._settle(t.room, engine, ctx, roster)
+            await self._save(s, t.room, loaded, t.deleted, touched)
+            if failure is None and not t.deleted:
+                names = await self._names(s, roster)
+                response = self._present(t.room, engine, ctx, roster, names)
+        await self._publish(touched)
+        if isinstance(failure, GameError):
+            raise game_error(failure)
+        if failure is not None:
+            raise failure
+        return response
+
+    # ------------------------------------------------------------------ reading
+    async def catalog(self, member: Membership) -> dict[str, Any]:
+        async with self._session(member) as s:
+            allowed = bool((await s.execute(_ALLOWED)).scalar_one())
+        games = [
+            {
+                "game": e.game,
+                "levels": list(e.levels),
+                "min_players": e.min_players,
+                "max_players": e.max_players,
+            }
+            for e in sorted(self.engines.values(), key=lambda e: e.game)
+        ]
+        return {"can_open": allowed, "games": games}
+
+    async def list_rooms(self, member: Membership) -> dict[str, Any]:
+        async with self._session(member) as s:
+            roster = await read_roster(s, member.group_id, member.user_id)
+            await store.purge_expired(s, member.group_id)
+            rooms = await store.open_rooms(s, member.group_id)
+        mine = {str(i) for i in controlled(roster)}
+        known = {str(i) for i in roster.people}
+        summaries = []
+        for room in rooms:
+            active = [p for p in room.players if not p["left"] and p["id"] in known]
+            summaries.append(
+                {
+                    "id": room.id,
+                    "game": room.game,
+                    "level": room.level,
+                    "status": room.status,
+                    "host_id": effective_host(room, roster),
+                    "player_count": len(active),
+                    "joined": any(p["id"] in mine for p in active),
+                }
+            )
+        return {"rooms": summaries}
+
+    async def _read(self, member: Membership, room_id: uuid.UUID) -> dict[str, Any]:
+        """The room for the caller. No lock and no write unless a deadline is over."""
+        async with self._session(member) as s:
+            room = await store.fetch(s, room_id)
+            if room is None or room.group_id != member.group_id:
+                raise not_found()
+            roster = await read_roster(s, member.group_id, member.user_id)
+            engine = self._engine(room.game)
+            ctx = self._ctx(room)
+            if room.status != "playing" or engine.tick(room.state, ctx) == room.state:
+                names = await self._names(s, roster)
+                return self._present(room, engine, ctx, roster, names)
+        return await self._changed(member, room_id, _noop)
+
+    async def get_room(
+        self, member: Membership, room_id: uuid.UUID, after_rev: int | None, wait: int
+    ) -> dict[str, Any] | None:
+        """The room, or None (204) when its ``rev`` is still ``after_rev`` after ``wait`` seconds.
+
+        No transaction is open while the request waits; every wake-up reads the room again, with
+        the access check of a normal read. The wait ends at the deadline of the room, where the
+        read writes the ticked state and so changes ``rev``.
+        """
+        if after_rev is None or wait <= 0:
+            room = await self._read(member, room_id)
+            return room if after_rev is None or room["rev"] != after_rev else None
+        started = time.monotonic()
+        waiter = self.hub.register(room_id, member.user_id)
+        try:
+            while True:
+                if waiter is not None:
+                    waiter.event.clear()  # a change after this point is seen by the read below
+                room = await self._read(member, room_id)
+                if room["rev"] != after_rev:
+                    return room
+                remaining = wait - (time.monotonic() - started)
+                if waiter is None or waiter.displaced or not self.hub.live or remaining <= 0:
+                    return None
+                until_deadline = (
+                    None if room["deadline"] is None else (room["deadline"] - room["now"]) / 1000
+                )
+                if until_deadline is not None and until_deadline > 0:
+                    remaining = min(remaining, until_deadline + 0.05)
+                await waiter.wait(remaining)
+        finally:
+            if waiter is not None:
+                self.hub.unregister(waiter)
+
+    # ------------------------------------------------------------------ opening
+    async def open_room(self, member: Membership, body: RoomCreateIn) -> dict[str, Any]:
+        engine = self.engines.get(body.game)
+        if engine is None:
+            raise ApiError(422, "invalid_action")
+        if body.level == "adult":
+            raise ApiError(403, "level_not_allowed")
+        if body.level not in LEVELS or body.level not in engine.levels:
+            raise ApiError(422, "invalid_action")
+        check_body_json(body.options)
+        try:
+            options = engine.options(body.options)
+        except GameError as exc:
+            raise game_error(exc) from None
+        await self.auth.limiter.hit("games:room:usr", str(member.user_id), *ROOMS_PER_USER)
+        touched: list[tuple[uuid.UUID, int]] = []
+        try:
+            async with self._session(member) as s:
+                roster = await locked_roster(s, member.group_id, member.user_id)
+                if not bool((await s.execute(_ALLOWED)).scalar_one()):
+                    raise ApiError(403, "games_locked")
+                await store.purge_expired(s, member.group_id)
+                await self._leave_elsewhere(s, roster, None, touched)
+                if await store.count_open(s, member.group_id) >= MAX_OPEN_ROOMS:
+                    raise ApiError(409, "too_many_rooms")
+                room = Room(
+                    id=uuid.uuid4(),
+                    group_id=member.group_id,
+                    game=body.game,
+                    level=body.level,
+                    status="lobby",
+                    host_id=roster.me.id,
+                    players=[new_player(roster.me)],
+                    options=options,
+                    state={},
+                    recent=[],
+                    rev=1,
+                )
+                await store.insert(s, room)
+                touched.append((room.id, room.rev))
+                names = await self._names(s, roster)
+                response = self._present(room, engine, self._ctx(room), roster, names)
+        except DBAPIError as exc:
+            # The insert policy refused the row: the right to open a room ended meanwhile.
+            if getattr(exc.orig, "sqlstate", None) == _INSUFFICIENT_PRIVILEGE:
+                raise ApiError(403, "games_locked") from None
+            raise
+        await self._publish(touched)
+        return response
+
+    # ------------------------------------------------------------------ changing
+    async def join(
+        self, member: Membership, room_id: uuid.UUID, player_ids: list[uuid.UUID] | None
+    ) -> dict[str, Any]:
+        async def op(t: Txn) -> None:
+            await self._op_join(t, player_ids)
+
+        return await self._changed(member, room_id, op, lock_group=True)
+
+    async def leave(
+        self, member: Membership, room_id: uuid.UUID, player_ids: list[uuid.UUID] | None
+    ) -> None:
+        async def op(t: Txn) -> None:
+            self._op_leave(t, player_ids)
+
+        await self._change(member, room_id, op)
+
+    async def patch_player(
+        self, member: Membership, room_id: uuid.UUID, player_id: uuid.UUID, body: PlayerPatchIn
+    ) -> dict[str, Any]:
+        async def op(t: Txn) -> None:
+            self._op_patch(t, player_id, body)
+
+        return await self._changed(member, room_id, op)
+
+    async def start(self, member: Membership, room_id: uuid.UUID) -> dict[str, Any]:
+        return await self._changed(member, room_id, self._op_start)
+
+    async def again(self, member: Membership, room_id: uuid.UUID) -> dict[str, Any]:
+        return await self._changed(member, room_id, self._op_again)
+
+    async def delete(self, member: Membership, room_id: uuid.UUID) -> None:
+        await self._change(member, room_id, self._op_delete)
+
+    async def act(self, member: Membership, room_id: uuid.UUID, body: ActionIn) -> dict[str, Any]:
+        check_body_json(body.data)
+        await self.auth.limiter.hit("games:action:usr", str(member.user_id), *ACTIONS_PER_USER)
+
+        async def op(t: Txn) -> None:
+            self._op_action(t, body)
+
+        return await self._changed(member, room_id, op)
+
+    async def _changed(
+        self,
+        member: Membership,
+        room_id: uuid.UUID,
+        op: Callable[[Txn], Awaitable[None]],
+        *,
+        lock_group: bool = False,
+    ) -> dict[str, Any]:
+        room = await self._change(member, room_id, op, lock_group=lock_group)
+        if room is None:  # the room ended with this change; the caller asked for a room
+            raise not_found()
+        return room
+
+    # ---- the operations, each on the working copy of the locked room
+    def _need_host(self, t: Txn) -> None:
+        if t.room.host_id != t.roster.me.id:
+            raise ApiError(403, "not_allowed")
+
+    async def _op_join(self, t: Txn, player_ids: list[uuid.UUID] | None) -> None:
+        room, roster = t.room, t.roster
+        ids = list(dict.fromkeys(player_ids)) if player_ids else [roster.me.id]
+        persons: list[Person] = []
+        for pid in ids:
+            person = roster.people.get(pid)
+            if person is None:
+                raise not_found()
+            if pid not in t.mine:
+                raise ApiError(403, "not_allowed")
+            persons.append(person)
+        existing = {p["id"]: p for p in room.players}
+        fresh: list[Person] = []
+        for person in persons:
+            entry = existing.get(str(person.id))
+            if entry is None:
+                fresh.append(person)
+            elif entry["left"]:
+                raise ApiError(409, "wrong_phase")  # who left a game that started stays out
+        if not fresh:
+            return
+        if room.status == "finished" or (room.status == "playing" and not t.engine.late_join):
+            raise ApiError(409, "wrong_phase")
+        active = sum(1 for p in room.players if not p["left"])
+        if active + len(fresh) > t.engine.max_players:
+            raise ApiError(409, "room_full")
+        for person in fresh:
+            entry = new_player(person)
+            room.players.append(entry)
+            if room.status == "playing":
+                room.state = t.engine.join(room.state, engine_player(entry), t.ctx)
+        # Last, so that a refusal above leaves the other rooms alone.
+        await self._leave_elsewhere(t.s, roster, room.id, t.touched)
+
+    def _op_leave(self, t: Txn, player_ids: list[uuid.UUID] | None) -> None:
+        room = t.room
+        if player_ids is None:
+            gone = {p["id"] for p in room.players if not p["left"] and uuid.UUID(p["id"]) in t.mine}
+        else:
+            gone = set()
+            for pid in dict.fromkeys(player_ids):
+                entry = next((p for p in room.players if p["id"] == str(pid)), None)
+                if entry is None:
+                    raise not_found()
+                if pid not in t.mine:
+                    raise ApiError(403, "not_allowed")
+                if not entry["left"]:
+                    gone.add(entry["id"])
+        self._remove(room, t.engine, t.ctx, gone)
+
+    def _op_patch(self, t: Txn, player_id: uuid.UUID, body: PlayerPatchIn) -> None:
+        room = t.room
+        entry = next((p for p in room.players if p["id"] == str(player_id) and not p["left"]), None)
+        if entry is None:
+            raise not_found()
+        if room.host_id != t.roster.me.id and player_id not in t.mine:
+            raise ApiError(403, "not_allowed")
+        fields = body.model_fields_set
+        changes = {"band", "nokhodi", "team"} & fields
+        if changes and room.status != "lobby":
+            raise ApiError(409, "wrong_phase")
+        if body.band is not None:
+            person = t.roster.people.get(player_id)
+            if body.band != "adult" and (person is None or person.is_member):
+                raise ApiError(422, "invalid_action")  # only a dependent is below adult
+            entry["band"] = body.band
+        if body.nokhodi is not None:
+            entry["nokhodi"] = body.nokhodi
+        if "team" in fields:
+            if body.team is not None and not t.engine.teams:
+                raise ApiError(422, "invalid_action")
+            entry["team"] = body.team
+
+    async def _op_start(self, t: Txn) -> None:
+        room = t.room
+        self._need_host(t)
+        if room.status != "lobby":
+            raise ApiError(409, "wrong_phase")
+        active = [engine_player(p) for p in room.players if not p["left"]]
+        if len(active) < t.engine.min_players:
+            raise ApiError(409, "not_enough_players")
+        room.state = t.engine.start(active, room.options, t.ctx)
+        room.status = "playing"
+        room.recent = []
+
+    async def _op_again(self, t: Txn) -> None:
+        room = t.room
+        self._need_host(t)
+        if room.status != "finished":
+            raise ApiError(409, "wrong_phase")
+        room.players = [p for p in room.players if not p["left"]]
+        room.status = "lobby"
+        room.state = {}
+        room.recent = []
+
+    async def _op_delete(self, t: Txn) -> None:
+        self._need_host(t)
+        t.deleted = True
+
+    def _op_action(self, t: Txn, body: ActionIn) -> None:
+        room = t.room
+        entry = next((p for p in room.players if p["id"] == str(body.player_id)), None)
+        if entry is None:
+            raise not_found()
+        # The phone must control the player it names; the request is not trusted for that.
+        if body.player_id not in t.mine:
+            raise ApiError(403, "not_allowed")
+        if entry["left"]:
+            raise ApiError(409, "wrong_phase")
+        if body.type in HOST_ACTIONS[""] | HOST_ACTIONS.get(room.game, frozenset()):
+            self._need_host(t)
+        action_id = str(body.action_id)
+        if action_id in room.recent:  # a repeat changes nothing
+            return
+        if room.status != "playing":
+            raise ApiError(409, "wrong_phase")
+        room.state = t.engine.apply(room.state, entry["id"], body.type, body.data, t.ctx)
+        room.recent = [*room.recent, action_id][-RECENT_ACTIONS:]
