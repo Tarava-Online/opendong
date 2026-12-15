@@ -15,8 +15,10 @@ import 'fal_store.dart';
 import 'hafez.dart';
 
 /// How long the gift of the group is waited for before the right is judged
-/// without it.
-const falGiftTimeout = Duration(seconds: 4);
+/// without it; tests shorten it.
+final falGiftTimeoutProvider = Provider<Duration>(
+  (ref) => const Duration(seconds: 4),
+);
 
 final falStoreProvider = Provider<FalStore>(
   (ref) => FalStore(ref.watch(secureKeyValueStoreProvider)),
@@ -49,7 +51,7 @@ final falAccessProvider = FutureProvider.autoDispose<FalAccess>((ref) async {
       gift = await ref
           .read(giftApiProvider)
           .state(groupId)
-          .timeout(falGiftTimeout);
+          .timeout(ref.read(falGiftTimeoutProvider));
     } on ApiException {
       gift = null;
     } on TimeoutException {

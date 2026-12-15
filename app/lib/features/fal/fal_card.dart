@@ -7,8 +7,10 @@ import '../../theme/app_icons.dart';
 import '../../theme/app_tokens.dart';
 
 /// On the group screen: opens the Hafez fal. The colours are the theme's, so
-/// a seasonal skin dresses it without any code here. The screen itself shows
-/// the closed state, so the card is always there.
+/// a seasonal skin dresses it without any code here. It uses the primary
+/// container, a role every skin sets; `secondary` is the colour of credit and
+/// stays out of it. The screen itself shows the closed state, so the card is
+/// always there.
 class FalCard extends StatelessWidget {
   const FalCard({super.key});
 
@@ -21,11 +23,11 @@ class FalCard extends StatelessWidget {
       padding: EdgeInsets.only(bottom: tokens.spaceMd),
       child: Card(
         key: const Key('fal-card'),
-        color: scheme.secondaryContainer,
+        color: scheme.primaryContainer,
         clipBehavior: Clip.antiAlias,
         child: ListTile(
-          iconColor: scheme.onSecondaryContainer,
-          textColor: scheme.onSecondaryContainer,
+          iconColor: scheme.onPrimaryContainer,
+          textColor: scheme.onPrimaryContainer,
           leading: const Icon(AppIcons.events),
           title: Text(l10n.falCardTitle),
           subtitle: Text(l10n.falCardBody),
