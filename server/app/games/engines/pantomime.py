@@ -9,7 +9,6 @@ from app.games.engines.common import (
     check_keys,
     draw,
     ensure_pool,
-    family_only,
     find,
     int_option,
     need_bool,
@@ -229,7 +228,7 @@ class Pantomime:
         p = require_player(s, player_id)
         phase = s["phase"]
         actor = find(s, s["actor_id"]) if s["actor_id"] else None
-        family = family_only(s)
+        family = actor is not None and actor["band"] != "adult"
         if type == "begin":
             if phase != "ready":
                 raise GameError("wrong_phase")

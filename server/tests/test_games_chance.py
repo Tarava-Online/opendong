@@ -179,12 +179,18 @@ def test_chore_picks_follow_the_weights_in_a_large_sample():
         assert abs(counts[pid] / n - expected) < 0.03, counts
 
 
-def test_a_child_in_the_room_means_family_cards():
-    state, ctx = new(4, "chore", bands={3: "child"}, seed=3)
-    for _ in range(40):
-        state = go(state, ctx, "p0", "roll")
-        assert state["card"]["level"] == "family"
-        state = go(state, ctx, "p0", "next")
+def test_the_level_follows_the_picked_player_not_the_room():
+    adult_levels, teen_levels = set(), set()
+    for seed in range(30):
+        state, ctx = new(4, "chore", bands={2: "teen", 3: "child"}, seed=seed)
+        for _ in range(30):
+            state = go(state, ctx, "p0", "roll")
+            assert state["picked"] != "p3"  # a child is never picked
+            levels = teen_levels if state["picked"] == "p2" else adult_levels
+            levels.add(state["card"]["level"])
+            state = go(state, ctx, "p0", "next")
+    assert teen_levels == {"family"}
+    assert adult_levels == {"family", "friends"}
 
 
 def test_chore_cards_do_not_repeat_until_the_pool_is_empty():
@@ -458,14 +464,11 @@ def test_a_new_player_can_be_picked_and_a_new_child_cannot_in_chore():
     assert seen == {"p0", "a"}
 
 
-def test_a_dependent_cannot_join_while_a_friends_card_is_shown_or_without_family_cards():
+def test_a_dependent_cannot_join_without_family_cards():
     state, ctx = rolled(2, "chore")
-    state["card"]["level"] = "friends"
     kid = Player("k", "child", False, None)
-    refused("wrong_phase", E.join, state, kid, ctx)
-    E.join(state, Player("a", "adult", False, None), ctx)
-    state["card"]["level"] = "family"
-    E.join(state, kid, ctx)
+    state["card"]["level"] = "friends"
+    E.join(state, kid, ctx)  # a friends card on the table does not matter
     friends_only = make_items(family=0, friends=2)
     state, ctx = new(2, "chore", items=friends_only)
     refused("not_allowed", E.join, state, kid, make_ctx(friends_only))

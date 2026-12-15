@@ -398,13 +398,11 @@ def test_a_player_who_left_can_join_again_and_keeps_the_score():
     assert state["scores"]["p2"] == 4 and len(state["players"]) == 3
 
 
-def test_a_dependent_cannot_join_while_a_friends_card_is_shown_or_without_family_cards():
+def test_a_dependent_cannot_join_without_family_cards():
     state, ctx = to_card(2, cards=30)
-    state["card"]["level"] = "friends"
     kid = Player("k", "child", False, None)
-    refused("wrong_phase", E.join, state, kid, ctx)
-    E.join(state, Player("a", "adult", False, None), ctx)
-    state["card"]["level"] = "family"
+    E.join(state, kid, ctx)  # a friends card on the table does not matter
+    state["card"]["level"] = "friends"
     E.join(state, kid, ctx)
     friends_only = make_items(family=0, friends=2, kinds=True)
     state, ctx = new(2, items=friends_only)
@@ -415,28 +413,32 @@ def test_a_dependent_cannot_join_while_a_friends_card_is_shown_or_without_family
 # --- bands and the pool -------------------------------------------------------------------
 
 
-def test_a_child_in_the_room_means_family_cards():
-    state, ctx = new(3, bands={2: "child"}, cards=60, seed=3)
-    for n in range(40):
-        kind = ("truth", "dare")[n % 2]
-        state = go(state, ctx, state["current"], "choose", {"kind": kind})
-        assert state["card"]["level"] == "family", n
-        state = go(state, ctx, state["current"], "pass")
+def test_the_level_follows_the_current_player_not_the_room():
+    adult_levels, child_levels = set(), set()
+    for seed in range(30):
+        state, ctx = new(3, bands={2: "child"}, cards=60, seed=seed)
+        for n in range(30):
+            cur = state["current"]
+            state = go(state, ctx, cur, "choose", {"kind": ("truth", "dare")[n % 2]})
+            (child_levels if cur == "p2" else adult_levels).add(state["card"]["level"])
+            state = go(state, ctx, cur, "pass")
+    assert child_levels == {"family"}
+    assert adult_levels == {"family", "friends"}
 
 
-def test_a_child_who_joins_later_changes_the_cards_from_then_on():
+def test_a_child_who_joins_later_does_not_change_the_cards_of_adults():
     state, ctx = new(2, cards=60, seed=4)
-    seen_friends = False
-    for n in range(25):
-        state = go(state, ctx, state["current"], "choose", {"kind": ("truth", "dare")[n % 2]})
-        seen_friends |= state["card"]["level"] == "friends"
-        state = go(state, ctx, state["current"], "pass")
-    assert seen_friends  # adults only: both levels
     state = E.join(state, Player("k", "child", False, None), ctx)
-    for n in range(25):
-        state = go(state, ctx, state["current"], "choose", {"kind": ("truth", "dare")[n % 2]})
-        assert state["card"]["level"] == "family"
-        state = go(state, ctx, state["current"], "pass")
+    adult_levels = set()
+    for n in range(45):
+        cur = state["current"]
+        state = go(state, ctx, cur, "choose", {"kind": ("truth", "dare")[n % 2]})
+        if cur == "k":
+            assert state["card"]["level"] == "family"
+        else:
+            adult_levels.add(state["card"]["level"])
+        state = go(state, ctx, cur, "pass")
+    assert adult_levels == {"family", "friends"}
 
 
 def test_cards_do_not_repeat_until_the_pool_of_the_kind_is_empty():

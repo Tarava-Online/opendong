@@ -29,9 +29,7 @@ def letter(char, difficulty=1, n=0):
 
 
 DIFFICULTIES = [1, 1, 2, 3, 4, 1, 2, 3, 4, 2]
-LETTERS = [
-    letter(c, d, n) for n, (c, d) in enumerate(zip("بمسکژتشرنچ", DIFFICULTIES, strict=True))
-]
+LETTERS = [letter(c, d, n) for n, (c, d) in enumerate(zip("بمسکژتشرنچ", DIFFICULTIES, strict=True))]
 
 
 def new(n=3, seed=1, bands=None, nokhodi=(), items=None, **opts):
@@ -314,9 +312,7 @@ def test_points_unique_shared_and_alone():
 
 
 def test_an_empty_text_and_a_wrong_letter_give_nothing():
-    state, ctx = play_round(
-        [{"name": "", "family": "   ", "city": "مشهد"}, {"name": "بابک"}, {}]
-    )
+    state, ctx = play_round([{"name": "", "family": "   ", "city": "مشهد"}, {"name": "بابک"}, {}])
     for col in COLS3:
         assert cells(state, ctx, "p0", col)["points"] == 0
     assert cells(state, ctx, "p0", "city")["text"] == "مشهد"

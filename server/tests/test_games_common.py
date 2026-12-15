@@ -38,9 +38,7 @@ def make_players(
     teams: dict[int, int] | None = None,
 ) -> list[Player]:
     bands, teams = bands or {}, teams or {}
-    return [
-        Player(f"p{i}", bands.get(i, "adult"), i in nokhodi, teams.get(i)) for i in range(n)
-    ]
+    return [Player(f"p{i}", bands.get(i, "adult"), i in nokhodi, teams.get(i)) for i in range(n)]
 
 
 def make_ctx(items, now: int = 1_000_000, seed: int = 1) -> Ctx:

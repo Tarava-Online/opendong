@@ -10,7 +10,6 @@ from app.games.engines.common import (
     check_keys,
     draw,
     ensure_pool,
-    family_only,
     find,
     int_option,
     need_bool,
@@ -113,9 +112,6 @@ class TruthDare:
         if old is not None and not old["left"]:
             return s
         if row["band"] != "adult":
-            # Public content that is on the table must already be family, and so must the rest.
-            if s["card"] is not None and s["card"]["level"] != "family":
-                raise GameError("wrong_phase")
             try:
                 ensure_pool(ctx.items, True, KINDS)
             except GameError:
@@ -167,7 +163,7 @@ class TruthDare:
             if kind not in KINDS:
                 raise GameError("invalid_action")
             item, s["used"] = draw(
-                ctx.items, s["used"], p["band"], family_only(s), ctx.rng, kind=kind
+                ctx.items, s["used"], p["band"], p["band"] != "adult", ctx.rng, kind=kind
             )
             s["card"] = snap(item)
             s["cards_left"] -= 1

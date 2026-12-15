@@ -127,9 +127,7 @@ def test_start_keep_uses_the_lobby_teams_and_spreads_the_rest():
 
 def test_start_keep_with_a_team_of_one_is_refused():
     players = make_players(6, teams={0: 0, 1: 1, 2: 1, 3: 1, 4: 1, 5: 1})
-    refused(
-        "not_enough_players", E.start, players, E.options({"balance": "keep"}), make_ctx(ITEMS)
-    )
+    refused("not_enough_players", E.start, players, E.options({"balance": "keep"}), make_ctx(ITEMS))
 
 
 def test_start_refuses_bad_players_and_empty_packs():
@@ -627,15 +625,18 @@ def test_leave_after_finish_only_marks_the_player():
 # --- words and bands ----------------------------------------------------------------------
 
 
-def test_a_child_in_the_room_means_family_words_for_everybody():
-    state, ctx = new(rounds=5, bands={3: "child"}, seed=7)
-    for _ in range(10):
-        state = go(state, ctx, state["actor_id"], "begin", now=state["deadline"] or T0)
-        assert "-family-" in state["word"]["id"], state["word"]
-        state = E.tick(state, at(ctx, state["deadline"] + 10_000))
-        if E.finished(state):
-            break
-    assert E.finished(state)
+def test_the_level_follows_the_actor_not_the_room():
+    adult_levels, child_levels = set(), set()
+    for seed in range(40):
+        state, ctx = new(rounds=3, bands={3: "child"}, seed=seed)
+        while not E.finished(state):
+            actor = state["actor_id"]
+            state = go(state, ctx, actor, "begin", now=state["deadline"] or T0)
+            level = state["word"]["level"]
+            (child_levels if actor == "p3" else adult_levels).add(level)
+            state = E.tick(state, at(ctx, state["deadline"] + 10_000))
+    assert child_levels == {"family"}
+    assert adult_levels == {"family", "friends"}
 
 
 def test_the_difficulty_follows_the_band_of_the_actor():

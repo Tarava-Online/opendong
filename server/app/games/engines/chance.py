@@ -10,7 +10,6 @@ from app.games.engines.common import (
     check_keys,
     draw,
     ensure_pool,
-    family_only,
     find,
     need_bool,
     need_data,
@@ -119,8 +118,6 @@ class Chance:
         if old is not None and not old["left"]:
             return s
         if row["band"] != "adult":
-            if s["card"] is not None and s["card"]["level"] != "family":
-                raise GameError("wrong_phase")
             if s["mode"] == "chore":
                 try:
                     ensure_pool(ctx.items, True)
@@ -193,13 +190,8 @@ class Chance:
             s["before"] = dict(s["weights"])
             _update_weights(s, picked)
             if mode == "chore":
-                item, s["used"] = draw(
-                    ctx.items,
-                    s["used"],
-                    find(s, picked)["band"],
-                    family_only(s),
-                    ctx.rng,
-                )
+                band = find(s, picked)["band"]
+                item, s["used"] = draw(ctx.items, s["used"], band, band != "adult", ctx.rng)
                 s["card"] = snap(item)
         elif mode == "dice":
             rows = s["players"]
