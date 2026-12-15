@@ -88,6 +88,32 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/skin/cover/{sha256}:
+    get:
+      operationId: skinCover
+      tags: [appearance]
+      x-opendong-since: "0.11.1"
+      summary: The default cover of the current skin
+      description: The app offers it for a new event and uploads it like any other cover.
+      parameters:
+        - name: sha256
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: PNG or WebP, at most 512 KiB and 1024 pixels a side.
+          content:
+            image/png:
+              schema: { type: string, format: binary }
+            image/webp:
+              schema: { type: string, format: binary }
+        "404":
+          description: Not the cover of the current skin.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
   /healthz:
     get:
       operationId: healthz
@@ -1925,6 +1951,9 @@ paths:
         token is sent. A server that does not encrypt its stored files returns URLs of its
         object store instead and answers 404 here. The connection is broken off when the stored
         object turns out to be damaged: compare the received size with `Content-Length`.
+        Since 0.11.1 the URL also has a query parameter `v`: the same text in every URL of one
+        object, whose content never changes, so that a client can keep the picture. It is not a
+        permission and the server does not read it.
       security: []
       parameters:
         - name: token
@@ -3776,7 +3805,7 @@ components:
           oneOf:
             - type: "null"
             - type: object
-              required: [id, from, to, light, dark, banner]
+              required: [id, from, to, light, dark, banner, cover]
               properties:
                 id: { type: string }
                 from: { type: string, format: date }
@@ -3799,6 +3828,11 @@ components:
                     image:
                       type: [string, "null"]
                       description: SHA-256 of the picture at /v1/skin/banner/{sha256}.
+                cover:
+                  type: [string, "null"]
+                  description: |
+                    SHA-256 of the default cover for new events at /v1/skin/cover/{sha256}; since
+                    0.11.1.
     Error:
       type: object
       required: [error]

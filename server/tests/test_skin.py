@@ -60,6 +60,7 @@ def test_nothing_to_serve(tmp_path: Path) -> None:
         ),
         lambda s: s["banner"].update({"text": s["banner"]["background"]}),
         lambda s: s["banner"].update({"image": "../secret.png"}),
+        lambda s: s.update({"cover": "../secret.png"}),
         lambda s: s.update({"extra": 1}),
     ],
 )
@@ -157,3 +158,23 @@ async def test_the_api_serves_the_skin_without_signing_in(make_api, tmp_path: Pa
 async def test_the_api_answers_null_without_a_directory(make_api) -> None:
     api = await make_api()
     assert (await api.client.get("/v1/skin")).json() == {"skin": None}
+
+
+async def test_the_api_serves_the_default_cover(make_api, tmp_path: Path) -> None:
+    data = skin()
+    data["cover"] = "cover.png"
+    write(tmp_path, data)
+    api = await make_api(skin_dir=tmp_path)
+    # Not half a season: the picture is still on its way.
+    assert (await api.client.get("/v1/skin")).json() == {"skin": None}
+    (tmp_path / "cover.png").write_bytes(picture())
+
+    body = (await api.client.get("/v1/skin")).json()["skin"]
+    assert body["banner"]["image"] is None
+    got = await api.client.get(f"/v1/skin/cover/{body['cover']}")
+    assert got.status_code == 200
+    assert got.headers["content-type"] == "image/png"
+    assert got.content == picture()
+    # Each route gives its own picture only.
+    assert (await api.client.get(f"/v1/skin/banner/{body['cover']}")).status_code == 404
+    assert (await api.client.get("/v1/skin/cover/" + "0" * 64)).status_code == 404

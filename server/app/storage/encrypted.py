@@ -97,7 +97,7 @@ class EncryptedObjectStore:
         if content_type is None:  # avatars, receipts and covers
             content_type = "image/jpeg" if key.endswith(".jpg") else SEALED_CONTENT_TYPE
         token = self.keys.token(MediaLink(key, content_type, content_disposition), expires_in)
-        return f"{self.public_url}/v1/media/{token}"
+        return f"{self.public_url}/v1/media/{token}?v={self.keys.version(key)}"
 
     async def open(self, key: str) -> OpenMedia | None:
         """The object for reading, or None when it is gone. The caller closes it."""

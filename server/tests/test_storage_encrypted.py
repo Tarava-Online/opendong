@@ -224,6 +224,20 @@ async def test_an_image_url_says_jpeg(store: EncryptedObjectStore, http: httpx.A
     assert "content-disposition" not in answer.headers
 
 
+async def test_every_url_of_an_object_has_the_same_version(
+    store: EncryptedObjectStore, http: httpx.AsyncClient
+) -> None:
+    await store.put(NAME, b"photo", "image/jpeg")
+    first, second = (httpx.URL(store.presigned_get_url(NAME, 300)) for _ in range(2))
+    assert first.path != second.path
+    version = first.params["v"]
+    assert version == second.params["v"] and len(version) == 32
+    assert version != httpx.URL(store.presigned_get_url(FILE, 300)).params["v"]
+    # It is no permission: the token alone decides.
+    assert (await http.get(f"{PUBLIC}/v1/media/nonsense?v={version}")).status_code == 404
+    assert (await http.get(str(first.copy_remove_param("v")))).status_code == 200
+
+
 async def test_bad_expired_and_vanished_are_not_found(
     store: EncryptedObjectStore, http: httpx.AsyncClient
 ) -> None:

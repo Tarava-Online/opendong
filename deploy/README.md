@@ -437,6 +437,9 @@ picture first, then `skin.json` through a temporary name and `mv`. No restart is
 The files must be readable by everyone (mode 0644), because the API does not run as their
 owner, and animated pictures are not served.
 
+A second picture with the same limits can be named in `cover`: the app offers it as the cover of a
+new event. A server older than 0.11.1 refuses a `skin.json` that has it.
+
 `from` and `to` are calendar days on the phone, at most 45 of them. The colours for credit and
 debt cannot be changed, and a palette that is not readable is not served. Remove `skin.json` to
 withdraw it.
