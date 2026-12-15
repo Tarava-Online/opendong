@@ -59,6 +59,8 @@ class RemoteSkin {
     required this.subtitle,
     this.imageSha256,
     this.image,
+    this.coverSha256,
+    this.cover,
   });
 
   final String id;
@@ -76,13 +78,21 @@ class RemoteSkin {
   final String? imageSha256;
   final Uint8List? image;
 
+  /// The default cover of a new event.
+  final String? coverSha256;
+  final Uint8List? cover;
+
   /// Whether the calendar day [now] carries is one of the skin's days.
   bool isOn(DateTime now) {
     final day = DateTime.utc(now.year, now.month, now.day);
     return !day.isBefore(from) && !day.isAfter(to);
   }
 
-  RemoteSkin withImage(Uint8List bytes) => RemoteSkin(
+  RemoteSkin withImage(Uint8List bytes) => _with(image: bytes);
+
+  RemoteSkin withCover(Uint8List bytes) => _with(cover: bytes);
+
+  RemoteSkin _with({Uint8List? image, Uint8List? cover}) => RemoteSkin(
     id: id,
     from: from,
     to: to,
@@ -93,7 +103,9 @@ class RemoteSkin {
     title: title,
     subtitle: subtitle,
     imageSha256: imageSha256,
-    image: bytes,
+    image: image ?? this.image,
+    coverSha256: coverSha256,
+    cover: cover ?? this.cover,
   );
 
   /// Null when [json] is not a skin this app may wear.
@@ -118,10 +130,7 @@ class RemoteSkin {
     final background = _colour(banner['background']);
     final text = _colour(banner['text']);
     if (contrastRatio(text, background) < 4.5) throw const _Refused();
-    final sha = banner['image'] as String?;
-    if (sha != null && !RegExp(r'^[0-9a-f]{64}$').hasMatch(sha)) {
-      throw const _Refused();
-    }
+    final sha = _sha(banner['image']);
     return RemoteSkin(
       id: json['id']! as String,
       from: from,
@@ -133,7 +142,17 @@ class RemoteSkin {
       title: _text(banner['title']),
       subtitle: _text(banner['subtitle']),
       imageSha256: sha,
+      // Not sent by a server before 0.11.1.
+      coverSha256: _sha(json['cover']),
     );
+  }
+
+  static String? _sha(Object? value) {
+    if (value == null) return null;
+    if (value is! String || !RegExp(r'^[0-9a-f]{64}$').hasMatch(value)) {
+      throw const _Refused();
+    }
+    return value;
   }
 
   static DateTime _day(String text) {

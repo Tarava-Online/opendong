@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:dongino/billing/billing_providers.dart';
 import 'package:dongino/billing/gift_providers.dart';
 import 'package:dongino/features/billing/purchase_screen.dart';
+import 'package:dongino/features/profile/platform_services.dart';
 import 'package:dongino/files/file_platform.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
@@ -66,9 +67,11 @@ class _Server {
       );
     }
     if (r.path == _gift && gift != null) return jsonBody(200, gift);
-    if (r.path == _download) {
+    if (r.path.endsWith('/download')) {
       return jsonBody(200, {
-        'url': 'https://store.example.org/f1',
+        'url':
+            'https://store.example.org/'
+            '${r.path.split('/').reversed.elementAt(1)}',
         'expires_in': 300,
         'name': 'x',
         'content_type': 'application/pdf',
@@ -187,7 +190,10 @@ void main() {
 
       expect(find.textContaining('برنامه.pdf'), findsOneWidget);
       expect(find.textContaining('علی'), findsWidgets);
-      expect(find.textContaining('عضو حذف‌شده'), findsOneWidget);
+      expect(
+        find.bySemanticsLabel(RegExp('دانلود عکسی از عضو حذف‌شده')),
+        findsOneWidget,
+      );
       expect(find.byKey(const Key('files-space')), findsOneWidget);
       expect(
         find.descendant(
@@ -324,6 +330,245 @@ void main() {
 
       expect(server.downloads, 0);
       expect(find.textContaining('دسترسی حافظه'), findsOneWidget);
+    });
+  });
+
+  group('photos', () {
+    Map<String, Object?> photo(String id, {bool canDelete = false}) => fileJson(
+      id: id,
+      kind: 'photo',
+      name: '$id.jpg',
+      type: 'image/jpeg',
+      preview: base64Encode(tinyPng),
+      canDelete: canDelete,
+    );
+    Finder tile(String id) => find.byKey(Key('file-$id'));
+
+    testWidgets('a tap downloads into the app, the next one opens it there', (
+      tester,
+    ) async {
+      final server = _Server(files: [photo('f1'), photo('f2')]);
+      await server.open(tester);
+      await tapVisible(tester, tile('f1'));
+
+      expect(server.transfers.fetched, ['https://store.example.org/f1']);
+      expect(server.transfers.photos.kept, {'e1/f1'});
+      // Neither the phone's gallery nor another app.
+      expect(server.phone.saved, isEmpty);
+      await tapVisible(tester, tile('f1'));
+      expect(find.text('۱ از ۲'), findsOneWidget);
+      expect(server.phone.opened, isEmpty);
+      expect(server.downloads, 1);
+    });
+
+    testWidgets('are not downloaded again after a restart', (tester) async {
+      final server = _Server(files: [photo('f1')]);
+      server.transfers.photos.kept.addAll(['e1/f1', 'e1/deleted', 'e2/other']);
+      await server.open(tester);
+
+      expect(find.byKey(const Key('download-all')), findsNothing);
+      // What was deleted from the event leaves this phone too.
+      expect(server.transfers.photos.kept, {'e1/f1', 'e2/other'});
+      await tapVisible(tester, tile('f1'));
+      expect(find.text('۱ از ۱'), findsOneWidget);
+      expect(server.transfers.fetched, isEmpty);
+    });
+
+    testWidgets('the viewer goes on by button and by swipe, and downloads', (
+      tester,
+    ) async {
+      final server = _Server(files: [photo('f1'), photo('f2'), photo('f3')]);
+      server.transfers.photos.kept.addAll(['e1/f1', 'e1/f3']);
+      await server.open(tester);
+      await tapVisible(tester, tile('f1'));
+      await tester.tap(find.byKey(const Key('next-photo')));
+      await tester.pumpAndSettle();
+      expect(find.text('۲ از ۳'), findsOneWidget);
+      expect(find.byKey(const Key('save-photo')), findsNothing);
+      await tester.tap(find.byKey(const Key('viewer-download-f2')));
+      await tester.pumpAndSettle();
+      expect(server.transfers.photos.kept, contains('e1/f2'));
+
+      // Right to left: the next one comes from the left.
+      await tester.drag(
+        find.byKey(const Key('photo-pages')),
+        const Offset(300, 0),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('۳ از ۳'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('previous-photo')));
+      await tester.pumpAndSettle();
+      expect(find.text('۲ از ۳'), findsOneWidget);
+    });
+
+    testWidgets('a zoomed photo is moved, not changed', (tester) async {
+      final server = _Server(files: [photo('f1'), photo('f2')]);
+      server.transfers.photos.kept.addAll(['e1/f1', 'e1/f2']);
+      await server.open(tester);
+      await tapVisible(tester, tile('f1'));
+      final pages = find.byKey(const Key('photo-pages'));
+      final middle = tester.getCenter(pages);
+      await tester.tapAt(middle);
+      await tester.pump(const Duration(milliseconds: 80));
+      await tester.tapAt(middle);
+      await tester.pumpAndSettle();
+      await tester.drag(pages, const Offset(300, 0));
+      await tester.pumpAndSettle();
+
+      expect(find.text('۱ از ۲'), findsOneWidget);
+      expect(find.byKey(const Key('next-photo')), findsNothing);
+    });
+
+    testWidgets('are saved to the phone only when asked, and once', (
+      tester,
+    ) async {
+      final server = _Server(files: [photo('f1')]);
+      server.transfers.photos.kept.add('e1/f1');
+      await server.open(tester);
+      await tapVisible(tester, tile('f1'));
+      for (var i = 0; i < 2; i++) {
+        await tester.tap(find.byKey(const Key('save-photo')));
+        await tester.pumpAndSettle();
+      }
+      expect(server.phone.saved, [
+        ('f1.jpg', 'image/jpeg', SaveCollection.pictures),
+      ]);
+    });
+
+    testWidgets('all are downloaded at once', (tester) async {
+      final server = _Server(
+        files: [for (var i = 1; i <= 5; i++) photo('f$i')],
+      );
+      server.transfers.photos.kept.add('e1/f2');
+      await server.open(tester);
+      await tapVisible(tester, find.byKey(const Key('download-all')));
+
+      expect(server.transfers.fetched, hasLength(4));
+      expect(server.transfers.photos.kept, hasLength(5));
+      expect(find.byKey(const Key('download-all')), findsNothing);
+    });
+
+    testWidgets('downloading all can be stopped', (tester) async {
+      final server = _Server(
+        files: [for (var i = 1; i <= 5; i++) photo('f$i')],
+      );
+      server.transfers.hold = Completer<void>();
+      await server.open(tester);
+      await tester.tap(find.byKey(const Key('download-all')));
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      await tester.tap(find.byKey(const Key('stop-downloads')));
+      await tester.pumpAndSettle();
+
+      expect(server.transfers.fetched, hasLength(2));
+      expect(server.transfers.photos.kept, isEmpty);
+      expect(find.byKey(const Key('download-all')), findsOneWidget);
+    });
+
+    testWidgets('a lost connection stops downloading all', (tester) async {
+      final server = _Server(
+        files: [for (var i = 1; i <= 5; i++) photo('f$i')],
+      );
+      server.transfers.failFetch = true;
+      await server.open(tester);
+      await tapVisible(tester, find.byKey(const Key('download-all')));
+
+      expect(server.transfers.fetched, hasLength(2));
+      expect(find.byKey(const Key('download-all')), findsOneWidget);
+    });
+
+    testWidgets('are deleted by a long press, where that is allowed', (
+      tester,
+    ) async {
+      late final _Server server;
+      server = _Server(
+        files: [photo('f1', canDelete: true), photo('f2')],
+        handler: (r) {
+          if (r.method != 'DELETE') return null;
+          server.files = [photo('f2')];
+          return jsonBody(204, null);
+        },
+      );
+      server.transfers.photos.kept.addAll(['e1/f1', 'e1/f2']);
+      await server.open(tester);
+      await tester.longPress(tile('f2'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('delete-photo')), findsNothing);
+
+      await tester.longPress(tile('f1'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('delete-photo')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'حذف عکس'));
+      await tester.pumpAndSettle();
+
+      expect(server.fakes.writes.single.path, '$_files/f1');
+      expect(tile('f1'), findsNothing);
+      expect(server.transfers.photos.kept, {'e1/f2'});
+    });
+
+    testWidgets('one that somebody else deleted leaves this phone', (
+      tester,
+    ) async {
+      final server = _Server(files: [photo('f1'), photo('f2')]);
+      await server.open(tester);
+      await tapVisible(tester, tile('f1'));
+      expect(server.transfers.photos.kept, {'e1/f1'});
+
+      server.files = [photo('f2')];
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, 400));
+      await tester.pumpAndSettle();
+      expect(tile('f1'), findsNothing);
+      expect(server.transfers.photos.kept, isEmpty);
+    });
+
+    testWidgets('who sent one sees it without a download', (tester) async {
+      final server = _Server(
+        files: [],
+        handler: (r) =>
+            r.method == 'POST' ? jsonBody(201, photo('f9')) : null,
+      );
+      await server.open(tester);
+      server.phone.photos = const [PickedItem(path: '/p/1', name: '1.jpg')];
+      await tester.tap(find.byKey(const Key('add-files')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('pick-photos')));
+      await tester.pumpAndSettle();
+
+      expect(server.transfers.photos.sources, ['/p/1']);
+      await tapVisible(tester, tile('f9'));
+      expect(find.text('۱ از ۱'), findsOneWidget);
+      expect(server.transfers.fetched, isEmpty);
+    });
+
+    testWidgets('screenshots are allowed here, not on the event below', (
+      tester,
+    ) async {
+      final calls = <bool>[];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SecureWindow.channel, (call) async {
+        calls.add(call.arguments as bool);
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SecureWindow.channel, null),
+      );
+      final server = _Server(files: [photo('f1')]);
+      server.transfers.photos.kept.add('e1/f1');
+      await server.open(tester);
+      expect(calls.last, isFalse);
+      await tapVisible(tester, tile('f1'));
+      expect(calls.last, isFalse);
+
+      await tester.tap(find.byType(BackButton).last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(BackButton).last);
+      // Already while the event comes back into view.
+      await tester.pump();
+      expect(calls.last, isTrue);
+      await tester.pumpAndSettle();
+      expect(calls.last, isTrue);
     });
   });
 

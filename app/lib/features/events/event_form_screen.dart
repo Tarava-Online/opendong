@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -16,6 +17,7 @@ import '../../router/app_router.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
+import '../../theme/skin_providers.dart';
 import '../auth/auth_error_text.dart';
 import '../auth/auth_widgets.dart';
 import '../expenses/receipt_widgets.dart';
@@ -62,6 +64,9 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen>
   /// A picked cover, in memory until the event is saved.
   Uint8List? _newCover;
 
+  /// The user has chosen or removed a cover: none is offered any more.
+  bool _coverTouched = false;
+
   /// The stored cover is to be removed on save.
   bool _removeCover = false;
   bool _picking = false;
@@ -74,6 +79,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen>
     super.initState();
     // The route is only open while there is a current group.
     _groupId = widget.groupId ?? ref.read(currentGroupProvider)!.id;
+    if (widget.event == null) unawaited(_offerCover());
   }
 
   @override
@@ -143,9 +149,21 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen>
     if (picked != null && mounted) setState(() => _attendees = picked);
   }
 
+  /// The picture of the season, unless one was chosen meanwhile.
+  Future<void> _offerCover() async {
+    try {
+      final bytes = await defaultCover(ref);
+      if (bytes == null || !mounted || _coverTouched) return;
+      setState(() => _newCover = bytes);
+    } on Exception {
+      // An event needs no cover.
+    }
+  }
+
   Future<void> _pickCover() async {
     final source = await choosePhotoSource(context);
     if (source == null || !mounted || _picking || busy) return;
+    _coverTouched = true;
     setState(() => _picking = true);
     final bytes = await pickCoverBytes(context, ref, source);
     if (!mounted) return;
@@ -159,6 +177,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen>
   }
 
   void _clearCover() => setState(() {
+    _coverTouched = true;
     _newCover = null;
     _removeCover = widget.event?.coverUrl != null;
   });

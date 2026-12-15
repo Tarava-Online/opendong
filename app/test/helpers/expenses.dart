@@ -212,10 +212,13 @@ class RecordingSecureWindow extends SecureWindow {
   int holders = 0;
 
   @override
-  void acquire() => holders++;
+  Object acquire() {
+    holders++;
+    return Object();
+  }
 
   @override
-  void release() => holders--;
+  void release(Object screen) => holders--;
 }
 
 Future<void> type(WidgetTester tester, String key, String text) async {

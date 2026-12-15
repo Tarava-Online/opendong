@@ -42,18 +42,24 @@ void main() {
     // file_platform.dart streams a picked file with no path into the app's
     // temporary folder, for the upload, and discards it afterwards.
     // remote_skin_providers.dart keeps the season the server offers to
-    // everyone: colours, a greeting and a picture, nothing of the user.
+    // everyone: colours, a greeting and pictures, nothing of the user.
+    // picture_cache.dart keeps loaded pictures in the app's private cache
+    // until the session ends (DONG-127).
     expect(matching(RegExp(r'writeAs(Bytes|String)|openWrite\(')), [
       'lib/files/file_platform.dart',
+      'lib/files/picture_cache.dart',
       'lib/theme/remote_skin_providers.dart',
     ]);
   });
 
-  test('network images are the avatar and receipts, in memory only', () {
+  test('pictures come from the network in one place, which clears them at logout', () {
     expect(matching(RegExp(r'NetworkImage|Image\.network')), [
-      'lib/expenses/receipt_services.dart',
-      'lib/features/profile/platform_services.dart',
+      'lib/files/picture_cache.dart',
     ]);
+    final endSession = sources['lib/auth/auth_providers.dart']!;
+    // At the end of a session and at a start without one (a killed logout).
+    expect('pictureCacheProvider).clear()'.allMatches(endSession), hasLength(2));
+    expect('photoStoreProvider).clear()'.allMatches(endSession), hasLength(2));
     expect(
       matching(RegExp(r'cached_network_image|flutter_cache_manager')),
       isEmpty,

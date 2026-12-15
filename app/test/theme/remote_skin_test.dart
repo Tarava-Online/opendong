@@ -1,16 +1,19 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:dongino/auth/auth_providers.dart';
 import 'package:dongino/theme/app_colors.dart';
 import 'package:dongino/theme/app_skin.dart';
 import 'package:dongino/theme/remote_skin.dart';
 import 'package:dongino/theme/remote_skin_providers.dart';
 import 'package:dongino/theme/skin_widgets.dart';
+import 'package:dongino/theme/yalda_art.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/fakes.dart';
+import '../helpers/profile.dart' show tinyPng;
 import '../helpers/test_app.dart';
 
 /// The example the server ships (deploy/skin.example.json): 25 December 2026
@@ -182,6 +185,36 @@ void main() {
         expect(none, isNull);
         expect(await cache.read(), isNull);
       });
+    });
+  });
+
+  testWidgets('a default cover is kept; without it the skin is still worn', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      final directory = Directory.systemTemp.createTempSync('skin');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final sha = sha256.convert(tinyPng).toString();
+      final json = exampleSkin()..['cover'] = sha;
+      final cache = SkinCache(() async => directory);
+      await cache.write(json, null, tinyPng);
+      expect((await cache.read())?.cover, tinyPng);
+
+      File('${directory.path}/skin-cover').writeAsBytesSync([1]);
+      final worn = await cache.read();
+      expect(worn?.id, 'christmas-2026');
+      expect(worn?.cover, isNull);
+      expect(
+        RemoteSkin.tryParse(exampleSkin()..['cover'] = '../x'),
+        isNull,
+      );
+    });
+  });
+
+  testWidgets('the Yalda cover is a picture the server takes', (tester) async {
+    await tester.runAsync(() async {
+      final bytes = await drawYaldaCover();
+      expect(await isUsableSkinImage(bytes), isTrue);
     });
   });
 

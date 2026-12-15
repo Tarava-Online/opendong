@@ -10,6 +10,7 @@ import 'package:uuid/uuid.dart';
 import '../api/api_error.dart';
 import '../api/file_models.dart';
 import '../auth/auth_providers.dart';
+import 'downloads.dart';
 import 'file_platform.dart';
 import 'files_providers.dart';
 
@@ -286,6 +287,10 @@ class UploadQueue extends Notifier<UploadState> {
         );
         if (!_isCurrent(generation)) return;
         _drop(uploadId, stored: UploadedFile(item.eventId, file));
+        // Who sent a photo sees it at once, without a download.
+        await ref
+            .read(downloadsProvider.notifier)
+            .adoptPhoto(item.eventId, file, item.path);
         await platform.discard(item.path);
         return;
       } on ApiException catch (e) {

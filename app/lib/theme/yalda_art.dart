@@ -2,6 +2,8 @@
 library;
 
 import 'dart:math';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
@@ -161,6 +163,28 @@ class YaldaSkyPainter extends CustomPainter {
   @override
   bool shouldRepaint(YaldaSkyPainter oldDelegate) =>
       oldDelegate.mirrored != mirrored;
+}
+
+/// The default cover of an event in the Yalda skin, as a PNG.
+Future<Uint8List> drawYaldaCover() async {
+  const size = Size(320, 125);
+  const scale = 3.2;
+  final recorder = ui.PictureRecorder();
+  final canvas = Canvas(recorder)..scale(scale);
+  const YaldaSkyPainter(mirrored: false).paint(canvas, size);
+  const fruit = Size(150, 94);
+  // In the middle: a cover is cut at its sides or at its top and bottom.
+  canvas.translate((size.width - fruit.width) / 2 + 8, 20);
+  const YaldaFruitPainter().paint(canvas, fruit);
+  final picture = recorder.endRecording();
+  final image = await picture.toImage(
+    (size.width * scale).round(),
+    (size.height * scale).round(),
+  );
+  picture.dispose();
+  final data = await image.toByteData(format: ui.ImageByteFormat.png);
+  image.dispose();
+  return data!.buffer.asUint8List();
 }
 
 /// The fruit alone, for empty places and the splash. Decoration only.

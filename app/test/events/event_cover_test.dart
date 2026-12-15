@@ -4,6 +4,7 @@ import 'package:dongino/expenses/receipt_services.dart';
 import 'package:dongino/features/events/cover_widgets.dart';
 import 'package:dongino/features/events/event_services.dart';
 import 'package:dongino/features/profile/platform_services.dart';
+import 'package:dongino/theme/skin_providers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
@@ -60,10 +61,15 @@ class _Server {
     return null;
   });
 
+  /// The day the skin follows; far from Yalda when null.
+  DateTime? now;
+
   Future<void> open(WidgetTester tester) => pumpApp(
     tester,
+    now: now,
     overrides: [
       ...fakes.overrides,
+      yaldaCoverProvider.overrideWithValue(() async => tinyPng),
       todayProvider.overrideWithValue(() => DateTime.utc(2026, 11, 25)),
       pickPhotoProvider.overrideWithValue((_) async => XFile('photo.jpg')),
       prepareReceiptProvider.overrideWithValue((_) async => tinyPng),
@@ -152,6 +158,27 @@ void main() {
       expect(form.files.single.key, 'file');
       expect(server.discarded, hasLength(1));
       expect(find.textContaining('تصویر کاور بارگذاری نشد'), findsNothing);
+    });
+
+    Future<void> openNew(WidgetTester tester, _Server server) async {
+      await server.open(tester);
+      await tester.tap(find.text('دورهمی جدید'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a skin with a cover offers it, and it can be removed', (
+      tester,
+    ) async {
+      final server = _creating(coverStatus: 200)..now = DateTime(2026, 12, 20);
+      await openNew(tester, server);
+      expect(find.byKey(const Key('cover-preview')), findsOneWidget);
+      await tapVisible(tester, find.byKey(const Key('remove-cover')));
+      expect(find.byKey(const Key('cover-preview')), findsNothing);
+    });
+
+    testWidgets('the classic skin offers no cover', (tester) async {
+      await openNew(tester, _creating(coverStatus: 200));
+      expect(find.byKey(const Key('cover-preview')), findsNothing);
     });
 
     testWidgets('a failed upload keeps the event and says so', (tester) async {

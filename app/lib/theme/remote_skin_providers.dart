@@ -59,22 +59,41 @@ class SkinCache {
     try {
       final json = await _file('skin.json');
       if (!await json.exists()) return null;
-      final skin = RemoteSkin.tryParse(jsonDecode(await json.readAsString()));
-      if (skin == null || skin.imageSha256 == null) return skin;
-      final bytes = await (await _file('skin-banner')).readAsBytes();
-      return sha256.convert(bytes).toString() == skin.imageSha256
-          ? skin.withImage(bytes)
-          : null;
+      var skin = RemoteSkin.tryParse(jsonDecode(await json.readAsString()));
+      if (skin == null) return null;
+      final sha = skin.imageSha256;
+      if (sha != null) {
+        final bytes = await (await _file('skin-banner')).readAsBytes();
+        if (sha256.convert(bytes).toString() != sha) return null;
+        skin = skin.withImage(bytes);
+      }
+      // Without its cover the skin is still worn.
+      final coverSha = skin.coverSha256;
+      final cover = await _file('skin-cover');
+      if (coverSha != null && await cover.exists()) {
+        final bytes = await cover.readAsBytes();
+        if (sha256.convert(bytes).toString() == coverSha) {
+          skin = skin.withCover(bytes);
+        }
+      }
+      return skin;
     } on Exception {
       return null;
     }
   }
 
-  Future<void> write(Map<String, Object?> json, Uint8List? image) async {
+  Future<void> write(
+    Map<String, Object?> json,
+    Uint8List? image, [
+    Uint8List? cover,
+  ]) async {
     final directory = await _directory();
     await directory.create(recursive: true);
     if (image != null) {
       await (await _file('skin-banner')).writeAsBytes(image, flush: true);
+    }
+    if (cover != null) {
+      await (await _file('skin-cover')).writeAsBytes(cover, flush: true);
     }
     // Last and by rename: a half written skin is never read.
     final temporary = await _file('skin.json.new');
@@ -83,7 +102,7 @@ class SkinCache {
   }
 
   Future<void> clear() async {
-    for (final name in ['skin.json', 'skin-banner']) {
+    for (final name in ['skin.json', 'skin-banner', 'skin-cover']) {
       final file = await _file(name);
       if (await file.exists()) await file.delete();
     }
@@ -155,6 +174,21 @@ class RemoteSkinController extends Notifier<RemoteSkin?> {
     return ref.watch(initialRemoteSkinProvider);
   }
 
+  /// Null for one that is not what its hash says, or too large.
+  Future<Uint8List?> _picture(Dio dio, String path, String sha) async {
+    final got = await _getAtMost<List<int>>(
+      dio,
+      path,
+      _maxImageBytes,
+      options: Options(responseType: ResponseType.bytes),
+    );
+    final bytes = Uint8List.fromList(got.data ?? const []);
+    return sha256.convert(bytes).toString() == sha &&
+            await isUsableSkinImage(bytes)
+        ? bytes
+        : null;
+  }
+
   /// Asks the server. Anything but a clear answer (no network, a server that
   /// does not know this endpoint, a login page of a hotel) keeps what is there.
   Future<void> refresh() async {
@@ -180,24 +214,35 @@ class RemoteSkinController extends Notifier<RemoteSkin?> {
         image = worn!.image;
         skin = skin!.withImage(image!);
       } else if (sha != null) {
-        final got = await _getAtMost<List<int>>(
-          dio,
-          '/v1/skin/banner/$sha',
-          _maxImageBytes,
-          options: Options(responseType: ResponseType.bytes),
-        );
-        image = Uint8List.fromList(got.data ?? const []);
-        if (sha256.convert(image).toString() != sha) return;
-        if (!await isUsableSkinImage(image)) return;
+        image = await _picture(dio, '/v1/skin/banner/$sha', sha);
+        if (image == null) return;
         skin = skin!.withImage(image);
+      }
+      final coverSha = skin?.coverSha256;
+      Uint8List? cover;
+      if (coverSha != null) {
+        cover = worn?.coverSha256 == coverSha ? worn?.cover : null;
+        try {
+          cover ??= await _picture(dio, '/v1/skin/cover/$coverSha', coverSha);
+        } on DioException {
+          // The skin is worn without it; the next refresh asks again.
+        }
+        if (cover != null) skin = skin!.withCover(cover);
       }
       if (skin == null) {
         await cache.clear();
       } else {
-        await cache.write(body['skin']! as Map<String, Object?>, image);
+        await cache.write(
+          body['skin']! as Map<String, Object?>,
+          image,
+          cover,
+        );
       }
       if (!ref.mounted) return;
-      _fetched = ref.read(skinClockProvider)();
+      // A cover that did not arrive is asked for at the next chance.
+      if (coverSha == null || cover != null) {
+        _fetched = ref.read(skinClockProvider)();
+      }
       state = skin;
     } on DioException {
       // Keep what is there.

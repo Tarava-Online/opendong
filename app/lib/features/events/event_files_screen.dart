@@ -19,8 +19,10 @@ import '../../router/app_router.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
+import '../profile/platform_services.dart';
 import '../profile/profile_widgets.dart';
 import 'event_format.dart';
+import 'photo_viewer.dart';
 
 /// «۱٫۵ مگابایت» / "1.5 MB"; binary units, as the server's limits.
 String fileSizeText(AppLocalizations l10n, int bytes) {
@@ -32,9 +34,7 @@ String fileSizeText(AppLocalizations l10n, int bytes) {
   }
 
   if (bytes < 1024 * 1024) {
-    return l10n.sizeKilobytes(
-      localDigits(l10n, '${(bytes / 1024).ceil()}'),
-    );
+    return l10n.sizeKilobytes(localDigits(l10n, '${(bytes / 1024).ceil()}'));
   }
   return l10n.sizeMegabytes(number(bytes / (1024 * 1024)));
 }
@@ -108,13 +108,16 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // A saved file may have been deleted in another app meanwhile.
-    if (state == AppLifecycleState.resumed) _check(_files ?? const []);
+    if (state == AppLifecycleState.resumed) _check();
   }
 
-  void _check(List<EventFile> files) {
-    if (!mounted || files.isEmpty) return;
+  void _check() {
+    final files = _files;
+    if (!mounted || files == null) return;
     unawaited(
-      ref.read(downloadsProvider.notifier).check([for (final f in files) f.id]),
+      ref
+          .read(downloadsProvider.notifier)
+          .check(widget.eventId, files, complete: _nextCursor == null),
     );
   }
 
@@ -140,7 +143,7 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
         _unsupported = false;
         _arrived.forEach(_insert);
       });
-      _check(page.files);
+      _check();
     } on ApiException catch (e) {
       if (!mounted || epoch != _epoch) return;
       setState(() {
@@ -180,7 +183,7 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
         _used = page.usedBytes;
         _loadingMore = false;
       });
-      _check(added);
+      _check();
     } on ApiException catch (e) {
       if (!mounted || epoch != _epoch) return;
       // An unusable cursor: start over.
@@ -262,35 +265,37 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
       isScrollControlled: true,
       useRootNavigator: true,
       builder: (context) => SafeArea(
-        child: SingleChildScrollView(child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              key: const Key('pick-photos'),
-              leading: const Icon(AppIcons.gallery),
-              title: Text(l10n.filesPickPhotos),
-              onTap: () => Navigator.of(context).pop(true),
-            ),
-            ListTile(
-              key: const Key('pick-documents'),
-              leading: const Icon(AppIcons.file),
-              title: Text(l10n.filesPickDocuments),
-              onTap: () => Navigator.of(context).pop(false),
-            ),
-            const Divider(height: 1),
-            StatefulBuilder(
-              builder: (context, setSheetState) => SwitchListTile(
-                key: const Key('remove-location'),
-                secondary: const Icon(AppIcons.locationOff),
-                title: Text(l10n.filesRemoveLocation),
-                subtitle: Text(l10n.filesRemoveLocationNote),
-                value: _removeLocation,
-                onChanged: (value) =>
-                    setSheetState(() => _removeLocation = value),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                key: const Key('pick-photos'),
+                leading: const Icon(AppIcons.gallery),
+                title: Text(l10n.filesPickPhotos),
+                onTap: () => Navigator.of(context).pop(true),
               ),
-            ),
-          ],
-        )),
+              ListTile(
+                key: const Key('pick-documents'),
+                leading: const Icon(AppIcons.file),
+                title: Text(l10n.filesPickDocuments),
+                onTap: () => Navigator.of(context).pop(false),
+              ),
+              const Divider(height: 1),
+              StatefulBuilder(
+                builder: (context, setSheetState) => SwitchListTile(
+                  key: const Key('remove-location'),
+                  secondary: const Icon(AppIcons.locationOff),
+                  title: Text(l10n.filesRemoveLocation),
+                  subtitle: Text(l10n.filesRemoveLocationNote),
+                  value: _removeLocation,
+                  onChanged: (value) =>
+                      setSheetState(() => _removeLocation = value),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
     if (photos != null && mounted) await _pick(photos: photos);
@@ -312,15 +317,57 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
     if (message != null) showMessage(context, message);
   }
 
+  List<EventFile> get _photos => [
+    for (final f in _files ?? const <EventFile>[])
+      if (f.kind == FileKind.photo) f,
+  ];
+
+  void _openPhoto(EventFile file) {
+    final photos = _photos;
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (context) => PhotoViewer(
+          groupId: widget.groupId,
+          eventId: widget.eventId,
+          photos: photos,
+          initial: photos.indexWhere((f) => f.id == file.id),
+        ),
+      ),
+    );
+  }
+
+  /// What a long press on a photo offers.
+  Future<void> _photoMenu(EventFile file) async {
+    if (!file.canDelete) return;
+    final l10n = AppLocalizations.of(context);
+    final delete = await showModalBottomSheet<bool>(
+      context: context,
+      useRootNavigator: true,
+      builder: (context) => SafeArea(
+        child: ListTile(
+          key: const Key('delete-photo'),
+          leading: const Icon(AppIcons.delete),
+          title: Text(l10n.filesDeletePhoto),
+          onTap: () => Navigator.of(context).pop(true),
+        ),
+      ),
+    );
+    if (delete == true && mounted) await _delete(file);
+  }
+
   Future<void> _delete(EventFile file) async {
     final l10n = AppLocalizations.of(context);
     final api = ref.read(filesApiProvider);
     final downloads = ref.read(downloadsProvider.notifier);
     final confirmed = await confirmDialog(
       context,
-      title: l10n.filesDeleteQuestion,
+      title: file.kind == FileKind.photo
+          ? l10n.filesDeletePhotoQuestion
+          : l10n.filesDeleteQuestion,
       body: l10n.filesDeleteNote,
-      confirmLabel: l10n.filesDelete,
+      confirmLabel: file.kind == FileKind.photo
+          ? l10n.filesDeletePhoto
+          : l10n.filesDelete,
     );
     if (!confirmed || !mounted) return;
     try {
@@ -332,7 +379,11 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
         return;
       }
     }
-    downloads.cancel(file.id);
+    if (file.kind == FileKind.photo) {
+      unawaited(downloads.forgetPhoto(widget.eventId, file.id));
+    } else {
+      downloads.cancel(file.id);
+    }
     if (!mounted) return;
     // Deleting a photo of the gift frees its place.
     if (_giftOnly) _refreshGift();
@@ -360,9 +411,9 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
     final gift = ref.watch(groupGiftProvider(widget.groupId));
     // A gift that starts opens uploading without leaving the screen.
     ref.listen(
-      groupGiftProvider(widget.groupId).select(
-        (s) => s.hasValue ? s.requireValue.running != null : null,
-      ),
+      groupGiftProvider(
+        widget.groupId,
+      ).select((s) => s.hasValue ? s.requireValue.running != null : null),
       (was, now) {
         if (was != false || now != true) return;
         ref.read(uploadQueueProvider.notifier).retryUnpaid(widget.groupId);
@@ -370,30 +421,115 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
       },
     );
     final giftFull = _giftOnly && (gift.value?.running?.full ?? false);
-    return Scaffold(
-      appBar: AppBar(title: Text(l10n.filesTitle)),
-      floatingActionButton:
-          _canUpload && _files != null && !_blocked && !giftFull
-          ? FloatingActionButton.extended(
-              key: const Key('add-files'),
-              onPressed: _add,
-              icon: const Icon(AppIcons.add),
-              label: Text(l10n.filesAdd),
-            )
-          : null,
-      body: SafeArea(
-        child: RefreshIndicator(
-          onRefresh: _refresh,
-          child: ListView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: EdgeInsets.fromLTRB(
-              tokens.pageMargin,
-              tokens.pageMargin,
-              tokens.pageMargin,
-              // Room under the button.
-              88,
+    return ScreenshotsAllowed(
+      child: Scaffold(
+        appBar: AppBar(title: Text(l10n.filesTitle)),
+        floatingActionButton:
+            _canUpload && _files != null && !_blocked && !giftFull
+            ? FloatingActionButton.extended(
+                key: const Key('add-files'),
+                onPressed: _add,
+                icon: const Icon(AppIcons.add),
+                label: Text(l10n.filesAdd),
+              )
+            : null,
+        body: SafeArea(
+          child: RefreshIndicator(
+            onRefresh: _refresh,
+            child: CustomScrollView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              slivers: [
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(
+                    tokens.pageMargin,
+                    tokens.pageMargin,
+                    tokens.pageMargin,
+                    0,
+                  ),
+                  sliver: SliverList.list(children: _head(context)),
+                ),
+                SliverPadding(
+                  padding: EdgeInsets.symmetric(horizontal: tokens.pageMargin),
+                  sliver: _grid(context),
+                ),
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(
+                    tokens.pageMargin,
+                    tokens.spaceMd,
+                    tokens.pageMargin,
+                    // Room under the button.
+                    88,
+                  ),
+                  sliver: SliverList.list(children: _rest(context)),
+                ),
+              ],
             ),
-            children: _content(context),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _grid(BuildContext context) {
+    final tokens = Theme.of(context).extension<AppTokens>()!;
+    final photos = _photos;
+    final downloads = ref.read(downloadsProvider.notifier);
+    return SliverGrid.builder(
+      gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+        // Three on a phone.
+        maxCrossAxisExtent: 140,
+        mainAxisSpacing: tokens.spaceXs,
+        crossAxisSpacing: tokens.spaceXs,
+      ),
+      itemCount: photos.length,
+      itemBuilder: (context, index) {
+        final file = photos[index];
+        return PhotoTile(
+          key: Key('file-${file.id}'),
+          eventId: widget.eventId,
+          file: file,
+          onDownload: () =>
+              downloads.fetchPhoto(widget.groupId, widget.eventId, file),
+          onOpen: () => _openPhoto(file),
+          onLongPress: () => _photoMenu(file),
+        );
+      },
+    );
+  }
+
+  /// «دانلود همه» while a photo is missing, and the way to stop it.
+  Widget _downloadAll(BuildContext context, List<EventFile> photos) {
+    final l10n = AppLocalizations.of(context);
+    final state = ref.watch(downloadsProvider);
+    final downloads = ref.read(downloadsProvider.notifier);
+    if (state.batchEventId == widget.eventId) {
+      return TextButton.icon(
+        key: const Key('stop-downloads'),
+        onPressed: downloads.stopAllPhotos,
+        icon: const Icon(AppIcons.close),
+        label: Text(l10n.filesStopDownloads),
+      );
+    }
+    final missing = [
+      for (final f in photos)
+        if (!state.photos.containsKey(f.id)) f,
+    ];
+    if (missing.isEmpty) return const SizedBox.shrink();
+    return TextButton.icon(
+      key: const Key('download-all'),
+      onPressed: state.batchEventId != null
+          ? null
+          : () => downloads.fetchAllPhotos(
+              widget.groupId,
+              widget.eventId,
+              missing,
+            ),
+      icon: const Icon(AppIcons.download),
+      label: Text(
+        l10n.filesDownloadAll(
+          fileSizeText(
+            l10n,
+            missing.fold(0, (sum, file) => sum + file.byteSize),
           ),
         ),
       ),
@@ -446,9 +582,7 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
       children: [
         if (gift != null) ...[
           Text(
-            l10n.giftRunning(
-              formatJalaliDay(l10n, gift.validUntil.toLocal()),
-            ),
+            l10n.giftRunning(formatJalaliDay(l10n, gift.validUntil.toLocal())),
           ),
           Text(l10n.giftPhotosLeft(gift.photosLeft, gift.photosMax)),
         ],
@@ -470,40 +604,42 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
       context,
       key: const Key('files-media-not-paid'),
       children: [
-          Text(l10n.filesUploadNeedsSubscription),
-          if (canBuy) ...[
-            SizedBox(height: tokens.spaceSm),
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: FilledButton(
-                key: const Key('files-open-purchase'),
-                onPressed: _openPurchase,
-                child: Text(l10n.filesUploadNeedsSubscriptionAction),
-              ),
+        Text(l10n.filesUploadNeedsSubscription),
+        if (canBuy) ...[
+          SizedBox(height: tokens.spaceSm),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: FilledButton(
+              key: const Key('files-open-purchase'),
+              onPressed: _openPurchase,
+              child: Text(l10n.filesUploadNeedsSubscriptionAction),
             ),
-          ],
-          if (ref.watch(giftEntryProvider(widget.groupId))) ...[
-            SizedBox(height: tokens.spaceSm),
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: OutlinedButton.icon(
-                key: const Key('files-gift-entry'),
-                onPressed: () => context.push(AppRoutes.groupGift),
-                icon: const Icon(AppIcons.gift),
-                label: Text(l10n.giftCodeAction),
-              ),
+          ),
+        ],
+        if (ref.watch(giftEntryProvider(widget.groupId))) ...[
+          SizedBox(height: tokens.spaceSm),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: OutlinedButton.icon(
+              key: const Key('files-gift-entry'),
+              onPressed: () => context.push(AppRoutes.groupGift),
+              icon: const Icon(AppIcons.gift),
+              label: Text(l10n.giftCodeAction),
             ),
-          ],
+          ),
+        ],
       ],
     );
   }
 
-  List<Widget> _content(BuildContext context) {
+  /// Everything above the photos.
+  List<Widget> _head(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     final tokens = Theme.of(context).extension<AppTokens>()!;
     final muted = AppTypography.bodySm.copyWith(color: scheme.onSurfaceVariant);
     final files = _files;
+    final photos = _photos;
     final error = _error;
     if (_unsupported) {
       return [Text(l10n.filesUnsupported, textAlign: TextAlign.center)];
@@ -524,8 +660,11 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
       if (files == null && error == null)
         const Center(child: CircularProgressIndicator()),
       if (files != null) ...[
-        Text(l10n.filesPrivacyNote, style: muted),
-        SizedBox(height: tokens.spaceMd),
+        // Below the files once there are some.
+        if (files.isEmpty) ...[
+          Text(l10n.filesPrivacyNote, style: muted),
+          SizedBox(height: tokens.spaceMd),
+        ],
         Text(
           l10n.filesSpace(
             fileSizeText(l10n, _used),
@@ -550,13 +689,33 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
           padding: EdgeInsets.all(tokens.spaceLg),
           child: Text(l10n.filesEmpty, textAlign: TextAlign.center),
         ),
-      for (final file in files ?? const <EventFile>[])
-        _FileCard(
-          key: Key('file-${file.id}'),
-          file: file,
-          onTap: () => _tap(file),
-          onDelete: file.canDelete ? () => _delete(file) : null,
+      if (photos.isNotEmpty) ...[
+        if (photos.any((f) => f.canDelete))
+          Text(l10n.filesDeletePhotoHint, style: muted),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: _downloadAll(context, photos),
         ),
+      ],
+    ];
+  }
+
+  /// Music, documents and the way to older files.
+  List<Widget> _rest(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final tokens = Theme.of(context).extension<AppTokens>()!;
+    final files = _files;
+    if (_unsupported) return const [];
+    return [
+      for (final file in files ?? const <EventFile>[])
+        if (file.kind != FileKind.photo)
+          _FileCard(
+            key: Key('file-${file.id}'),
+            file: file,
+            onTap: () => _tap(file),
+            onDelete: file.canDelete ? () => _delete(file) : null,
+          ),
       if (_moreError case final more?)
         Text(
           eventErrorText(l10n, more),
@@ -571,10 +730,18 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
                 onPressed: _loadMore,
                 child: Text(l10n.filesLoadMore),
               ),
+      if (files != null && files.isNotEmpty) ...[
+        SizedBox(height: tokens.spaceMd),
+        Text(
+          l10n.filesPrivacyNote,
+          style: AppTypography.bodySm.copyWith(color: scheme.onSurfaceVariant),
+        ),
+      ],
     ];
   }
 }
 
+/// A song or a document.
 class _FileCard extends ConsumerWidget {
   const _FileCard({
     required this.file,
@@ -602,15 +769,11 @@ class _FileCard extends ConsumerWidget {
     );
     final running = download != null && !download.failed;
     final muted = AppTypography.bodySm.copyWith(color: scheme.onSurfaceVariant);
-    final icon = Icon(
-      switch (file.kind) {
-        FileKind.photo => AppIcons.gallery,
-        FileKind.music => AppIcons.music,
-        FileKind.file => AppIcons.file,
-      },
-      color: scheme.onSurfaceVariant,
-    );
-    final preview = file.preview;
+    final icon = Icon(switch (file.kind) {
+      FileKind.photo => AppIcons.gallery,
+      FileKind.music => AppIcons.music,
+      FileKind.file => AppIcons.file,
+    }, color: scheme.onSurfaceVariant);
     return Card(
       margin: EdgeInsets.only(bottom: tokens.spaceSm),
       clipBehavior: Clip.antiAlias,
@@ -624,18 +787,7 @@ class _FileCard extends ConsumerWidget {
                 borderRadius: BorderRadius.circular(tokens.radiusMd),
                 child: ColoredBox(
                   color: scheme.surfaceContainerHigh,
-                  child: SizedBox.square(
-                    dimension: 56,
-                    child: preview == null
-                        ? icon
-                        : Image.memory(
-                            preview,
-                            fit: BoxFit.cover,
-                            gaplessPlayback: true,
-                            excludeFromSemantics: true,
-                            errorBuilder: (context, error, stackTrace) => icon,
-                          ),
-                  ),
+                  child: SizedBox.square(dimension: 56, child: icon),
                 ),
               ),
               SizedBox(width: tokens.spaceMd),

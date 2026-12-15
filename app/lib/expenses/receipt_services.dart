@@ -14,6 +14,7 @@ import 'package:uuid/uuid.dart';
 import '../api/api_error.dart';
 import '../api/expenses_api.dart';
 import '../auth/auth_providers.dart';
+import '../files/picture_cache.dart';
 import '../features/profile/platform_services.dart';
 
 /// The server's upload limit (`too_large` above it).
@@ -33,11 +34,11 @@ final newExpenseIdProvider = Provider<String Function()>(
   (ref) => const Uuid().v4,
 );
 
-/// How a presigned receipt URL becomes an image. [NetworkImage] keeps it in
-/// the memory cache only; nothing is written to disk.
+/// How a presigned receipt URL becomes an image. It is kept in the app's
+/// private cache until the session ends.
 final receiptImageProvider =
     Provider<ImageProvider<Object> Function(String url)>(
-      (ref) => NetworkImage.new,
+      (ref) => ref.watch(pictureCacheProvider).image,
     );
 
 /// Gets a picked photo ready for upload.

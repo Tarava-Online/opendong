@@ -260,10 +260,17 @@ contains no URL.
 returns a presigned URL valid for 5 minutes. The store checks the expiry when a request
 starts, so a running download finishes; a resumed one asks for a new URL.
 
-The app downloads nothing by itself. It saves a download to the gallery (photos), Music or
-Download folder, in a folder named `Dongino`, remembers the file id with the saved item, and
-does not fetch it again while that item exists. This is why ids and content never change.
-A deleted file stays on phones that saved it.
+The app downloads nothing by itself. It saves a song or a document to the Music or Download
+folder, in a folder named `Dongino`, remembers the file id with the saved item, and does not
+fetch it again while that item exists. This is why ids and content never change. A deleted file
+stays on phones that saved it.
+
+Since 0.11.1 a downloaded photo stays in the app's private storage and is shown there: a grid with
+the blurred previews, "download all", and one photo on the whole screen. The sender's own copy is
+kept without a download. These copies go at logout, and a photo deleted from the event leaves a
+phone when its list is opened again. "Save to phone" copies a photo to the gallery folder
+`Dongino`; that copy stays. The event screen forbids screenshots for the account numbers on it;
+the photo screens allow them.
 
 ### Deletion paths
 
