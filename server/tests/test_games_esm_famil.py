@@ -460,7 +460,7 @@ def test_the_last_confirm_finishes_and_the_sheet_stays():
 def test_scores_add_up_over_rounds_and_never_drop():
     state, ctx = new(2, columns=COLS3, rounds=3)
     last = {"p0": 0, "p1": 0}
-    for r in range(3):
+    for _ in range(3):
         state = submit(state, ctx, "p0", {"name": "بابک"})
         state = submit(state, ctx, "p1", {"name": "بهرام"})
         state = go(state, ctx, "p1", "confirm")

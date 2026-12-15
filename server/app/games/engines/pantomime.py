@@ -6,7 +6,6 @@ from collections.abc import Sequence
 from app.games.engine import Ctx, GameError, Player
 from app.games.engines.common import (
     active,
-    add_score,
     check_keys,
     draw,
     ensure_pool,
