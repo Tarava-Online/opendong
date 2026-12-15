@@ -1,0 +1,203 @@
+import 'dart:async';
+
+import 'package:dio/dio.dart';
+import 'package:dongino/games/game_models.dart';
+import 'package:dongino/games/games_api.dart';
+
+/// Server time of the fixtures, in milliseconds.
+const fixtureNow = 1765800000000;
+
+Map<String, Object?> playerJson(
+  String id, {
+  String? name,
+  bool dependent = false,
+  String band = 'adult',
+  bool nokhodi = false,
+  int? team,
+  int score = 0,
+  bool left = false,
+}) => {
+  'id': id,
+  'name': name ?? 'نام $id',
+  'dependent': dependent,
+  'band': band,
+  'nokhodi': nokhodi,
+  'team': team,
+  'score': score,
+  'left': left,
+};
+
+/// A room as the server answers it. [players] default to two adults (`p1`,
+/// `p2`) of which this phone controls `p1`.
+Map<String, Object?> roomJson({
+  String id = 'r1',
+  String game = 'pantomime',
+  String level = 'family',
+  String status = 'playing',
+  int rev = 1,
+  int now = fixtureNow,
+  int? deadline,
+  String hostId = 'p1',
+  bool isHost = true,
+  List<String> mine = const ['p1'],
+  List<Map<String, Object?>>? players,
+  Map<String, Object?> options = const {},
+  Map<String, Object?>? view,
+}) => {
+  'id': id,
+  'group_id': 'g1',
+  'game': game,
+  'level': level,
+  'status': status,
+  'rev': rev,
+  'now': now,
+  'deadline': deadline,
+  'host_id': hostId,
+  'is_host': isHost,
+  'my_player_ids': mine,
+  'players':
+      players ??
+      [
+        playerJson('p1', name: 'علی', team: 0),
+        playerJson('p2', name: 'رضا', team: 1),
+      ],
+  'options': options,
+  'view': view,
+};
+
+Room parseRoom(Map<String, Object?> json) => Room.fromJson(json);
+
+/// One call of the long poll, held until the test answers it.
+class PendingPoll {
+  PendingPoll(this.afterRev, this.wait);
+
+  final int? afterRev;
+  final int wait;
+  final Completer<Room?> completer = Completer<Room?>();
+
+  void answer(Room? room) => completer.complete(room);
+
+  void fail(GamesException e) => completer.completeError(e);
+}
+
+class RecordedAction {
+  RecordedAction(this.actionId, this.playerId, this.type, this.data);
+
+  final String actionId;
+  final String playerId;
+  final String type;
+  final Map<String, Object?> data;
+}
+
+/// A repository that records its calls. Polls wait for the test; everything
+/// else answers [answer] (or fails with the next entry of [failures]).
+class FakeGamesRepository implements GamesRepository {
+  FakeGamesRepository({Room? answer}) : answer = answer ?? parseRoom(roomJson());
+
+  Room answer;
+  final List<PendingPoll> polls = [];
+  final List<RecordedAction> actions = [];
+  final List<String> calls = [];
+
+  /// Consumed one per call of `action`; null lets the call succeed.
+  final List<GamesException?> failures = [];
+
+  GamesHome homeAnswer = const GamesHome(canOpen: true, games: []);
+  List<RoomSummary> roomList = const [];
+  Map<String, Object?>? lastOpen;
+
+  @override
+  Future<Room?> room(
+    String groupId,
+    String roomId, {
+    int? afterRev,
+    int wait = 0,
+    CancelToken? cancel,
+  }) {
+    final poll = PendingPoll(afterRev, wait);
+    polls.add(poll);
+    return poll.completer.future;
+  }
+
+  @override
+  Future<Room> action(
+    String groupId,
+    String roomId, {
+    required String actionId,
+    required String playerId,
+    required String type,
+    Map<String, Object?> data = const {},
+  }) async {
+    actions.add(RecordedAction(actionId, playerId, type, data));
+    if (failures.isNotEmpty) {
+      final failure = failures.removeAt(0);
+      if (failure != null) throw failure;
+    }
+    return answer;
+  }
+
+  @override
+  Future<GamesHome> home(String groupId) async => homeAnswer;
+
+  @override
+  Future<List<RoomSummary>> rooms(String groupId) async => roomList;
+
+  @override
+  Future<Room> open(
+    String groupId, {
+    required String game,
+    required String level,
+    required Map<String, Object?> options,
+  }) async {
+    calls.add('open');
+    lastOpen = {'game': game, 'level': level, 'options': options};
+    return answer;
+  }
+
+  @override
+  Future<Room> join(
+    String groupId,
+    String roomId, {
+    List<String>? playerIds,
+  }) async {
+    calls.add('join ${playerIds?.join(',')}');
+    return answer;
+  }
+
+  @override
+  Future<void> leave(
+    String groupId,
+    String roomId, {
+    List<String>? playerIds,
+  }) async {
+    calls.add('leave');
+  }
+
+  @override
+  Future<Room> patchPlayer(
+    String groupId,
+    String roomId,
+    String playerId,
+    Map<String, Object?> changes,
+  ) async {
+    calls.add('patch $playerId $changes');
+    return answer;
+  }
+
+  @override
+  Future<Room> start(String groupId, String roomId) async {
+    calls.add('start');
+    return answer;
+  }
+
+  @override
+  Future<Room> again(String groupId, String roomId) async {
+    calls.add('again');
+    return answer;
+  }
+
+  @override
+  Future<void> close(String groupId, String roomId) async {
+    calls.add('close');
+  }
+}

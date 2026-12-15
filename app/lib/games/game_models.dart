@@ -1,0 +1,653 @@
+/// Wire models of `contract/games.md` (party games, ADR-0016).
+///
+/// Parsing is forgiving on purpose: unknown fields are ignored, an unknown
+/// game becomes [UnknownGameView] and an unknown phase stays a plain string
+/// that the screens show as "waiting".
+///
+/// They hold names and secrets of a game: no `toString`, and nothing of them
+/// is ever written to disk.
+library;
+
+/// The games this build has a screen for.
+abstract final class GameIds {
+  static const pantomime = 'pantomime';
+  static const truthDare = 'truth_dare';
+  static const esmFamil = 'esm_famil';
+  static const chance = 'chance';
+
+  static const known = {pantomime, truthDare, esmFamil, chance};
+}
+
+/// The bands of a player (section 1 of the contract).
+abstract final class Bands {
+  static const adult = 'adult';
+  static const teen = 'teen';
+  static const child = 'child';
+  static const small = 'small';
+
+  /// What a dependent can choose, in the order shown.
+  static const choices = [adult, teen, child, small];
+}
+
+/// `Room.status`.
+abstract final class RoomStatus {
+  static const lobby = 'lobby';
+  static const playing = 'playing';
+  static const finished = 'finished';
+}
+
+Map<String, Object?> _map(Object? value) =>
+    value is Map ? Map<String, Object?>.from(value) : const {};
+
+List<Object?> _list(Object? value) => value is List ? value : const [];
+
+String? _str(Object? value) => value is String ? value : null;
+
+int _int(Object? value, [int fallback = 0]) =>
+    value is num ? value.toInt() : fallback;
+
+bool _bool(Object? value, [bool fallback = false]) =>
+    value is bool ? value : fallback;
+
+List<String> _strings(Object? value) => [
+  for (final item in _list(value))
+    if (item is String) item,
+];
+
+/// One entry of `GET /` `games`.
+class GameInfo {
+  const GameInfo({
+    required this.game,
+    required this.levels,
+    required this.minPlayers,
+    required this.maxPlayers,
+  });
+
+  factory GameInfo.fromJson(Map<String, Object?> json) => GameInfo(
+    game: _str(json['game']) ?? '',
+    levels: _strings(json['levels']),
+    minPlayers: _int(json['min_players']),
+    maxPlayers: _int(json['max_players']),
+  );
+
+  final String game;
+  final List<String> levels;
+  final int minPlayers;
+  final int maxPlayers;
+
+  bool get known => GameIds.known.contains(game);
+}
+
+/// `GET /`.
+class GamesHome {
+  const GamesHome({required this.canOpen, required this.games});
+
+  factory GamesHome.fromJson(Map<String, Object?> json) => GamesHome(
+    canOpen: _bool(json['can_open']),
+    games: [
+      for (final item in _list(json['games']))
+        if (item is Map) GameInfo.fromJson(Map<String, Object?>.from(item)),
+    ],
+  );
+
+  final bool canOpen;
+  final List<GameInfo> games;
+}
+
+/// `RoomSummary`.
+class RoomSummary {
+  const RoomSummary({
+    required this.id,
+    required this.game,
+    required this.level,
+    required this.status,
+    required this.hostId,
+    required this.playerCount,
+    required this.joined,
+  });
+
+  factory RoomSummary.fromJson(Map<String, Object?> json) => RoomSummary(
+    id: json['id']! as String,
+    game: _str(json['game']) ?? '',
+    level: _str(json['level']) ?? '',
+    status: _str(json['status']) ?? RoomStatus.lobby,
+    hostId: _str(json['host_id']) ?? '',
+    playerCount: _int(json['player_count']),
+    joined: _bool(json['joined']),
+  );
+
+  final String id;
+  final String game;
+  final String level;
+  final String status;
+  final String hostId;
+  final int playerCount;
+  final bool joined;
+
+  bool get known => GameIds.known.contains(game);
+}
+
+/// One entry of `Room.players`.
+class RoomPlayer {
+  const RoomPlayer({
+    required this.id,
+    required this.name,
+    required this.dependent,
+    required this.band,
+    required this.nokhodi,
+    required this.team,
+    required this.score,
+    required this.left,
+  });
+
+  factory RoomPlayer.fromJson(Map<String, Object?> json) => RoomPlayer(
+    id: json['id']! as String,
+    name: _str(json['name']) ?? '',
+    dependent: _bool(json['dependent']),
+    band: _str(json['band']) ?? Bands.adult,
+    nokhodi: _bool(json['nokhodi']),
+    team: json['team'] is num ? (json['team']! as num).toInt() : null,
+    score: _int(json['score']),
+    left: _bool(json['left']),
+  );
+
+  final String id;
+  final String name;
+  final bool dependent;
+
+  /// One of [Bands]; an unknown value is kept as it came.
+  final String band;
+  final bool nokhodi;
+
+  /// 0, 1 or null.
+  final int? team;
+  final int score;
+  final bool left;
+
+  bool get isAdult => band == Bands.adult;
+}
+
+/// `view.vote`, also `chance` `ratings` use the same names.
+class VoteInfo {
+  const VoteInfo({
+    required this.yes,
+    required this.no,
+    required this.voters,
+    required this.mine,
+  });
+
+  factory VoteInfo.fromJson(Object? raw) {
+    final json = _map(raw);
+    final voters = json['voters'];
+    return VoteInfo(
+      yes: _int(json['yes']),
+      no: _int(json['no']),
+      voters: voters is List ? voters.length : _int(voters),
+      mine: json['mine'] is bool ? json['mine']! as bool : null,
+    );
+  }
+
+  static const empty = VoteInfo(yes: 0, no: 0, voters: 0, mine: null);
+
+  final int yes;
+  final int no;
+  final int voters;
+
+  /// What this phone voted; null while it has not.
+  final bool? mine;
+}
+
+/// `secret` of the pantomime view.
+class Secret {
+  const Secret({
+    required this.playerId,
+    required this.text,
+    required this.category,
+  });
+
+  static Secret? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final json = Map<String, Object?>.from(raw);
+    final text = _str(json['text']);
+    final playerId = _str(json['player_id']);
+    if (text == null || playerId == null) return null;
+    return Secret(
+      playerId: playerId,
+      text: text,
+      category: _str(json['category']),
+    );
+  }
+
+  final String playerId;
+  final String text;
+  final String? category;
+}
+
+/// What a phone may see of the game state. [phase] is kept as a string: the
+/// server may add phases later.
+sealed class GameView {
+  const GameView(this.phase);
+
+  final String phase;
+
+  static GameView? parse(String game, Object? raw) {
+    if (raw is! Map) return null;
+    final json = Map<String, Object?>.from(raw);
+    return switch (game) {
+      GameIds.pantomime => PantomimeView.fromJson(json),
+      GameIds.truthDare => TruthDareView.fromJson(json),
+      GameIds.esmFamil => EsmFamilView.fromJson(json),
+      GameIds.chance => ChanceView.fromJson(json),
+      _ => UnknownGameView(_str(json['phase']) ?? ''),
+    };
+  }
+}
+
+/// A game this build does not know: the screen says "update the app".
+class UnknownGameView extends GameView {
+  const UnknownGameView(super.phase);
+}
+
+/// `last` of the pantomime view.
+class PantomimeLast {
+  const PantomimeLast({
+    required this.team,
+    required this.actorId,
+    required this.word,
+    required this.outcome,
+  });
+
+  static PantomimeLast? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final json = Map<String, Object?>.from(raw);
+    return PantomimeLast(
+      team: json['team'] is num ? (json['team']! as num).toInt() : null,
+      actorId: _str(json['actor_id']),
+      word: _str(json['word']),
+      outcome: _str(json['outcome']) ?? '',
+    );
+  }
+
+  final int? team;
+  final String? actorId;
+  final String? word;
+
+  /// `correct`, `foul`, `timeout` or `cancelled`; others are kept.
+  final String outcome;
+}
+
+class PantomimeView extends GameView {
+  const PantomimeView({
+    required String phase,
+    required this.round,
+    required this.rounds,
+    required this.team,
+    required this.actorId,
+    required this.secret,
+    required this.teamScores,
+    required this.wordsDone,
+    required this.word,
+    required this.objection,
+    required this.objectionsLeft,
+    required this.vote,
+    required this.last,
+  }) : super(phase);
+
+  factory PantomimeView.fromJson(Map<String, Object?> json) {
+    int score(List<Object?> list, int i) =>
+        i < list.length ? _int(list[i]) : 0;
+    int left(List<Object?> list, int i) =>
+        i < list.length ? _int(list[i], 1) : 1;
+    final scores = _list(json['team_scores']);
+    final lefts = _list(json['objections_left']);
+    return PantomimeView(
+      phase: _str(json['phase']) ?? '',
+      round: _int(json['round'], 1),
+      rounds: _int(json['rounds'], 1),
+      team: json['team'] is num ? (json['team']! as num).toInt() : null,
+      actorId: _str(json['actor_id']),
+      secret: Secret.fromJson(json['secret']),
+      teamScores: [score(scores, 0), score(scores, 1)],
+      wordsDone: _int(json['words_done']),
+      word: _str(json['word']),
+      objection: json['objection'] != null && json['objection'] != false,
+      objectionsLeft: [left(lefts, 0), left(lefts, 1)],
+      vote: VoteInfo.fromJson(json['vote']),
+      last: PantomimeLast.fromJson(json['last']),
+    );
+  }
+
+  static const ready = 'ready';
+  static const acting = 'acting';
+  static const result = 'result';
+  static const voting = 'vote';
+  static const finished = 'finished';
+
+  final int round;
+  final int rounds;
+
+  /// The team that acts (0 or 1).
+  final int? team;
+  final String? actorId;
+  final Secret? secret;
+  final List<int> teamScores;
+  final int wordsDone;
+
+  /// Null until the turn result shows it.
+  final String? word;
+
+  /// An objection of this turn is open.
+  final bool objection;
+  final List<int> objectionsLeft;
+  final VoteInfo vote;
+  final PantomimeLast? last;
+}
+
+class TruthCard {
+  const TruthCard({required this.id, required this.kind, required this.text});
+
+  static TruthCard? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final json = Map<String, Object?>.from(raw);
+    return TruthCard(
+      id: _str(json['id']) ?? '',
+      kind: _str(json['kind']) ?? '',
+      text: _str(json['text']) ?? '',
+    );
+  }
+
+  final String id;
+
+  /// `truth` or `dare`.
+  final String kind;
+  final String text;
+}
+
+class TruthDareView extends GameView {
+  const TruthDareView({
+    required String phase,
+    required this.playerId,
+    required this.card,
+    required this.cardsLeft,
+    required this.passesLeft,
+    required this.vote,
+  }) : super(phase);
+
+  factory TruthDareView.fromJson(Map<String, Object?> json) => TruthDareView(
+    phase: _str(json['phase']) ?? '',
+    playerId: _str(json['player_id']),
+    card: TruthCard.fromJson(json['card']),
+    cardsLeft: _int(json['cards_left']),
+    passesLeft: _int(json['passes_left']),
+    vote: VoteInfo.fromJson(json['vote']),
+  );
+
+  static const choose = 'choose';
+  static const cardPhase = 'card';
+  static const voting = 'vote';
+  static const finished = 'finished';
+
+  /// The player whose turn it is.
+  final String? playerId;
+  final TruthCard? card;
+  final int cardsLeft;
+  final int passesLeft;
+  final VoteInfo vote;
+}
+
+/// One cell of the check sheet.
+class SheetCell {
+  const SheetCell({
+    required this.text,
+    required this.points,
+    required this.rejected,
+    required this.votesAgainst,
+  });
+
+  factory SheetCell.fromJson(Object? raw) {
+    final json = _map(raw);
+    return SheetCell(
+      text: _str(json['text']) ?? '',
+      points: _int(json['points']),
+      rejected: _bool(json['rejected']),
+      votesAgainst: _int(json['votes_against']),
+    );
+  }
+
+  final String text;
+  final int points;
+  final bool rejected;
+  final int votesAgainst;
+}
+
+class SheetRow {
+  const SheetRow({required this.playerId, required this.answers});
+
+  final String playerId;
+  final Map<String, SheetCell> answers;
+}
+
+class EsmFamilView extends GameView {
+  const EsmFamilView({
+    required String phase,
+    required this.round,
+    required this.rounds,
+    required this.letter,
+    required this.columns,
+    required this.submitted,
+    required this.myAnswers,
+    required this.sheet,
+  }) : super(phase);
+
+  factory EsmFamilView.fromJson(Map<String, Object?> json) {
+    final mine = <String, Map<String, String>>{};
+    _map(json['my_answers']).forEach((player, answers) {
+      mine[player] = {
+        for (final e in _map(answers).entries)
+          if (e.value is String) e.key: e.value! as String,
+      };
+    });
+    final sheet = json['sheet'];
+    return EsmFamilView(
+      phase: _str(json['phase']) ?? '',
+      round: _int(json['round'], 1),
+      rounds: _int(json['rounds'], 1),
+      letter: _str(json['letter']) ?? '',
+      columns: _strings(json['columns']),
+      submitted: _strings(json['submitted']),
+      myAnswers: mine,
+      sheet: sheet is List
+          ? [
+              for (final row in sheet)
+                if (row is Map && row['player_id'] is String)
+                  SheetRow(
+                    playerId: row['player_id']! as String,
+                    answers: {
+                      for (final e in _map(row['answers']).entries)
+                        e.key: SheetCell.fromJson(e.value),
+                    },
+                  ),
+            ]
+          : null,
+    );
+  }
+
+  static const write = 'write';
+  static const check = 'check';
+  static const finished = 'finished';
+
+  final int round;
+  final int rounds;
+  final String letter;
+  final List<String> columns;
+  final List<String> submitted;
+  final Map<String, Map<String, String>> myAnswers;
+
+  /// Null in `write`.
+  final List<SheetRow>? sheet;
+}
+
+class ChanceWeight {
+  const ChanceWeight({required this.playerId, required this.weight});
+
+  final String playerId;
+  final int weight;
+}
+
+class ChanceHistory {
+  const ChanceHistory({required this.playerId, this.text, this.face});
+
+  final String? playerId;
+  final String? text;
+  final int? face;
+}
+
+class ChanceView extends GameView {
+  const ChanceView({
+    required String phase,
+    required this.mode,
+    required this.cardText,
+    required this.weights,
+    required this.pickedId,
+    required this.face,
+    required this.sips,
+    required this.ratings,
+    required this.history,
+  }) : super(phase);
+
+  factory ChanceView.fromJson(Map<String, Object?> json) {
+    final card = json['card'];
+    return ChanceView(
+      phase: _str(json['phase']) ?? '',
+      mode: _str(json['mode']) ?? '',
+      cardText: card is Map ? _str(card['text']) : null,
+      weights: [
+        for (final w in _list(json['weights']))
+          if (w is Map && w['player_id'] is String)
+            ChanceWeight(
+              playerId: w['player_id']! as String,
+              weight: _int(w['weight']),
+            ),
+      ],
+      pickedId: _str(json['picked_id']),
+      face: json['face'] is num ? (json['face']! as num).toInt() : null,
+      sips: json['sips'] is num ? (json['sips']! as num).toInt() : null,
+      ratings: VoteInfo.fromJson(json['ratings']),
+      history: [
+        for (final h in _list(json['history']))
+          if (h is Map)
+            ChanceHistory(
+              playerId: _str(h['player_id']),
+              text: _str(h['text']),
+              face: h['face'] is num ? (h['face']! as num).toInt() : null,
+            ),
+      ],
+    );
+  }
+
+  static const ready = 'ready';
+  static const shown = 'shown';
+
+  static const chore = 'chore';
+  static const qahvechi = 'qahvechi';
+  static const dice = 'dice';
+  static const wheel = 'wheel';
+
+  final String mode;
+  final String? cardText;
+  final List<ChanceWeight> weights;
+  final String? pickedId;
+  final int? face;
+
+  /// 1 to 4 for the dice faces of the same number, else null.
+  final int? sips;
+  final VoteInfo ratings;
+  final List<ChanceHistory> history;
+}
+
+/// `Room`, for the calling phone.
+class Room {
+  const Room({
+    required this.id,
+    required this.groupId,
+    required this.game,
+    required this.level,
+    required this.status,
+    required this.rev,
+    required this.now,
+    required this.deadline,
+    required this.hostId,
+    required this.isHost,
+    required this.myPlayerIds,
+    required this.players,
+    required this.options,
+    required this.view,
+  });
+
+  factory Room.fromJson(Map<String, Object?> json) {
+    final game = _str(json['game']) ?? '';
+    return Room(
+      id: json['id']! as String,
+      groupId: _str(json['group_id']) ?? '',
+      game: game,
+      level: _str(json['level']) ?? '',
+      status: _str(json['status']) ?? RoomStatus.lobby,
+      rev: _int(json['rev']),
+      now: _int(json['now']),
+      deadline: json['deadline'] is num
+          ? (json['deadline']! as num).toInt()
+          : null,
+      hostId: _str(json['host_id']) ?? '',
+      isHost: _bool(json['is_host']),
+      myPlayerIds: _strings(json['my_player_ids']),
+      players: [
+        for (final p in _list(json['players']))
+          if (p is Map) RoomPlayer.fromJson(Map<String, Object?>.from(p)),
+      ],
+      options: _map(json['options']),
+      view: GameView.parse(game, json['view']),
+    );
+  }
+
+  final String id;
+  final String groupId;
+  final String game;
+  final String level;
+
+  /// `lobby`, `playing` or `finished`; an unknown value is kept.
+  final String status;
+  final int rev;
+
+  /// Server time in milliseconds when the answer was made.
+  final int now;
+
+  /// Milliseconds since the epoch, UTC; null when nothing is timed.
+  final int? deadline;
+  final String hostId;
+  final bool isHost;
+  final List<String> myPlayerIds;
+  final List<RoomPlayer> players;
+  final Map<String, Object?> options;
+  final GameView? view;
+
+  bool get knownGame => GameIds.known.contains(game);
+
+  RoomPlayer? player(String? id) {
+    if (id == null) return null;
+    for (final p in players) {
+      if (p.id == id) return p;
+    }
+    return null;
+  }
+
+  bool controls(String? id) => id != null && myPlayerIds.contains(id);
+
+  /// The players of this phone that still play.
+  List<RoomPlayer> get mine => [
+    for (final id in myPlayerIds)
+      if (player(id) case final p? when !p.left) p,
+  ];
+
+  /// An integer option, or [fallback].
+  int intOption(String key, int fallback) => _int(options[key], fallback);
+}
