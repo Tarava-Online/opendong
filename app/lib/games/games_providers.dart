@@ -1,9 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../api/group_models.dart';
 import '../auth/auth_providers.dart';
+import '../groups/group_providers.dart';
 import 'game_models.dart';
 import 'games_api.dart';
-import 'room_controller.dart';
 
 final gamesRepositoryProvider = Provider<GamesRepository>((ref) {
   // Creating the auth client is what installs the token interceptor.
@@ -27,18 +28,17 @@ final openRoomsProvider = FutureProvider.autoDispose
       return ref.read(gamesRepositoryProvider).rooms(groupId);
     });
 
-/// A room of a group; the key is (group id, room id).
-typedef RoomKey = ({String groupId, String roomId});
-
-/// The controller of one room. It does not poll until the screen calls
-/// `start()`, and it stops when nothing watches it any more.
-final roomControllerProvider = Provider.autoDispose
-    .family<RoomController, RoomKey>((ref, key) {
-      final controller = RoomController(
-        repository: ref.read(gamesRepositoryProvider),
-        groupId: key.groupId,
-        roomId: key.roomId,
-      );
-      ref.onDispose(controller.dispose);
-      return controller;
+/// The people this phone may play for: the signed-in member and the
+/// dependents they are the guardian of.
+final myGamePeopleProvider = FutureProvider.autoDispose
+    .family<List<Person>, String>((ref, groupId) async {
+      final me = ref.watch(currentGroupProvider.select((g) => g?.myPersonId));
+      final people = await ref.read(groupsApiProvider).people(groupId);
+      return [
+        for (final p in people)
+          if (!p.isDeleted &&
+              (p.isMe || (me != null && p.guardianPersonId == me)))
+            p,
+      ];
     });
+
