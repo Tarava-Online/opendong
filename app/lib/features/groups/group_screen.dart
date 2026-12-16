@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../api/api_error.dart';
 import '../../api/group_models.dart';
 import '../../billing/gift_providers.dart';
+import '../../events/event_providers.dart';
 import '../../groups/group_providers.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../../router/app_router.dart';
@@ -198,11 +199,16 @@ class _GroupScreenState extends ConsumerState<GroupScreen> {
 
   Future<void> _answer(BearerRequest request, {required bool accept}) {
     final api = ref.read(groupsApiProvider);
-    return _change(
-      () => accept
-          ? api.acceptBearerRequest(_group.id, request.id)
-          : api.declineBearerRequest(_group.id, request.id),
-    );
+    return _change(() async {
+      if (!accept) return api.declineBearerRequest(_group.id, request.id);
+      await api.acceptBearerRequest(_group.id, request.id);
+      _reloadEvents();
+    });
+  }
+
+  /// Who pays decides which open events the caller sees.
+  void _reloadEvents() {
+    if (mounted) ref.invalidate(eventListProvider);
   }
 
   Future<void> _stopPaying(Person member) async {
@@ -219,6 +225,7 @@ class _GroupScreenState extends ConsumerState<GroupScreen> {
         await api.updatePerson(_group.id, member.id, {
           'bearer_person_id': member.id,
         });
+        _reloadEvents();
       });
     }
   }

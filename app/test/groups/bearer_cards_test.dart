@@ -1,6 +1,8 @@
+import 'package:dongino/events/event_providers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/events.dart';
 import '../helpers/fakes.dart';
 import '../helpers/groups.dart';
 import '../helpers/profile.dart';
@@ -43,8 +45,51 @@ Future<GroupsFakes> _open(
   return fakes;
 }
 
+List<String>? _listedEvents(WidgetTester tester) => containerOf(
+  tester,
+).read(eventListProvider).events?.map((e) => e.id).toList();
+
 void main() {
   setUpAll(loadAppFonts);
+
+  // Who pays decides which open events the caller sees (ADR-0017).
+  group('the events list is loaded again', () {
+    for (final (title, method, before, after) in [
+      ('after an accept', 'POST', <String>[], ['e1']),
+      ('after stopping', 'PATCH', ['e1'], <String>[]),
+    ]) {
+      testWidgets(title, (tester) async {
+        var visible = before;
+        final fakes = GroupsFakes((r) {
+          if (r.method == 'GET' && r.path == '/v1/groups/g1/events') {
+            return jsonBody(200, [for (final id in visible) eventJson(id: id)]);
+          }
+          if (r.method != method) return null;
+          visible = after;
+          return method == 'POST'
+              ? jsonBody(204, null)
+              : jsonBody(200, personJson('p3', name: 'سارا'));
+        }, people: _people())..incoming = [_request()];
+        await openApp(tester, fakes);
+        expect(_listedEvents(tester), before);
+
+        await openGroupScreen(tester);
+        if (method == 'POST') {
+          await tapVisible(tester, find.byKey(const Key('accept-r1')));
+        } else {
+          await tapVisible(tester, find.byKey(const Key('stop-paying-p3')));
+          await tapVisible(
+            tester,
+            find.widgetWithText(FilledButton, 'دیگر نمی‌پردازم'),
+          );
+        }
+        expect(fakes.writes.single.method, method);
+        await tester.tap(find.byType(BackButton));
+        await tester.pumpAndSettle();
+        expect(_listedEvents(tester), after);
+      });
+    }
+  });
 
   group('incoming requests', () {
     testWidgets('a request to pay names the asker and who comes along', (
