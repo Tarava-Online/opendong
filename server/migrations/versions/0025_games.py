@@ -12,9 +12,13 @@ Design: docs/adr/0016-games.md, contract/games.md. Run as ``opendong_owner``.
   is off, otherwise only with the chat right in the group of the session (own purchase, a grant
   of the group or a running gift: ``entitlement_active_in``). The INSERT policy requires it.
   Joining, playing and leaving are not gated.
+- ``games_purge_expired()``: deletes a batch of the rooms of all groups that were not changed for
+  24 hours. The sweeper of the server calls it: a group that stopped playing has no request that
+  would delete its rooms. It takes no argument and returns only the number of rows.
+- The application role may update only the columns that change while a room lives.
 - The host is a member of the group; the composite key keeps the reference inside the group.
 
-The downgrade drops the table (and with it every room) and the function.
+The downgrade drops the table (and with it every room) and the two functions.
 
 Revision ID: 0025_games
 Revises: 0024_gift_codes
@@ -66,7 +70,8 @@ def upgrade() -> None:
         "REFERENCES group_people (group_id, id))"
     )
     op.execute("CREATE INDEX game_rooms_group ON game_rooms (group_id, created_at DESC, id)")
-    op.execute("CREATE INDEX game_rooms_touched ON game_rooms (group_id, updated_at)")
+    # For games_purge_expired(); what is asked per group goes through game_rooms_group.
+    op.execute("CREATE INDEX game_rooms_touched ON game_rooms (updated_at)")
     op.execute("ALTER TABLE game_rooms ENABLE ROW LEVEL SECURITY")
     op.execute("ALTER TABLE game_rooms FORCE ROW LEVEL SECURITY")
     # FORCE applies RLS to the owner too; the owner policy is for maintenance and the migration.
@@ -90,10 +95,31 @@ def upgrade() -> None:
         "CREATE POLICY game_rooms_delete ON game_rooms FOR DELETE TO opendong_app "
         f"USING ({_TENANT})"
     )
-    op.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON game_rooms TO opendong_app")
+    op.execute("GRANT SELECT, INSERT, DELETE ON game_rooms TO opendong_app")
+    # Column grant: id, group, game, level and created_at never change. SELECT ... FOR UPDATE
+    # needs UPDATE on at least one column, which this gives.
+    op.execute(
+        "GRANT UPDATE (status, host_person_id, players, options, state, recent_actions, rev, "
+        "updated_at) ON game_rooms TO opendong_app"
+    )
+
+    # Runs as the owner, whose policy sees every group. A row that a request holds is left for
+    # the next run.
+    op.execute(
+        "CREATE FUNCTION public.games_purge_expired() RETURNS integer LANGUAGE sql VOLATILE "
+        f"{_DEFINER} AS $fn$ "
+        "WITH gone AS (DELETE FROM public.game_rooms WHERE id IN ("
+        "SELECT id FROM public.game_rooms "
+        "WHERE updated_at <= pg_catalog.now() - interval '24 hours' "
+        "ORDER BY updated_at LIMIT 500 FOR UPDATE SKIP LOCKED) RETURNING 1) "
+        "SELECT pg_catalog.count(*)::integer FROM gone $fn$"
+    )
+    op.execute("REVOKE ALL ON FUNCTION public.games_purge_expired() FROM PUBLIC")
+    op.execute("GRANT EXECUTE ON FUNCTION public.games_purge_expired() TO opendong_app")
 
 
 def downgrade() -> None:
+    op.execute("DROP FUNCTION public.games_purge_expired()")
     # The table first: its insert policy depends on games_allowed().
     op.execute("DROP TABLE game_rooms")
     op.execute("DROP FUNCTION public.games_allowed()")

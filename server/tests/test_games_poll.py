@@ -195,18 +195,47 @@ async def test_a_user_has_two_waiting_requests_and_the_older_one_is_answered(w: 
     assert all(took >= 0.8 for _, took in results)
 
 
-async def test_a_full_process_answers_at_once(w: World) -> None:
+async def test_a_poll_over_the_limit_of_the_process_reads_again_until_the_wait_is_over(
+    w: World,
+) -> None:
     svc = w.api.app.state.games
     old, svc.hub = svc.hub, RoomHub(w.api.redis, total=1)
     await svc.hub.start()
     try:
         room = await playing_pair(w)
-        first = start_poll(w, w.alice, room, room["rev"], 2)
+        first = start_poll(w, w.alice, room, room["rev"], 8)
         await asyncio.sleep(0.4)
-        r, took = await poll(w, w.bob, room, room["rev"], 10)
-        assert r.status_code == 204 and took < 1.0
-        assert not first.done()
-        assert (await first)[0].status_code == 204
+        # No place to wait: not answered at once, and nothing is held while it sleeps.
+        second = start_poll(w, w.bob, room, room["rev"], 3)
+        await asyncio.sleep(1.0)
+        assert not first.done() and not second.done()
+        assert (await w.api.sql(OPEN_TRANSACTIONS))[0][0] == 0
+        r, took = await asyncio.wait_for(second, 5.0)
+        assert r.status_code == 204 and 2.9 <= took < 5.0
+        # A change is found by the next read.
+        second = start_poll(w, w.bob, room, room["rev"], 8)
+        await asyncio.sleep(0.5)
+        assert (await act(w, w.alice, room, w.a)).status_code == 200
+        r, took = await asyncio.wait_for(second, 5.0)
+        assert r.status_code == 200 and r.json()["rev"] == room["rev"] + 1 and took < 4.5
+        assert (await first)[0].status_code == 200
+    finally:
+        await svc.hub.stop()
+        svc.hub = old
+
+
+async def test_a_poll_without_a_waiter_ends_when_the_process_ends(w: World) -> None:
+    svc = w.api.app.state.games
+    old, svc.hub = svc.hub, RoomHub(w.api.redis, total=0)
+    await svc.hub.start()
+    try:
+        room = await playing_pair(w)
+        task = start_poll(w, w.bob, room, room["rev"], 15)
+        await asyncio.sleep(0.6)
+        assert not task.done()
+        await svc.hub.stop()
+        r, took = await asyncio.wait_for(task, 1.5)
+        assert r.status_code == 204 and took < 2.0
     finally:
         await svc.hub.stop()
         svc.hub = old
@@ -220,8 +249,8 @@ async def test_a_redis_that_is_down_answers_204_and_never_500(w: World) -> None:
     await svc.hub.start()
     try:
         assert not svc.hub.live and time.monotonic() - began < 3.0
-        r, took = await poll(w, w.bob, room, room["rev"], 10)
-        assert r.status_code == 204 and took < 2.0
+        r, took = await poll(w, w.bob, room, room["rev"], 3)
+        assert r.status_code == 204 and 2.9 <= took < 5.0
         # A poll for a revision that is already old is still answered with the room.
         r, _ = await poll(w, w.bob, room, room["rev"] - 1, 10)
         assert r.status_code == 200

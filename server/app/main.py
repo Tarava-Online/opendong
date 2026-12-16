@@ -168,7 +168,11 @@ def create_app(
             await games_hub.start()
             app.state.games = GameService(app.state.auth, ENGINES, PACKS.items, games_hub)
             sweeper = asyncio.create_task(
-                deletes.run(settings.object_sweep_interval_seconds), name="object-sweeper"
+                deletes.run(
+                    settings.object_sweep_interval_seconds,
+                    also=[("games purge", app.state.games.purge_expired)],
+                ),
+                name="object-sweeper",
             )
             app.state.object_sweeper = sweeper
             # Not started when push is off.

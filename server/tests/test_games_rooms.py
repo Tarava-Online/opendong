@@ -7,13 +7,17 @@ change. Two groups are in play: a member of group B must never touch a room of g
 import asyncio
 import json
 import uuid
+from dataclasses import fields
+from types import SimpleNamespace
 
 import httpx
 import pytest
 import yaml
 
 from app.errors import ApiError
+from app.games import store
 from app.games.service import check_body_json, default_band, valid_json
+from app.games.store import MAX_STATE_BYTES, state_fits
 from app.groups.membership import Person
 from app.main import create_app
 from app.settings import Settings
@@ -402,6 +406,24 @@ async def test_only_a_dependent_gets_a_band_below_adult(w: World) -> None:
     assert (await patch(w, w.alice, room, w.kid, band="giant")).status_code == 422
 
 
+async def test_only_the_phone_of_the_guardian_raises_a_band_above_the_default(w: World) -> None:
+    room = await open_room(w, w.bob)
+    await join(w, w.alice, room, w.a, w.kid)
+    # Bob hosts and does not control the dependent, whose weight says `child`.
+    for band in ("teen", "adult"):
+        assert error(await patch(w, w.bob, room, w.kid, band=band)) == NOT_ALLOWED
+    assert player((await get_room(w, w.bob, room)).json(), w.kid)["band"] == "child"
+    for band in ("small", "child"):  # he may lower it and put it back
+        r = await patch(w, w.bob, room, w.kid, band=band)
+        assert r.status_code == 200 and player(r.json(), w.kid)["band"] == band
+    r = await patch(w, w.alice, room, w.kid, band="adult")
+    assert r.status_code == 200 and player(r.json(), w.kid)["band"] == "adult"
+    # Also after the guardian raised it, the host can only go up to the default.
+    assert error(await patch(w, w.bob, room, w.kid, band="teen")) == NOT_ALLOWED
+    r = await patch(w, w.bob, room, w.kid, band="child")
+    assert r.status_code == 200 and player(r.json(), w.kid)["band"] == "child"
+
+
 async def test_a_team_needs_a_game_with_teams_and_a_known_team(w: World) -> None:
     room = await lobby_of_three(w)
     assert (await patch(w, w.alice, room, w.b, team=2)).status_code == 422
@@ -566,6 +588,55 @@ def test_the_limits_of_a_body() -> None:
         check_body_json({"a": {"b": {"c": 1}}})
 
 
+def test_a_surrogate_is_not_valid_json() -> None:
+    assert valid_json({"a": "\U0001f600"})  # a pair that is one character
+    for value in ({"a": "\ud800"}, {"a": ["x\udfff"]}, {"\ud800": 1}, {"a": {"\udc00": 1}}):
+        assert not valid_json(value), ascii(value)
+        with pytest.raises(ApiError) as excinfo:
+            check_body_json(value)
+        assert (excinfo.value.status, excinfo.value.code) == INVALID
+
+
+async def test_an_action_with_a_surrogate_is_refused(w: World) -> None:
+    room = await playing_pair(w)
+    # Sent as an escape: a client library would not encode the character itself.
+    for data in ('{"by": 1, "x": "a\\ud800b"}', '{"by": 1, "x": {"\\udfff": 1}}'):
+        body = (
+            f'{{"action_id": "{uuid.uuid4()}", "player_id": "{w.a}", "type": "add", '
+            f'"data": {data}}}'
+        )
+        r = await w.api.client.post(
+            f"{w.base()}/rooms/{room['id']}/actions",
+            content=body.encode(),
+            headers=w.api.bearer(w.alice.tokens) | {"Content-Type": "application/json"},
+        )
+        assert error(r) == INVALID, data
+    assert (await get_room(w, w.alice, room)).json()["rev"] == room["rev"]
+
+
+async def test_a_state_that_is_too_large_is_refused_and_the_old_one_stays(w: World) -> None:
+    room = await playing_pair(w)
+    before = await stored(w, "SELECT state::text FROM game_rooms")
+    real = w.engine.apply
+
+    def grow(state: dict, *args: object) -> dict:
+        return real(state, *args) | {"pad": "a" * (MAX_STATE_BYTES + 1)}
+
+    w.engine.apply = grow
+    assert error(await act(w, w.alice, room, w.a)) == WRONG_PHASE
+    assert await stored(w, "SELECT state::text FROM game_rooms") == before
+    assert await stored(w, "SELECT rev FROM game_rooms") == room["rev"]
+    assert await stored(w, "SELECT jsonb_array_length(recent_actions) FROM game_rooms") == 0
+    w.engine.apply = real
+    assert (await act(w, w.alice, room, w.a)).status_code == 200
+
+
+def test_the_size_of_a_state_is_measured_as_the_database_prints_it() -> None:
+    frame = len('{"a": ""}')
+    assert state_fits({"a": "b" * (MAX_STATE_BYTES - frame)})
+    assert not state_fits({"a": "b" * (MAX_STATE_BYTES - frame + 1)})
+
+
 def test_the_default_band_of_a_dependent() -> None:
     def person(kind: str, weight: int) -> Person:
         guardian = None if kind == "member" else uuid.uuid4()
@@ -615,6 +686,28 @@ async def test_again_puts_the_same_players_back_in_the_lobby(w: World) -> None:
     assert (await start(w, w.alice, room)).json()["view"]["n"] == 0
 
 
+async def test_again_needs_the_right_to_open_a_room(w: World, db_env: DbEnv) -> None:
+    room = await playing_pair(w)
+    finished = (await act(w, w.alice, room, w.a, "finish")).json()
+    await set_enforcement(db_env.admin_url, True)
+    assert error(await again(w, w.alice, room)) == (403, "games_locked")
+    seen = (await get_room(w, w.alice, room)).json()
+    assert (seen["status"], seen["rev"]) == ("finished", finished["rev"])
+    await buy_media(db_env, w.alice, kind="chat")
+    assert (await again(w, w.alice, room)).json()["status"] == "lobby"
+
+
+async def test_again_counts_against_the_open_rooms_of_the_group(w: World) -> None:
+    room = await playing_pair(w)
+    await act(w, w.alice, room, w.a, "finish")
+    openers = [(await w.member(f"opener{i}"))[0] for i in range(5)]
+    others = [await open_room(w, user) for user in openers]
+    assert error(await again(w, w.alice, room)) == (409, "too_many_rooms")
+    assert (await get_room(w, w.alice, room)).json()["status"] == "finished"
+    assert (await openers[0].delete(f"{w.base()}/rooms/{others[0]['id']}")).status_code == 204
+    assert (await again(w, w.alice, room)).json()["status"] == "lobby"
+
+
 async def test_only_the_host_deletes_a_room(w: World) -> None:
     room = await lobby_of_three(w)
     assert error(await w.bob.delete(f"{w.base()}/rooms/{room['id']}")) == NOT_ALLOWED
@@ -642,9 +735,31 @@ async def test_rooms_untouched_for_a_day_are_gone(w: World) -> None:
     assert error(await start(w, w.alice, old, expect=404)) == NOT_FOUND
     assert (await w.alice.delete(f"{w.base()}/rooms/{old['id']}")).status_code == 404
     assert (await w.api.sql("SELECT count(*) FROM game_rooms"))[0][0] == 1
-    # Listed: not shown, and deleted.
+    # Not listed. Listing deletes nothing; the sweeper does, without any request of the group.
     assert (await w.bob.get(f"{w.base()}/rooms")).json() == {"rooms": []}
+    assert (await w.api.sql("SELECT count(*) FROM game_rooms"))[0][0] == 1
+    assert await w.api.app.state.games.purge_expired() == 1
     assert (await w.api.sql("SELECT count(*) FROM game_rooms"))[0][0] == 0
+
+
+async def test_the_list_reads_no_state(w: World) -> None:
+    await playing_pair(w)
+    member = SimpleNamespace(group_id=uuid.UUID(w.group["id"]), user_id=uuid.UUID(w.alice.id))
+    svc = w.api.app.state.games
+    async with svc._session(member) as s:
+        (head,) = await store.open_rooms(s, member.group_id)
+    assert {f.name for f in fields(head)} == {
+        "id",
+        "group_id",
+        "game",
+        "level",
+        "status",
+        "host_id",
+        "players",
+        "rev",
+    }
+    for column in ("state", "options", "recent_actions"):
+        assert column not in store._OPEN.text, column
 
 
 async def test_opening_a_room_deletes_the_old_ones_and_a_change_keeps_a_room(w: World) -> None:
@@ -794,6 +909,87 @@ async def test_120_actions_a_minute_per_user(w: World) -> None:
         assert (await act(w, w.alice, room, w.a)).status_code == 200
     assert error(await act(w, w.alice, room, w.a)) == (429, "rate_limited")
     assert (await act(w, w.bob, room, w.b)).status_code == 200
+
+
+async def spend(w: World, name: str, user: User, hits: int) -> None:
+    """As if ``user`` had made ``hits`` requests under the limit ``name`` in this minute."""
+    await w.api.redis.set(f"od:rl:{name}:{user.id}", hits, ex=60)
+
+
+async def test_the_write_routes_share_120_a_minute_per_user(w: World) -> None:
+    room = await lobby_of_three(w)
+    path = f"{w.base()}/rooms/{room['id']}"
+    writes = [
+        ("POST", f"{path}/join", {}),
+        ("POST", f"{path}/leave", {}),
+        ("PATCH", f"{path}/players/{w.a}", {"nokhodi": True}),
+        ("POST", f"{path}/start", {}),
+        ("POST", f"{path}/again", {}),
+        ("DELETE", path, None),
+    ]
+    await spend(w, "games:write:usr", w.alice, 119)
+    assert (await patch(w, w.alice, room, w.a)).status_code == 200  # the 120th
+    before = stable((await get_room(w, w.alice, room)).json())
+    for method, url, body in writes:
+        r = await w.alice.call(method, url, body)
+        assert error(r) == (429, "rate_limited"), (method, url)
+        assert int(r.headers["Retry-After"]) >= 1
+    assert stable((await get_room(w, w.alice, room)).json()) == before
+    # Another user has its own count, and reading is another limit.
+    assert (await patch(w, w.bob, room, w.b, nokhodi=True)).status_code == 200
+
+
+@pytest.mark.parametrize("route", ["join", "leave", "patch", "start", "again", "delete"])
+async def test_every_write_route_counts(w: World, route: str) -> None:
+    room = await lobby_of_three(w)
+    path = f"{w.base()}/rooms/{room['id']}"
+    calls = {
+        "join": ("POST", f"{path}/join", {}),
+        "leave": ("POST", f"{path}/leave", {}),
+        "patch": ("PATCH", f"{path}/players/{w.a}", {}),
+        "start": ("POST", f"{path}/start", {}),
+        "again": ("POST", f"{path}/again", {}),
+        "delete": ("DELETE", path, None),
+    }
+    key = f"od:rl:games:write:usr:{w.alice.id}"
+    await w.api.redis.delete(key)
+    await w.alice.call(*calls[route])
+    assert int(await w.api.redis.get(key)) == 1
+
+
+async def test_the_list_and_the_polls_share_300_a_minute_per_user(w: World) -> None:
+    room = await playing_pair(w)
+    await spend(w, "games:read:usr", w.alice, 298)
+    assert (await w.alice.get(f"{w.base()}/rooms")).status_code == 200
+    assert (await get_room(w, w.alice, room)).status_code == 200
+    poll = f"?after_rev={room['rev']}&wait=1"
+    for r in (
+        await w.alice.get(f"{w.base()}/rooms"),
+        await get_room(w, w.alice, room),
+        await get_room(w, w.alice, room, poll),
+    ):
+        assert error(r) == (429, "rate_limited")
+    assert (await get_room(w, w.bob, room)).status_code == 200
+    # Actions have their own limit.
+    assert (await act(w, w.alice, room, w.a)).status_code == 200
+
+
+async def test_a_limiter_without_redis_answers_503_and_not_500(w: World) -> None:
+    room = await playing_pair(w)
+
+    class Down:
+        def pipeline(self, **_: object) -> None:
+            raise ConnectionError("down")
+
+    limiter = w.api.app.state.auth.limiter
+    real, limiter.redis = limiter.redis, Down()
+    try:
+        poll = f"?after_rev={room['rev']}&wait=1"
+        assert error(await get_room(w, w.alice, room, poll)) == (503, "unavailable")
+        assert error(await w.alice.get(f"{w.base()}/rooms")) == (503, "unavailable")
+        assert error(await patch(w, w.alice, room, w.a)) == (503, "unavailable")
+    finally:
+        limiter.redis = real
 
 
 # ---------------------------------------------------------------- the right to open a room

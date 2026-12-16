@@ -2,6 +2,7 @@
 application role, ``games_allowed()`` for every way to hold the right, the insert policy, and the
 shape of the table and of the function."""
 
+import asyncio
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -10,7 +11,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.db import tenant_session
+from app.db import make_engine, tenant_session
 from tests.conftest import AuthApi, DbEnv, admin_query, set_enforcement, wipe
 from tests.games_helpers import World, make_world, open_room
 from tests.groups_helpers import User
@@ -232,7 +233,24 @@ async def test_the_table_and_the_function(db_env: DbEnv) -> None:
         "has_table_privilege('opendong_app', oid, 'TRUNCATE') "
         "FROM pg_class WHERE relname = 'game_rooms' AND relkind = 'r'",
     )
-    assert rows == [(True, True, "opendong_owner", True, True, True, True, False)]
+    # UPDATE is granted per column (the next test), not on the table.
+    assert rows == [(True, True, "opendong_owner", True, True, False, True, False)]
+    updatable = await admin_query(
+        db_env.admin_url,
+        "SELECT attname::text FROM pg_attribute WHERE attrelid = 'game_rooms'::regclass "
+        "AND attnum > 0 AND NOT attisdropped "
+        "AND has_column_privilege('opendong_app', attrelid, attnum, 'UPDATE') ORDER BY 1",
+    )
+    assert [r[0] for r in updatable] == [
+        "host_person_id",
+        "options",
+        "players",
+        "recent_actions",
+        "rev",
+        "state",
+        "status",
+        "updated_at",
+    ]
     policies = await admin_query(
         db_env.admin_url,
         "SELECT policyname, cmd, roles::text FROM pg_policies WHERE tablename = 'game_rooms' "
@@ -308,6 +326,96 @@ async def test_the_checks_of_the_table(w: World, db_env: DbEnv) -> None:
         with pytest.raises(DBAPIError):
             await admin_query(db_env.admin_url, sql, **(good | change))
     assert (await admin_query(db_env.admin_url, SEE))[0][0] == 2
+
+
+@pytest.mark.parametrize(
+    "change", ["id = gen_random_uuid()", "game = 'x'", "level = 'friends'", "created_at = now()"]
+)
+async def test_the_application_cannot_change_a_fixed_column(
+    w: World, app_sessionmaker: Sm, change: str
+) -> None:
+    await open_room(w, w.alice)
+    sql = f"UPDATE game_rooms SET {change}"  # noqa: S608 - constants of this test
+    assert await refused(app_sessionmaker, w.alice, w.group, sql) == "42501"
+
+
+async def test_the_application_locks_a_room_with_column_grants(
+    w: World, app_sessionmaker: Sm
+) -> None:
+    room = await open_room(w, w.alice)
+    async with session(app_sessionmaker, w.alice, w.group) as s:
+        locked = await s.execute(text("SELECT id FROM game_rooms FOR UPDATE"))
+        assert locked.scalars().all() == [uid(room["id"])]
+
+
+# ---------------------------------------------------------------- games_purge_expired()
+_AGED = (
+    "INSERT INTO game_rooms (group_id, game, level, host_person_id, updated_at) "
+    "SELECT CAST(:g AS uuid), 'fake', 'family', CAST(:h AS uuid), "
+    "now() - make_interval(hours => CAST(:hours AS integer)) "
+    "FROM generate_series(1, CAST(:n AS integer))"
+)
+PURGE = text("SELECT games_purge_expired()")
+
+
+async def purge(sm: Sm) -> int:
+    """As the application role, with no user and no group: what the sweeper has."""
+    async with sm() as s, s.begin():
+        return (await s.execute(PURGE)).scalar_one()
+
+
+async def test_the_purge_deletes_the_expired_rooms_of_all_groups(
+    w: World, app_sessionmaker: Sm
+) -> None:
+    await w.api.sql(_AGED, g=uid(w.group), h=uid(w.a), hours=25, n=2)
+    await w.api.sql(_AGED, g=uid(w.other), h=uid(w.d), hours=30, n=3)
+    await w.api.sql(_AGED, g=uid(w.group), h=uid(w.a), hours=23, n=1)
+    assert await purge(app_sessionmaker) == 5
+    assert (await w.api.sql(SEE))[0][0] == 1
+    assert await purge(app_sessionmaker) == 0
+
+
+async def test_the_purge_takes_500_rows_at_most(w: World, app_sessionmaker: Sm) -> None:
+    await w.api.sql(_AGED, g=uid(w.group), h=uid(w.a), hours=25, n=503)
+    assert await purge(app_sessionmaker) == 500
+    assert await purge(app_sessionmaker) == 3
+
+
+async def test_the_purge_skips_a_row_that_is_locked(
+    w: World, db_env: DbEnv, app_sessionmaker: Sm
+) -> None:
+    await w.api.sql(_AGED, g=uid(w.group), h=uid(w.a), hours=25, n=1)
+    await w.api.sql(_AGED, g=uid(w.other), h=uid(w.d), hours=25, n=1)
+    engine = make_engine(db_env.admin_url, pooled=False)
+    try:
+        async with engine.begin() as conn:
+            hold = text("SELECT id FROM game_rooms WHERE group_id = :g FOR UPDATE")
+            await conn.execute(hold, {"g": uid(w.group)})
+            async with asyncio.timeout(5):  # it does not wait for the lock
+                assert await purge(app_sessionmaker) == 1
+    finally:
+        await engine.dispose()
+    assert await purge(app_sessionmaker) == 1
+
+
+async def test_the_purge_function(db_env: DbEnv) -> None:
+    assert await admin_query(
+        db_env.admin_url,
+        "SELECT p.prosecdef, p.proconfig, pg_get_userbyid(p.proowner), "
+        "ARRAY(SELECT CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE "
+        "pg_get_userbyid(a.grantee)::text END FROM aclexplode(p.proacl) a ORDER BY 1), "
+        "pg_get_function_arguments(p.oid), pg_get_function_result(p.oid) "
+        "FROM pg_proc p WHERE p.proname = 'games_purge_expired'",
+    ) == [
+        (
+            True,
+            ["search_path=pg_catalog, public, pg_temp"],
+            "opendong_owner",
+            ["opendong_app", "opendong_owner"],
+            "",
+            "integer",
+        )
+    ]
 
 
 async def test_the_application_cannot_change_the_group_of_a_room(

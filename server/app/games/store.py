@@ -2,8 +2,9 @@
 security decides what is visible; the statements also name the group or the room.
 
 A room that was not changed for 24 hours is gone for every read here (``updated_at`` is judged by
-the database clock) and ``purge_expired`` deletes them. The statements are constants: no value is
-ever put into the text of a statement.
+the database clock). ``purge_expired`` deletes those of one group and ``purge_all_expired`` (for
+the sweeper) those of all groups. The statements are constants: no value is ever put into the
+text of a statement.
 """
 
 import json
@@ -13,6 +14,16 @@ from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+
+
+# The CHECK on ``game_rooms.state`` in migration 0025_games (MAX_STATE_BYTES there); keep both the
+# same. The CHECK measures ``state::text``, and jsonb prints a space after every colon and comma.
+MAX_STATE_BYTES = 256 * 1024
+
+
+def state_fits(state: dict[str, Any]) -> bool:
+    printed = json.dumps(state, ensure_ascii=False, separators=(", ", ": "))
+    return len(printed.encode("utf-8")) <= MAX_STATE_BYTES
 
 
 @dataclass
@@ -43,10 +54,10 @@ _FETCH_LOCK = text(
     "recent_actions, rev FROM game_rooms "
     "WHERE id = :i AND updated_at > now() - interval '24 hours' FOR UPDATE"
 )
-# Newest first. Finished rooms are not listed and do not count against the limit.
+# Newest first. Finished rooms are not listed and do not count against the limit. The list does
+# not need the state, which is by far the largest column, so it does not read it.
 _OPEN = text(
-    "SELECT id, group_id, game, level, status, host_person_id, players, options, state, "
-    "recent_actions, rev FROM game_rooms "
+    "SELECT id, group_id, game, level, status, host_person_id, players, rev FROM game_rooms "
     "WHERE group_id = :g AND status <> 'finished' AND updated_at > now() - interval '24 hours' "
     "ORDER BY created_at DESC, id"
 )
@@ -64,6 +75,7 @@ _COUNT_OPEN = text(
 _PURGE = text(
     "DELETE FROM game_rooms WHERE group_id = :g AND updated_at <= now() - interval '24 hours'"
 )
+_PURGE_ALL = text("SELECT games_purge_expired()")
 _INSERT = text(
     "INSERT INTO game_rooms (id, group_id, game, level, status, host_person_id, players, "
     "options, state, recent_actions, rev) "
@@ -87,6 +99,33 @@ def _json(value: Any) -> Any:
 
 def _dump(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+@dataclass(frozen=True)
+class RoomHead:
+    """What the list of rooms needs of a row: no state, no options, no action ids."""
+
+    id: uuid.UUID
+    group_id: uuid.UUID
+    game: str
+    level: str
+    status: str
+    host_id: uuid.UUID
+    players: list[dict[str, Any]]
+    rev: int
+
+
+def _head(row: Any) -> RoomHead:
+    return RoomHead(
+        id=row["id"],
+        group_id=row["group_id"],
+        game=row["game"],
+        level=row["level"],
+        status=row["status"],
+        host_id=row["host_person_id"],
+        players=_json(row["players"]),
+        rev=row["rev"],
+    )
 
 
 def _room(row: Any) -> Room:
@@ -126,8 +165,14 @@ async def fetch(s: AsyncSession, room_id: uuid.UUID, *, lock: bool = False) -> R
     return None if row is None else _room(row)
 
 
-async def open_rooms(s: AsyncSession, group_id: uuid.UUID, *, lock: bool = False) -> list[Room]:
-    rows = (await s.execute(_OPEN_LOCK if lock else _OPEN, {"g": group_id})).mappings().all()
+async def open_rooms(s: AsyncSession, group_id: uuid.UUID) -> list[RoomHead]:
+    """For the list. No lock, and nothing that could be written back."""
+    rows = (await s.execute(_OPEN, {"g": group_id})).mappings().all()
+    return [_head(row) for row in rows]
+
+
+async def lock_open_rooms(s: AsyncSession, group_id: uuid.UUID) -> list[Room]:
+    rows = (await s.execute(_OPEN_LOCK, {"g": group_id})).mappings().all()
     return [_room(row) for row in rows]
 
 
@@ -137,6 +182,11 @@ async def count_open(s: AsyncSession, group_id: uuid.UUID) -> int:
 
 async def purge_expired(s: AsyncSession, group_id: uuid.UUID) -> None:
     await s.execute(_PURGE, {"g": group_id})
+
+
+async def purge_all_expired(s: AsyncSession) -> int:
+    """One batch over all groups, through the definer function; the number of rooms deleted."""
+    return (await s.execute(_PURGE_ALL)).scalar_one()
 
 
 async def insert(s: AsyncSession, room: Room) -> None:

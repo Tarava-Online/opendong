@@ -5,9 +5,10 @@ One Redis subscriber per process listens to ``od:games:room:<room id>``. The pay
 hub holds no database session: a waiting request has none open.
 
 Limits: at most 2 waiting requests per user (the older one is answered at once) and 2000 per
-process (a request over the limit is answered at once). While Redis cannot be reached the hub is
-not ``live``: nobody waits, every poll is answered at once, and nothing ever fails with a 500.
-Neither the room ids nor the revisions are logged.
+process. A request over that limit, and every request while the subscriber has no Redis (the hub
+is not ``live``), gets no waiter: the service reads its room again from time to time and sleeps
+with ``pause`` in between. A process that is ending answers every poll at once. Neither the room
+ids nor the revisions are logged.
 """
 
 import asyncio
@@ -72,6 +73,7 @@ class RoomHub:
         self._live = False
         self._armed = False
         self._stopping = False
+        self._ended = asyncio.Event()  # set by stop(), for the requests that sleep in pause()
         self._tried = asyncio.Event()  # the first attempt to subscribe is over, well or not
         self._task: asyncio.Task[None] | None = None
         self._probe: Any = None
@@ -81,10 +83,22 @@ class RoomHub:
         """True while the subscription is up. A request does not wait without it."""
         return self._live and not self._stopping
 
+    @property
+    def stopping(self) -> bool:
+        """True from the start of ``stop``: no request waits in any way from then on."""
+        return self._stopping
+
+    async def pause(self, seconds: float) -> None:
+        """Sleeps for ``seconds``, or until the hub stops. For a request without a waiter."""
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(max(0.0, seconds)):
+                await self._ended.wait()
+
     # ------------------------------------------------------------------ lifecycle
     async def start(self) -> None:
         """Starts the subscriber. A Redis that is down does not stop the server from starting."""
         self._stopping = False
+        self._ended.clear()
         self._task = asyncio.create_task(self._run(), name="games-hub")
         with contextlib.suppress(TimeoutError):
             async with asyncio.timeout(REDIS_TIMEOUT_SECONDS + 1):
@@ -94,6 +108,7 @@ class RoomHub:
         """Ends the subscriber and answers every waiting request."""
         self._stopping = True
         self._live = False
+        self._ended.set()
         task, self._task = self._task, None
         if task is not None:
             task.cancel()
@@ -102,7 +117,8 @@ class RoomHub:
 
     # ------------------------------------------------------------------ waiting
     def register(self, room_id: uuid.UUID, user_id: uuid.UUID) -> Waiter | None:
-        """A place to wait, or None when the process is full or ending (answer at once)."""
+        """A place to wait for a wake-up, or None when there is no subscriber, the process is full
+        or it is ending."""
         if not self.live or self._count >= self.total:
             return None
         waiter = Waiter(room_id, user_id)

@@ -6,6 +6,7 @@ keys are never logged.
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable, Sequence
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -15,6 +16,9 @@ from app.storage import ObjectStore
 logger = logging.getLogger("opendong.storage")
 
 BATCH_SIZE = 100
+
+# One step of the sweeper: its name for the log, and what to call.
+Step = tuple[str, Callable[[], Awaitable[object]]]
 
 # No conflict target and no RETURNING: both would need SELECT, which the app role lacks.
 _ENQUEUE = text("INSERT INTO pending_object_deletes (key) VALUES (:key) ON CONFLICT DO NOTHING")
@@ -100,12 +104,15 @@ class ObjectDeleteQueue:
                 await self._run("SELECT object_delete_failed(:key)", key)
         return deleted
 
-    async def run(self, interval: float) -> None:
-        """Sweep every ``interval`` seconds until cancelled."""
+    async def run(self, interval: float, also: Sequence[Step] = ()) -> None:
+        """Sweep every ``interval`` seconds until cancelled. The steps of ``also`` are other
+        periodic work of the server; a step that fails stops neither the others nor the loop."""
+        steps: list[Step] = [("object sweep", self.sweep_once), *also]
         while True:
             await asyncio.sleep(interval)
-            try:
-                await self.sweep_once()
-            except Exception as exc:  # noqa: BLE001 - the sweeper must survive any outage
-                # Class name only: the message can contain keys or the database URL.
-                logger.warning("object sweep failed (%s)", type(exc).__name__)
+            for name, step in steps:
+                try:
+                    await step()
+                except Exception as exc:  # noqa: BLE001 - the sweeper must survive any outage
+                    # Class name only: the message can contain keys or the database URL.
+                    logger.warning("%s failed (%s)", name, type(exc).__name__)

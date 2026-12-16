@@ -30,16 +30,21 @@ from app.auth.service import AuthService
 from app.db import tenant_session
 from app.errors import ApiError
 from app.games import store
-from app.games.engine import Ctx, Engine, GameError, PackItem, Player
+from app.games.engine import BANDS, Ctx, Engine, GameError, PackItem, Player
 from app.games.poll import RoomHub
 from app.games.schemas import ActionIn, PlayerPatchIn, RoomCreateIn
-from app.games.store import Room
+from app.games.store import Room, RoomHead
 from app.groups.membership import Person, Roster, locked_roster, not_found, read_roster
 from app.groups.service import Membership
 
-# Rate limits: (limit, window in seconds), per user.
+# Rate limits: (limit, window in seconds), per user. Opening a room and sending an action have
+# their own; the other writes share one, and the list and the polls share another.
 ROOMS_PER_USER = (10, 3600)
 ACTIONS_PER_USER = (120, 60)
+WRITES_PER_USER = (120, 60)
+READS_PER_USER = (300, 60)
+# How often a poll without a waiter reads its room again.
+NO_WAITER_POLL_SECONDS = 2.0
 MAX_OPEN_ROOMS = 5
 RECENT_ACTIONS = 50
 MAX_DATA_BYTES = 8 * 1024
@@ -66,14 +71,23 @@ def game_error(exc: GameError) -> ApiError:
     return ApiError(422, "invalid_action") if status is None else ApiError(status, exc.code)
 
 
+def valid_text(value: str) -> bool:
+    """Text the database can store: no NUL character and no surrogate (which is not UTF-8)."""
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return "\x00" not in value
+
+
 def valid_json(value: Any, level: int = 0) -> bool:
     """JSON that fits the limits of a request: two levels of containers at most, finite numbers,
-    text keys, and no NUL character (the database cannot store one)."""
+    and keys and strings that are ``valid_text``."""
     if isinstance(value, dict):
         if level >= MAX_DATA_LEVELS:
             return False
         return all(
-            isinstance(k, str) and "\x00" not in k and valid_json(v, level + 1)
+            isinstance(k, str) and valid_text(k) and valid_json(v, level + 1)
             for k, v in value.items()
         )
     if isinstance(value, list):
@@ -81,7 +95,7 @@ def valid_json(value: Any, level: int = 0) -> bool:
             return False
         return all(valid_json(v, level + 1) for v in value)
     if isinstance(value, str):
-        return "\x00" not in value
+        return valid_text(value)
     if isinstance(value, float):
         return math.isfinite(value)
     return True
@@ -129,7 +143,7 @@ def engine_player(entry: dict[str, Any]) -> Player:
     return Player(entry["id"], entry["band"], entry["nokhodi"], entry["team"])
 
 
-def next_host(room: Room, roster: Roster) -> uuid.UUID | None:
+def next_host(room: Room | RoomHead, roster: Roster) -> uuid.UUID | None:
     """The member who joined first and is still there; for a dependent, the guardian."""
     for entry in room.players:
         if entry["left"]:
@@ -145,7 +159,7 @@ def next_host(room: Room, roster: Roster) -> uuid.UUID | None:
     return None
 
 
-def effective_host(room: Room, roster: Roster) -> uuid.UUID:
+def effective_host(room: Room | RoomHead, roster: Roster) -> uuid.UUID:
     """The host as of now: a host who left, or is not in the group any more, is replaced."""
     host = str(room.host_id)
     if room.host_id in roster.people and any(
@@ -316,6 +330,9 @@ class GameService:
             await store.delete(s, room.id)
             touched.append((room.id, loaded.rev + 1))
         elif room != loaded:
+            if not store.state_fits(room.state):
+                # Ends the transaction with a rollback: the room keeps its old state.
+                raise ApiError(409, "wrong_phase")
             room.rev = loaded.rev + 1
             await store.update(s, room)
             touched.append((room.id, room.rev))
@@ -330,7 +347,7 @@ class GameService:
         """A phone is in one room of a group: its players leave every other open room. The caller
         holds the lock of the group, so two such requests cannot run together."""
         mine = {str(i) for i in controlled(roster)}
-        for other in await store.open_rooms(s, roster.group_id, lock=True):
+        for other in await store.lock_open_rooms(s, roster.group_id):
             ids = {p["id"] for p in other.players if not p["left"] and p["id"] in mine}
             if other.id == keep or not ids:
                 continue
@@ -410,10 +427,21 @@ class GameService:
         ]
         return {"can_open": allowed, "games": games}
 
+    async def purge_expired(self) -> int:
+        """A step of the sweeper: one batch of the expired rooms of all groups. No user."""
+        async with self.auth.sm() as s, s.begin():
+            return await store.purge_all_expired(s)
+
+    async def _limit_read(self, member: Membership) -> None:
+        await self.auth.limiter.hit("games:read:usr", str(member.user_id), *READS_PER_USER)
+
+    async def _limit_write(self, member: Membership) -> None:
+        await self.auth.limiter.hit("games:write:usr", str(member.user_id), *WRITES_PER_USER)
+
     async def list_rooms(self, member: Membership) -> dict[str, Any]:
+        await self._limit_read(member)
         async with self._session(member) as s:
             roster = await read_roster(s, member.group_id, member.user_id)
-            await store.purge_expired(s, member.group_id)
             rooms = await store.open_rooms(s, member.group_id)
         mine = {str(i) for i in controlled(roster)}
         known = {str(i) for i in roster.people}
@@ -454,8 +482,10 @@ class GameService:
 
         No transaction is open while the request waits; every wake-up reads the room again, with
         the access check of a normal read. The wait ends at the deadline of the room, where the
-        read writes the ticked state and so changes ``rev``.
+        read writes the ticked state and so changes ``rev``. Without a subscriber, or without a
+        free place to wait, the room is read again every ``NO_WAITER_POLL_SECONDS``.
         """
+        await self._limit_read(member)
         if after_rev is None or wait <= 0:
             room = await self._read(member, room_id)
             return room if after_rev is None or room["rev"] != after_rev else None
@@ -469,14 +499,19 @@ class GameService:
                 if room["rev"] != after_rev:
                     return room
                 remaining = wait - (time.monotonic() - started)
-                if waiter is None or waiter.displaced or not self.hub.live or remaining <= 0:
+                if remaining <= 0 or self.hub.stopping or (waiter is not None and waiter.displaced):
                     return None
                 until_deadline = (
                     None if room["deadline"] is None else (room["deadline"] - room["now"]) / 1000
                 )
                 if until_deadline is not None and until_deadline > 0:
                     remaining = min(remaining, until_deadline + 0.05)
-                await waiter.wait(remaining)
+                if waiter is None:
+                    await self.hub.pause(min(remaining, NO_WAITER_POLL_SECONDS))
+                elif self.hub.live:
+                    await waiter.wait(remaining)
+                else:  # the subscriber is gone: nobody would set the event for a change
+                    await waiter.wait(min(remaining, NO_WAITER_POLL_SECONDS))
         finally:
             if waiter is not None:
                 self.hub.unregister(waiter)
@@ -538,6 +573,7 @@ class GameService:
         async def op(t: Txn) -> None:
             await self._op_join(t, player_ids)
 
+        await self._limit_write(member)
         return await self._changed(member, room_id, op, lock_group=True)
 
     async def leave(
@@ -546,6 +582,7 @@ class GameService:
         async def op(t: Txn) -> None:
             self._op_leave(t, player_ids)
 
+        await self._limit_write(member)
         await self._change(member, room_id, op)
 
     async def patch_player(
@@ -554,15 +591,20 @@ class GameService:
         async def op(t: Txn) -> None:
             self._op_patch(t, player_id, body)
 
+        await self._limit_write(member)
         return await self._changed(member, room_id, op)
 
     async def start(self, member: Membership, room_id: uuid.UUID) -> dict[str, Any]:
+        await self._limit_write(member)
         return await self._changed(member, room_id, self._op_start)
 
     async def again(self, member: Membership, room_id: uuid.UUID) -> dict[str, Any]:
-        return await self._changed(member, room_id, self._op_again)
+        # The room becomes open again: the lock of the group keeps the count of open rooms true.
+        await self._limit_write(member)
+        return await self._changed(member, room_id, self._op_again, lock_group=True)
 
     async def delete(self, member: Membership, room_id: uuid.UUID) -> None:
+        await self._limit_write(member)
         await self._change(member, room_id, self._op_delete)
 
     async def act(self, member: Membership, room_id: uuid.UUID, body: ActionIn) -> dict[str, Any]:
@@ -657,6 +699,11 @@ class GameService:
             person = t.roster.people.get(player_id)
             if body.band != "adult" and (person is None or person.is_member):
                 raise ApiError(422, "invalid_action")  # only a dependent is below adult
+            # Only the phone of the guardian may give a dependent more than the weight says.
+            if player_id not in t.mine and (
+                person is None or BANDS.index(body.band) > BANDS.index(default_band(person))
+            ):
+                raise ApiError(403, "not_allowed")
             entry["band"] = body.band
         if body.nokhodi is not None:
             entry["nokhodi"] = body.nokhodi
@@ -682,6 +729,11 @@ class GameService:
         self._need_host(t)
         if room.status != "finished":
             raise ApiError(409, "wrong_phase")
+        # A finished room is not open, so this is the same as opening one.
+        if not bool((await t.s.execute(_ALLOWED)).scalar_one()):
+            raise ApiError(403, "games_locked")
+        if await store.count_open(t.s, room.group_id) >= MAX_OPEN_ROOMS:
+            raise ApiError(409, "too_many_rooms")
         room.players = [p for p in room.players if not p["left"]]
         room.status = "lobby"
         room.state = {}

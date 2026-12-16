@@ -14,8 +14,8 @@ pytestmark = pytest.mark.usefixtures("no_receipts")
 
 BEFORE = "0024_gift_codes"
 HEAD = "0025_games"
-# (the table, the function, the policies, the indexes)
-PRESENT = (1, 1, 5, 3)
+# (the table, the functions, the policies, the indexes)
+PRESENT = (1, 2, 5, 3)
 ABSENT = (0, 0, 0, 0)
 
 
@@ -28,7 +28,8 @@ async def _objects_query(url: str) -> list[tuple]:
     return await admin_query(
         url,
         "SELECT (SELECT count(*) FROM pg_class WHERE relname = 'game_rooms' AND relkind = 'r'), "
-        "(SELECT count(*) FROM pg_proc WHERE proname = 'games_allowed'), "
+        "(SELECT count(*) FROM pg_proc "
+        "WHERE proname IN ('games_allowed', 'games_purge_expired')), "
         "(SELECT count(*) FROM pg_policies WHERE tablename = 'game_rooms'), "
         "(SELECT count(*) FROM pg_indexes WHERE tablename = 'game_rooms')",
     )

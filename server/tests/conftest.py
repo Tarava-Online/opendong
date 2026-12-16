@@ -81,6 +81,7 @@ RESET_STATEMENTS = [
     # 0025_games.
     "DROP TABLE IF EXISTS game_rooms CASCADE",
     "DROP FUNCTION IF EXISTS games_allowed()",
+    "DROP FUNCTION IF EXISTS games_purge_expired()",
     # 0024_gift_codes.
     "DROP TABLE IF EXISTS gift_redemptions, gift_codes CASCADE",
     "DROP FUNCTION IF EXISTS gift_redeem(text)",
