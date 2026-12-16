@@ -53,7 +53,12 @@ def test_plan_vector(vector: dict) -> None:
         {uuid.UUID(p): uuid.UUID(b) for p, b in data.get("bearers", {}).items()},
     )
     assert transfers == [
-        Transfer(_optional_uuid(t["from"]), uuid.UUID(t["to"]), t["amount"], t.get("household", False))
+        Transfer(
+            _optional_uuid(t["from"]),
+            uuid.UUID(t["to"]),
+            t["amount"],
+            household=t.get("household", False),
+        )
         for t in vector["expected"]
     ]
 
