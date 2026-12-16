@@ -131,7 +131,15 @@ class _GroupScreenState extends ConsumerState<GroupScreen> {
   }
 
   Future<void> _addDependent() async {
-    await showPersonSheet(context, AddDependentSheet(groupId: _group.id));
+    await showPersonSheet(
+      context,
+      AddDependentSheet(
+        groupId: _group.id,
+        people: _people ?? const [],
+        myPersonId: _group.myPersonId,
+        isAdmin: _group.isAdmin,
+      ),
+    );
     if (mounted) await _load();
   }
 
@@ -162,6 +170,11 @@ class _GroupScreenState extends ConsumerState<GroupScreen> {
     if (confirmed && mounted) {
       await _change(() => api.removePerson(_group.id, person.id));
     }
+  }
+
+  Future<void> _cancelRequest(PersonBearerRequest request) {
+    final api = ref.read(groupsApiProvider);
+    return _change(() => api.cancelBearerRequest(_group.id, request.id));
   }
 
   Future<void> _leave() async {
@@ -286,6 +299,10 @@ class _GroupScreenState extends ConsumerState<GroupScreen> {
                           for (final person in household.everyone)
                             _PersonRow(
                               person: person,
+                              waiting: switch (person.bearerRequest) {
+                                final r? => waitingText(l10n, r, people),
+                                null => null,
+                              },
                               header: person.id == household.bearer.id,
                               permissions: permissionsFor(
                                 person,
@@ -295,6 +312,7 @@ class _GroupScreenState extends ConsumerState<GroupScreen> {
                               enabled: !_busy,
                               onEdit: _edit,
                               onRemove: _remove,
+                              onCancelRequest: _cancelRequest,
                             ),
                         ],
                       ),
@@ -316,19 +334,25 @@ class _GroupScreenState extends ConsumerState<GroupScreen> {
   }
 }
 
-enum _PersonAction { edit, remove }
+enum _PersonAction { edit, cancelRequest, remove }
 
 class _PersonRow extends StatelessWidget {
   const _PersonRow({
     required this.person,
+    required this.waiting,
     required this.header,
     required this.permissions,
     required this.enabled,
     required this.onEdit,
     required this.onRemove,
+    required this.onCancelRequest,
   });
 
   final Person person;
+
+  /// Who is being waited for, when the caller has a request open for [person].
+  final String? waiting;
+  final void Function(PersonBearerRequest) onCancelRequest;
 
   /// The bearer, at the top of the household.
   final bool header;
@@ -368,15 +392,20 @@ class _PersonRow extends StatelessWidget {
           if (person.role == GroupRole.admin) Pill(label: l10n.roleAdmin),
           if (person.isMe) Pill(label: l10n.youBadge),
           if (!person.isMember) Pill(label: l10n.dependentBadge),
+          if (waiting != null) Text(waiting!, style: AppTypography.bodySm),
         ],
       ),
-      trailing: permissions.canEdit || permissions.remove
+      trailing:
+          permissions.canEdit || permissions.remove || waiting != null
           ? PopupMenuButton<_PersonAction>(
               enabled: enabled,
               tooltip: l10n.personMenu(name),
               icon: const Icon(AppIcons.more),
               onSelected: (action) => switch (action) {
                 _PersonAction.edit => onEdit(person, permissions),
+                _PersonAction.cancelRequest => onCancelRequest(
+                  person.bearerRequest!,
+                ),
                 _PersonAction.remove => onRemove(person),
               },
               itemBuilder: (context) => [
@@ -384,6 +413,11 @@ class _PersonRow extends StatelessWidget {
                   PopupMenuItem(
                     value: _PersonAction.edit,
                     child: Text(l10n.editPerson),
+                  ),
+                if (waiting != null)
+                  PopupMenuItem(
+                    value: _PersonAction.cancelRequest,
+                    child: Text(l10n.cancelBearerRequest),
                   ),
                 if (permissions.remove)
                   PopupMenuItem(

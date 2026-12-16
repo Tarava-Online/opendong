@@ -33,6 +33,22 @@ String? groupNameValidator(AppLocalizations l10n, String? value) {
 String personName(AppLocalizations l10n, Person person) =>
     person.displayName ?? l10n.deletedMember;
 
+/// The name of the person [id]; an id the list does not know is never shown.
+String personNameById(AppLocalizations l10n, List<Person> people, String id) {
+  final person = people.where((p) => p.id == id).firstOrNull;
+  return person == null ? l10n.someMember : personName(l10n, person);
+}
+
+/// The state of a request the caller sent.
+String waitingText(
+  AppLocalizations l10n,
+  PersonBearerRequest request,
+  List<Person> people,
+) => l10n.bearerRequestWaiting(
+  personNameById(l10n, people, request.toPersonId),
+  formatDay(l10n, request.expiresAt),
+);
+
 String weightPresetLabel(AppLocalizations l10n, int permille) =>
     switch (permille) {
       1000 => l10n.weightAdult,

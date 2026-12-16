@@ -230,6 +230,39 @@
   "errorLastAdmin": "The group needs an admin; make someone else an admin first",
   "errorBearerChain": "The payer must be a member who pays their own share, and someone who pays for others cannot have another payer",
   "errorBearerNotAllowed": "Only members can change who pays their own share.",
+  "someMember": "a member",
+  "@someMember": {
+    "description": "Stands in for the name of a person who is not in the loaded people list"
+  },
+  "bearerRequestNote": "{name} will see your gatherings, with their costs and chat, after accepting.",
+  "@bearerRequestNote": {
+    "description": "Shown to a member before they ask another member to pay their share",
+    "placeholders": {"name": {"type": "String"}}
+  },
+  "guardianRequestNote": "The guardian stays the same until {name} accepts.",
+  "@guardianRequestNote": {
+    "description": "Shown before asking another member to take over a dependent",
+    "placeholders": {"name": {"type": "String"}}
+  },
+  "bearerRequestSent": "Request sent, waiting for {name}",
+  "@bearerRequestSent": {
+    "description": "Snack bar after a payer or guardian request was sent to {name}",
+    "placeholders": {"name": {"type": "String"}}
+  },
+  "dependentHandoverSent": "{dependent} was added under you for now; the request to be their guardian was sent and waits for {name}",
+  "@dependentHandoverSent": {
+    "description": "Snack bar after an admin added a dependent for another guardian, who has to accept first",
+    "placeholders": {"dependent": {"type": "String"}, "name": {"type": "String"}}
+  },
+  "bearerRequestWaiting": "Waiting for {name}, until {date}",
+  "@bearerRequestWaiting": {
+    "description": "State of a person for whom the user sent a payer or guardian request; {date} is when the request expires",
+    "placeholders": {"name": {"type": "String"}, "date": {"type": "String"}}
+  },
+  "cancelBearerRequest": "Cancel request",
+  "@cancelBearerRequest": {
+    "description": "Button and menu item that withdraws the user's pending payer or guardian request"
+  },
   "errorRequestClosed": "This request is no longer open.",
   "@errorRequestClosed": {
     "description": "A payer or guardian request was answered, cancelled or had expired before the user's action reached the server"
