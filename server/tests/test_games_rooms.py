@@ -1138,7 +1138,7 @@ def _game_operations(spec: dict) -> dict[tuple[str, str], dict]:
 
 def test_the_contract_has_the_game_operations_the_server_serves() -> None:
     contract, served = _game_operations(_contract()), _game_operations(_generated())
-    assert len(served) == 11 and set(contract) == set(served)
+    assert len(served) == 12 and set(contract) == set(served)
     for key, op in served.items():
         assert contract[key]["operationId"] == op["operationId"], key
         assert contract[key].get("x-opendong-status") != "planned", key
