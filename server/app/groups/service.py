@@ -404,8 +404,8 @@ class GroupService:
             )
             if owner.id != guardian.id:
                 await self._ask(s, member, "guardian", person_id, guardian.id)
-            else:
-                await self.notices.bearer_added(s, person_id)
+            # Also while it waits under the admin: whoever pays for the admin pays for it now.
+            await self.notices.bearer_added(s, person_id)
             return await self._one_person(s, member, person_id)
 
     async def _ask(
