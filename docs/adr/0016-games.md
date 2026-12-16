@@ -1,0 +1,44 @@
+# 0016. Party games in a group
+
+- Status: Proposed
+- Date: 2026-12-15
+
+## Context
+
+Groups want party games on their own phones: pantomime, truth or dare, esm-famil, a loaded dice and
+pickers for chores. A phone must never receive a secret that belongs to another player. Children
+play too and need easier words. An installed app cannot load new code, so new content must come as
+data.
+
+## Decision
+
+1. **Pure engines.** Each game is a pure Python engine on the server. It gets the state, an action,
+   the time and a random source, and returns the new state. It does no I/O. `view` returns what one
+   phone may see.
+2. **State in one row.** `game_rooms` holds the room with a version number `rev`. The tenant is the
+   group, with forced row level security. Every change locks the row. Only the server process reads
+   the raw state; every response is built by `view`.
+3. **Long poll, not the chat socket.** A phone asks for the room with the `rev` it knows and waits up
+   to 20 seconds. Redis carries only the room id and the `rev`. The chat gateway stays unchanged. No
+   database session is held while a request waits.
+4. **Deadlines without a worker.** A deadline is stored in the state and judged when the next request
+   arrives. Each phone asks again when its own countdown ends.
+5. **Who may open a room.** A member who has the chat right in this group, also through a gift. Every
+   active member of the group may join. Guests of one event may not, in this version.
+6. **Children.** A dependent gets a difficulty band from the share weight, which a person can
+   correct. Below the adult band a player only gets content of the family level, whatever the level
+   of the room. The phone of the guardian plays for the dependent.
+7. **Levels.** `family` and `friends`. The level `adult` is refused in this version. If it comes, it
+   will need its own decision, and it will never be open to dependents.
+8. **No money.** Points never turn into money or into an expense.
+9. **Short life.** A room is deleted 24 hours after its last change. No history is kept.
+
+The wire format and the rules are in [`contract/games.md`](../../contract/games.md).
+
+## Consequences
+
+- A new word pack needs a server release only. A new kind of screen needs an app release.
+- Long polling keeps one HTTP request open per phone in a room. The number of waiting requests is
+  limited per user and per process.
+- A dishonest player can still look at a neighbour's phone. The other team judges, and one objection
+  per round goes to a vote.

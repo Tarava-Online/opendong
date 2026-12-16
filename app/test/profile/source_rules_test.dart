@@ -34,8 +34,11 @@ void main() {
     // The push receiver keeps its own keys, never a session token (ADR-0013).
     // saved_files.dart keeps file ids and MediaStore URIs, nothing secret, and
     // outlives a logout on purpose (ADR-0009: no second download).
+    // fal_store.dart keeps the numbers of the poems already shown and the last
+    // known right to open the fal, no name and no text of the user.
     expect(matching(RegExp(r'_kv\.write\(')), [
       'lib/auth/session_store.dart',
+      'lib/features/fal/fal_store.dart',
       'lib/files/saved_files.dart',
       'lib/push/builtin_store.dart',
     ]);
