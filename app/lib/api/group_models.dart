@@ -42,6 +42,114 @@ enum InviteKind {
 
 DateTime _date(Object? value) => DateTime.parse(value! as String);
 
+/// `BearerRequestKind` (ADR-0017).
+enum BearerRequestKind {
+  bearer,
+  guardian;
+
+  /// Null for a kind this version does not know: the row is dropped.
+  static BearerRequestKind? fromWire(Object? value) => switch (value) {
+    'bearer' => bearer,
+    'guardian' => guardian,
+    _ => null,
+  };
+}
+
+/// `PersonBearerRequest`: the pending request the caller made for a person.
+class PersonBearerRequest {
+  const PersonBearerRequest({
+    required this.id,
+    required this.kind,
+    required this.toPersonId,
+    required this.expiresAt,
+  });
+
+  /// Null when absent, or of an unknown kind.
+  static PersonBearerRequest? fromJson(Object? value) {
+    if (value == null) return null;
+    final json = Map<String, Object?>.from(value as Map);
+    final kind = BearerRequestKind.fromWire(json['kind']);
+    if (kind == null) return null;
+    return PersonBearerRequest(
+      id: json['id']! as String,
+      kind: kind,
+      toPersonId: json['to_person_id']! as String,
+      expiresAt: _date(json['expires_at']),
+    );
+  }
+
+  final String id;
+  final BearerRequestKind kind;
+
+  /// The member who is asked.
+  final String toPersonId;
+  final DateTime expiresAt;
+}
+
+/// `BearerRequest`: a pending request the caller made or has to answer.
+class BearerRequest {
+  const BearerRequest({
+    required this.id,
+    required this.kind,
+    required this.personId,
+    required this.toPersonId,
+    required this.requestedByPersonId,
+    required this.dependentIds,
+    required this.createdAt,
+    required this.expiresAt,
+  });
+
+  /// Null for a kind this version does not know.
+  static BearerRequest? fromJson(Map<String, Object?> json) {
+    final kind = BearerRequestKind.fromWire(json['kind']);
+    if (kind == null) return null;
+    return BearerRequest(
+      id: json['id']! as String,
+      kind: kind,
+      personId: json['person_id']! as String,
+      toPersonId: json['to_person_id']! as String,
+      requestedByPersonId: json['requested_by_person_id']! as String,
+      dependentIds: [
+        for (final id in json['dependent_ids']! as List) id as String,
+      ],
+      createdAt: _date(json['created_at']),
+      expiresAt: _date(json['expires_at']),
+    );
+  }
+
+  final String id;
+  final BearerRequestKind kind;
+
+  /// Who the request is about: the member who wants another payer, or the
+  /// dependent to hand over.
+  final String personId;
+  final String toPersonId;
+  final String requestedByPersonId;
+
+  /// Incoming only: the dependents that come along on accept.
+  final List<String> dependentIds;
+  final DateTime createdAt;
+  final DateTime expiresAt;
+}
+
+/// `BearerRequests`.
+class BearerRequests {
+  const BearerRequests({this.incoming = const [], this.outgoing = const []});
+
+  factory BearerRequests.fromJson(Map<String, Object?> json) => BearerRequests(
+    incoming: _rows(json['incoming']),
+    outgoing: _rows(json['outgoing']),
+  );
+
+  static List<BearerRequest> _rows(Object? value) => [
+    for (final row in value! as List)
+      ?BearerRequest.fromJson(Map<String, Object?>.from(row as Map)),
+  ];
+
+  final List<BearerRequest> incoming;
+  final List<BearerRequest> outgoing;
+}
+
 /// `Group`, as seen by the signed-in user.
 class Group {
   const Group({
@@ -102,6 +210,7 @@ class Person {
     required this.guardianPersonId,
     required this.isMe,
     required this.joinedAt,
+    this.bearerRequest,
   });
 
   factory Person.fromJson(Map<String, Object?> json) => Person(
@@ -115,6 +224,7 @@ class Person {
     guardianPersonId: json['guardian_person_id'] as String?,
     isMe: json['is_me']! as bool,
     joinedAt: _date(json['joined_at']),
+    bearerRequest: PersonBearerRequest.fromJson(json['bearer_request']),
   );
 
   final String id;
@@ -137,6 +247,9 @@ class Person {
   final String? guardianPersonId;
   final bool isMe;
   final DateTime joinedAt;
+
+  /// Set only for whoever asked for another bearer or guardian of this person.
+  final PersonBearerRequest? bearerRequest;
 
   bool get isMember => kind == PersonKind.member;
   bool get bearsOwnShare => bearerPersonId == id;
