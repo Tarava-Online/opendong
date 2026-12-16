@@ -406,22 +406,21 @@ async def test_only_a_dependent_gets_a_band_below_adult(w: World) -> None:
     assert (await patch(w, w.alice, room, w.kid, band="giant")).status_code == 422
 
 
-async def test_only_the_phone_of_the_guardian_raises_a_band_above_the_default(w: World) -> None:
+async def test_only_the_phone_of_the_guardian_sets_the_band_of_a_dependent(w: World) -> None:
     room = await open_room(w, w.bob)
     await join(w, w.alice, room, w.a, w.kid)
     # Bob hosts and does not control the dependent, whose weight says `child`.
-    for band in ("teen", "adult"):
+    for band in ("small", "child", "teen", "adult"):
         assert error(await patch(w, w.bob, room, w.kid, band=band)) == NOT_ALLOWED
     assert player((await get_room(w, w.bob, room)).json(), w.kid)["band"] == "child"
-    for band in ("small", "child"):  # he may lower it and put it back
-        r = await patch(w, w.bob, room, w.kid, band=band)
+    # The host may still change the rest, and a refused band changes nothing else.
+    assert (await patch(w, w.bob, room, w.kid, nokhodi=True)).status_code == 200
+    assert error(await patch(w, w.bob, room, w.kid, band="small", nokhodi=False)) == NOT_ALLOWED
+    kid = player((await get_room(w, w.bob, room)).json(), w.kid)
+    assert kid["band"] == "child" and kid["nokhodi"] is True
+    for band in ("adult", "small", "teen"):
+        r = await patch(w, w.alice, room, w.kid, band=band)
         assert r.status_code == 200 and player(r.json(), w.kid)["band"] == band
-    r = await patch(w, w.alice, room, w.kid, band="adult")
-    assert r.status_code == 200 and player(r.json(), w.kid)["band"] == "adult"
-    # Also after the guardian raised it, the host can only go up to the default.
-    assert error(await patch(w, w.bob, room, w.kid, band="teen")) == NOT_ALLOWED
-    r = await patch(w, w.bob, room, w.kid, band="child")
-    assert r.status_code == 200 and player(r.json(), w.kid)["band"] == "child"
 
 
 async def test_a_team_needs_a_game_with_teams_and_a_known_team(w: World) -> None:

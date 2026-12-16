@@ -162,7 +162,7 @@ def test_chore_never_picks_nokhodi_children_or_small_players():
 def test_chore_with_nobody_to_pick_is_refused():
     state, ctx = new(3, "chore", bands={1: "child", 2: "small"}, nokhodi=(0,))
     refused("not_enough_players", go, state, ctx, "p0", "roll")
-    dice, dctx = new(3, "dice", bands={1: "child", 2: "small"}, nokhodi=(0,))
+    dice, dctx = new(3, "dice", bands={1: "child", 2: "small"}, nokhodi=(0, 1, 2))
     refused("not_enough_players", go, dice, dctx, "p0", "roll")
     wheel, wctx = new(3, "wheel", bands={1: "child", 2: "small"}, nokhodi=(0,))
     assert go(wheel, wctx, "p0", "roll")["picked"] in {"p0", "p1", "p2"}
@@ -290,8 +290,8 @@ def test_qahvechi_uses_the_weights_and_never_picks_the_last_one_again():
     assert seen == {"p0", "p1", "p2", "p3"}
 
 
-@pytest.mark.parametrize("mode", ["dice", "qahvechi"])
-def test_only_adults_are_picked_for_dice_and_qahvechi(mode):
+def test_only_adults_are_picked_for_qahvechi():
+    mode = "qahvechi"
     bands = {1: "teen", 2: "child", 3: "small"}
     state, ctx = new(6, mode, bands=bands, seed=21)
     picked = set()
@@ -380,14 +380,16 @@ def test_a_child_may_rate():
 # --- dice ---------------------------------------------------------------------------------
 
 
-def test_dice_goes_round_the_players_who_can_be_picked():
-    state, ctx = new(5, "dice", bands={2: "child"}, nokhodi=(1,), seed=9)
+def test_dice_goes_round_every_band_and_skips_nokhodi_players():
+    state, ctx = new(5, "dice", bands={2: "child", 3: "teen", 4: "small"}, nokhodi=(1,), seed=9)
     order = []
     for _ in range(8):
         state = go(state, ctx, "p0", "roll")
         order.append(state["picked"])
         state = go(state, ctx, "p0", "next")
-    assert order == ["p0", "p3", "p4", "p0", "p3", "p4", "p0", "p3"]
+    assert order == ["p0", "p2", "p3", "p4", "p0", "p2", "p3", "p4"]
+    shown = {w["player_id"] for w in E.view(state, frozenset(), ctx)["weights"]}
+    assert shown == {"p0", "p2", "p3", "p4"}
 
 
 def test_dice_faces_follow_the_weights_in_a_large_sample():

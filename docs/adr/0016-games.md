@@ -25,10 +25,11 @@ data.
    arrives. Each phone asks again when its own countdown ends.
 5. **Who may open a room.** A member who has the chat right in this group, also through a gift. Every
    active member of the group may join. Guests of one event may not, in this version.
-6. **Children.** A dependent gets a difficulty band from the share weight. The host can lower it or
-   put it back; only the phone of the guardian can raise it above that default. Below the adult
-   band a player only gets content of the family level, whatever the level of the room. The phone
-   of the guardian plays for the dependent.
+6. **Children.** A dependent gets a difficulty band from the share weight. Only the phone of
+   the guardian changes it, not the host. Below the adult band a player only gets content of the
+   family level, whatever the level of the room. The phone of the guardian plays for the
+   dependent. In the dice game the sips of a player below the adult band are juice or soda, and
+   the app says so.
 7. **Levels.** `family` and `friends`. The level `adult` is refused in this version. If it comes, it
    will need its own decision, and it will never be open to dependents.
 8. **No money.** Points never turn into money or into an expense.

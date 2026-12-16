@@ -3800,8 +3800,8 @@ paths:
       summary: Change the band, the nokhodi flag or the team of a player
       description: |
         For the host and for the phone that controls the player. Only a dependent can get another
-        band than `adult` (422 `invalid_action`), and only the phone of the guardian can set a
-        band above the default of the share weight (403 `not_allowed`). Band, nokhodi and team
+        band than `adult` (422 `invalid_action`), and only the phone of the guardian sets it,
+        not the host (403 `not_allowed`). Band, nokhodi and team
         change only in the lobby (409 `wrong_phase`). A key that is left out changes nothing; `team: null` takes the
         player out of its team.
       security: [{ bearerAuth: [] }]

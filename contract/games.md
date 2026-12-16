@@ -19,8 +19,8 @@ JSON of each game. `openapi.yaml` describes the same HTTP operations.
 | small | 1 to 399 | 1 | x 2.0 |
 
 A **nokhodi** player plays with no loss: no negative points, no penalty, time x 1.5 (the larger of the
-two factors counts). Nokhodi players and the bands `child` and `small` are never picked by `chance`
-modes `chore` and `dice`. Modes `dice` and `qahvechi` pick adults only, so no `teen` either.
+two factors counts). Nokhodi players are never picked by the `chance` modes `chore` and `dice`. Mode
+`chore` picks adults and teens, `qahvechi` picks adults only, `dice` and `wheel` pick every band.
 
 ## 2. HTTP
 
@@ -44,9 +44,8 @@ group gets 404 `not_found`. Every answer that has a room is a `Room` for the cal
 - `action_id` is a UUID made by the phone. A repeated one changes nothing and answers the current room.
 - Joining is possible in `lobby`, and in `playing` for `truth_dare` and `chance` only.
 - `PATCH` is for the host, and for the phone that controls the player. Only a dependent can get another
-  band than `adult`. A phone that does not control the player never sets a band above the default of
-  the share weight (403 `not_allowed`): the host may lower the band or put it back, only the phone of
-  the guardian may raise it above the default. `band` and `nokhodi` change only in `lobby`.
+  band than `adult`, and only the phone of the guardian sets it: the host gets 403 `not_allowed`.
+  `band` and `nokhodi` change only in `lobby`.
 - A player who leaves during a game is skipped. Below `min_players` the game finishes.
 - One group has at most 5 open rooms. A phone is in at most one room of a group; joining another one
   leaves the first.
@@ -235,10 +234,11 @@ mine}, history: [{player_id, text, face}]}`. `history` has the last 10.
   unless the new pick is below `adult` and the card is not of the level `family`: then a new card is drawn.
 - `qahvechi`: picks who serves this round among the adults, same weights. The others rate with `rate`; one point per
   `agree`. The last one picked is never picked again at once, unless they are the only one who can be picked.
-- `dice`: the picked player is the next adult in order (never a nokhodi player), so a player below `adult` never
-  gets `sips`. Faces 1 to 6 have the weights 34, 27, 19, 12, 5, 3. Faces 1 to 4 show
+- `dice`: the picked player is the next one in order, of any band, never a nokhodi player.
+  Faces 1 to 6 have the weights 34, 27, 19, 12, 5, 3. Faces 1 to 4 show
   `sips` with that number; 5 means "you choose someone" and 6 means "everyone", both with `sips` null. `face_weights` is the
-  list of the six weights, null in the other modes. The drink is whatever is in the glass; the app never names one.
+  list of the six weights, null in the other modes. For a player below `adult` the app says that the sips are juice or soda, and it says so on
+  the faces 5 and 6 too when such a player is in the room. For adults the app never names a drink.
 - `wheel`: one fair pick among all players.
 
 There is no deadline. It ends when the host sends `finish`.

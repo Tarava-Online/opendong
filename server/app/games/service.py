@@ -30,7 +30,7 @@ from app.auth.service import AuthService
 from app.db import tenant_session
 from app.errors import ApiError
 from app.games import store
-from app.games.engine import BANDS, Ctx, Engine, GameError, PackItem, Player
+from app.games.engine import Ctx, Engine, GameError, PackItem, Player
 from app.games.poll import RoomHub
 from app.games.schemas import ActionIn, PlayerPatchIn, RoomCreateIn
 from app.games.store import Room, RoomHead
@@ -706,10 +706,8 @@ class GameService:
             person = t.roster.people.get(player_id)
             if body.band != "adult" and (person is None or person.is_member):
                 raise ApiError(422, "invalid_action")  # only a dependent is below adult
-            # Only the phone of the guardian may give a dependent more than the weight says.
-            if player_id not in t.mine and (
-                person is None or BANDS.index(body.band) > BANDS.index(default_band(person))
-            ):
+            # The band of a dependent belongs to the phone of the guardian, not to the host.
+            if player_id not in t.mine:
                 raise ApiError(403, "not_allowed")
             entry["band"] = body.band
         if body.nokhodi is not None:

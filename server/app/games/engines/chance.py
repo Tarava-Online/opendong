@@ -29,14 +29,14 @@ ACTIONS = ("roll", "swap", "rate", "next", "finish")
 
 
 def _eligible(s: dict) -> list[dict]:
-    """Who can be picked. `dice` (sips) and `qahvechi` are for adults only, `chore` also takes
-    teens. Nokhodi players are never picked in `chore` and `dice`."""
+    """Who can be picked. `qahvechi` is for adults only, `chore` also takes teens, `dice` and
+    `wheel` take every band. Nokhodi players are never picked in `chore` and `dice`."""
     rows = active(s)
     mode = s["mode"]
     if mode == "chore":
         return [p for p in rows if not p["nokhodi"] and p["band"] in ("adult", "teen")]
     if mode == "dice":
-        return [p for p in rows if not p["nokhodi"] and p["band"] == "adult"]
+        return [p for p in rows if not p["nokhodi"]]
     if mode == "qahvechi":
         return [p for p in rows if p["band"] == "adult"]
     return rows
