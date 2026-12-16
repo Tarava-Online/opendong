@@ -18,11 +18,13 @@ PendingKind = Literal["payment", "payout", "deposit"]
 
 @dataclass(frozen=True)
 class Transfer:
-    """One suggested transfer. ``from_person_id`` is None when the fund pays."""
+    """One suggested transfer. ``from_person_id`` is None when the fund pays. ``household``
+    marks one between two people with the same bearer."""
 
     from_person_id: uuid.UUID | None
     to_person_id: uuid.UUID
     amount: int
+    household: bool = False
 
 
 @dataclass(frozen=True)
@@ -52,21 +54,45 @@ def _largest_first(amounts: Mapping[uuid.UUID, int]) -> list[uuid.UUID]:
     return sorted(amounts, key=lambda p: (-amounts[p], str(p)))
 
 
+def _by_household(
+    people: Iterable[uuid.UUID], bearers: Mapping[uuid.UUID, uuid.UUID]
+) -> list[list[uuid.UUID]]:
+    """The people grouped by bearer, in the order of the bearer's id. Who has no bearer in
+    ``bearers`` bears the own share."""
+    households: dict[uuid.UUID, list[uuid.UUID]] = {}
+    for person in people:
+        households.setdefault(bearers.get(person, person), []).append(person)
+    return [households[bearer] for bearer in sorted(households, key=str)]
+
+
 def plan(
-    balances: Mapping[uuid.UUID, int], free_cash: int, inactive: Set[uuid.UUID] = frozenset()
+    balances: Mapping[uuid.UUID, int],
+    free_cash: int,
+    inactive: Set[uuid.UUID] = frozenset(),
+    bearers: Mapping[uuid.UUID, uuid.UUID] | None = None,
 ) -> list[Transfer]:
     """Transfers that bring every balance and the free cash to zero.
 
     At most ``n - 1`` transfers for ``n`` non-zero parties, the fund included. ``inactive``
     only changes the order in which the fund pays.
+
+    ``bearers`` maps a person to who bears their share. Debts and credits of people with the
+    same bearer are set off first, as ``household`` transfers, so no other transfer has both
+    sides in one household. The balances stay per person: whoever receives is a creditor of
+    the journal, never a bearer in their place.
     """
     _check_ledger(balances, free_cash)
+    for person, bearer in (bearers or {}).items():
+        require_uuid(person, "person id")
+        require_uuid(bearer, "bearer id")
     credit = {p: b for p, b in balances.items() if b > 0}
     debt = {p: -b for p, b in balances.items() if b < 0}
     transfers: list[Transfer] = []
 
-    def pay(sender: uuid.UUID | None, receiver: uuid.UUID, amount: int) -> None:
-        transfers.append(Transfer(sender, receiver, amount))
+    def pay(
+        sender: uuid.UUID | None, receiver: uuid.UUID, amount: int, household: bool = False
+    ) -> None:
+        transfers.append(Transfer(sender, receiver, amount, household))
         credit[receiver] -= amount
         if not credit[receiver]:
             del credit[receiver]
@@ -74,6 +100,16 @@ def plan(
             debt[sender] -= amount
             if not debt[sender]:
                 del debt[sender]
+
+    # 0. Inside each household: the largest debtor and the largest creditor.
+    for household in _by_household(balances, bearers or {}):
+        while True:
+            debtors = {p: debt[p] for p in household if p in debt}
+            creditors = {p: credit[p] for p in household if p in credit}
+            if not debtors or not creditors:
+                break
+            debtor, creditor = _largest_first(debtors)[0], _largest_first(creditors)[0]
+            pay(debtor, creditor, min(debt[debtor], credit[creditor]), household=True)
 
     # 1. The fund pays: active creditors first, then largest first.
     fund = free_cash

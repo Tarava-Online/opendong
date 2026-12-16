@@ -154,7 +154,12 @@ class LedgerService:
             active = {p.id for p in roster.members()}
             # A custodian who is no longer an active member counts as no custodian.
             custodian = row.custodian_person_id if row.custodian_person_id in active else None
-            suggested = plan(balances, row.free_cash, inactive=balances.keys() - active)
+            suggested = plan(
+                balances,
+                row.free_cash,
+                inactive=balances.keys() - active,
+                bearers={p.id: p.bearer_person_id for p in roster.members()},
+            )
             transfers = []
             for t in visible_transfers(suggested, me, custodian):
                 payer = custodian if t.from_person_id is None else t.from_person_id
@@ -171,6 +176,7 @@ class LedgerService:
                         },
                         "to": {"kind": "member", "person_id": t.to_person_id},
                         "amount": t.amount,
+                        "household": t.household,
                         "payee_account": account,
                     }
                 )

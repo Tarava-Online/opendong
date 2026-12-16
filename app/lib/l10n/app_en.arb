@@ -535,6 +535,8 @@
   "settlementMemberToMember": "{from} → {to}",
   "settlementRecordPayment": "Record a payment",
   "settlementRecordReceipt": "Record a receipt",
+  "settlementHouseholdNote": "Your shares are counted together. If you keep one purse, no money has to move: just record this as settled.",
+  "settlementHouseholdRecord": "Record as settled",
   "settlementFund": "the fund",
   "payeeAccountTitle": "Destination account",
   "payeeCard": "Card number",

@@ -252,6 +252,7 @@ class SettlementTransfer {
     required this.to,
     required this.amount,
     required this.payeeAccount,
+    this.household = false,
   });
 
   factory SettlementTransfer.fromJson(Map<String, Object?> json) =>
@@ -262,6 +263,8 @@ class SettlementTransfer {
         payeeAccount: json['payee_account'] == null
             ? null
             : PaymentAccount.fromJson(_map(json['payee_account'])),
+        // Not sent by a server before 0.11.3.
+        household: json['household'] == true,
       );
 
   final Party from;
@@ -271,6 +274,9 @@ class SettlementTransfer {
   /// Set only on a transfer the caller pays to a member (and for the
   /// custodian on a fund payment to a member).
   final PaymentAccount? payeeAccount;
+
+  /// Both sides have the same bearer, so no money may need to move.
+  final bool household;
 }
 
 /// `MySettlement` (settlementMine).

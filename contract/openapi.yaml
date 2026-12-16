@@ -5219,11 +5219,16 @@ components:
           description: The member, or for `fund` the current custodian (null without one).
     SettlementTransfer:
       type: object
-      required: [from, to, amount, payee_account]
+      required: [from, to, amount, household, payee_account]
       properties:
         from: { $ref: "#/components/schemas/Party" }
         to: { $ref: "#/components/schemas/Party" }
         amount: { $ref: "#/components/schemas/Toman" }
+        household:
+          type: boolean
+          description: |
+            Both sides have the same bearer, so no money may need to move. Recorded like any
+            other payment. Since 0.11.3; an older server does not send it.
         payee_account:
           anyOf:
             - $ref: "#/components/schemas/PaymentAccount"

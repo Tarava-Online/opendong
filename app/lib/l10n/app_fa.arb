@@ -608,6 +608,8 @@
   "settlementMemberToMember": "{from} ← {to}",
   "settlementRecordPayment": "ثبت پرداخت",
   "settlementRecordReceipt": "ثبت دریافت",
+  "settlementHouseholdNote": "دونگ شما با هم حساب می‌شود. اگر خرجتان یکی است لازم نیست پولی جابه‌جا شود؛ فقط تسویه را ثبت کن.",
+  "settlementHouseholdRecord": "ثبت تسویه",
   "settlementFund": "صندوق",
   "payeeAccountTitle": "حساب مقصد",
   "payeeCard": "شماره کارت",

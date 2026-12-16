@@ -50,9 +50,10 @@ def test_plan_vector(vector: dict) -> None:
         _by_uuid(data["balances"]),
         data["free_cash"],
         {uuid.UUID(i) for i in data["inactive"]},
+        {uuid.UUID(p): uuid.UUID(b) for p, b in data.get("bearers", {}).items()},
     )
     assert transfers == [
-        Transfer(_optional_uuid(t["from"]), uuid.UUID(t["to"]), t["amount"])
+        Transfer(_optional_uuid(t["from"]), uuid.UUID(t["to"]), t["amount"], t.get("household", False))
         for t in vector["expected"]
     ]
 
@@ -154,6 +155,49 @@ def test_property_plan() -> None:
         assert plan(_shuffled(rng, balances), free_cash, inactive) == plan(
             balances, free_cash, inactive
         )
+
+
+def test_property_plan_with_households() -> None:
+    rng = random.Random(5)  # noqa: S311
+    marked = 0
+    for _ in range(CASES):
+        balances, free_cash = _random_ledger(rng)
+        people = list(balances)
+        heads = rng.sample(people, rng.randint(1, len(people)))
+        bearers = {p: p if p in heads else rng.choice(heads) for p in people}
+        transfers = plan(balances, free_cash, frozenset(), bearers)
+        left, fund = dict(balances), free_cash
+        for t in transfers:
+            same = t.from_person_id is not None and (
+                bearers[t.from_person_id] == bearers[t.to_person_id]
+            )
+            assert t.household == same
+            # Who receives is a creditor of the journal and who pays a debtor: never a bearer
+            # in their place.
+            assert 0 < t.amount <= left[t.to_person_id]
+            left[t.to_person_id] -= t.amount
+            if t.from_person_id is None:
+                fund -= t.amount
+            else:
+                assert t.amount <= -left[t.from_person_id]
+                left[t.from_person_id] += t.amount
+            marked += t.household
+        assert not any(left.values())
+        assert fund == 0
+        parties = sum(1 for b in balances.values() if b) + (free_cash > 0)
+        assert len(transfers) <= max(0, parties - 1)
+        assert transfers == plan(
+            _shuffled(rng, balances), free_cash, frozenset(), _shuffled(rng, bearers)
+        )
+    assert marked
+
+
+def test_everyone_for_themself_is_the_plan_without_households() -> None:
+    rng = random.Random(6)  # noqa: S311
+    for _ in range(CASES // 4):
+        balances, free_cash = _random_ledger(rng)
+        alone = {p: p for p in balances}
+        assert plan(balances, free_cash, frozenset(), alone) == plan(balances, free_cash)
 
 
 def _random_pending(rng: random.Random, balances: dict) -> list[PendingItem]:

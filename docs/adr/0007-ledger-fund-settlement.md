@@ -287,6 +287,9 @@ The same adjusted balances are used by `app_settlement_inputs()` and the payee c
 with a non-zero balance are included whether or not they are still active. In step 1 the fund
 pays active creditors first, then inactive ones. Output: transfers `(from, to, amount)`.
 
+0. **Inside a household** (amended 2026-12-16): people with the same bearer are set off
+   first, the largest debtor against the largest creditor (ties by id), until the household
+   is on one side. See the amendment below.
 1. The fund pays creditors, active ones first, then largest first (ties by id), until `F` is
    used.
 2. **Exact pairs:** debtors by debt descending (ties by id); each is matched with the
@@ -302,6 +305,22 @@ is not binding: any payment moves the balances and the plan is computed again.
 A person who left or deleted their account with an open balance stays in the netting (a
 deleted account is shown as "deleted member"). The active side settles with them by the rule
 for inactive sides above.
+
+Amended 2026-12-16 (owner decision): **households in the plan.** Shares go to the bearer, but
+a payer's amount and a personal debt stay with the named person, so two people of one
+household can be on opposite sides. The plan used to mix such a pair with everyone else. Step
+0 now sets them off first and marks those transfers `household`.
+
+- The household is the live `bearer_person_id` of the active members, not a snapshot. Someone
+  who left or deleted their account is a household of their own.
+- The app shows a `household` transfer apart and says that no money may need to move. It is
+  recorded as an ordinary payment with the ordinary confirmation; nothing is posted by itself.
+- The limit of `n - 1` transfers still holds. The number of transfers **between** households
+  can be lower or higher than before.
+- Rejected: one merged balance per household, paid to the bearer. The journal, the pending
+  adjustment, the payee check and the open-state guard are all per person, so a payment to a
+  bearer who is in debt would leave both people open and neither could leave the group.
+  Merging in the journal would show a personal debt to the bearer.
 
 ### Who sees what
 

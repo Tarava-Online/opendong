@@ -77,6 +77,7 @@ def row(world: World, sender: str | None, to: str, amount: int, payee: str | Non
         },
         "to": {"kind": "member", "person_id": world.pid[to]},
         "amount": amount,
+        "household": False,
         "payee_account": None if payee is None else account(payee),
     }
 
@@ -130,6 +131,37 @@ async def test_each_member_sees_only_their_own_transfers(
         assert seen == {"balance": balance, "deposit": 0, "transfers": [transfer]}, name
         pair = {"alice": ("alice", "bob"), "bob": ("alice", "bob")}.get(name, ("carol", "dan"))
         assert_only(world, seen, *pair)
+
+
+async def test_a_household_is_set_off_first(world: World, app_sessionmaker: Sm) -> None:
+    """Alice bears Bob. Dan owes Bob 600 and Alice owes Carol 150: the pair Alice and Bob is
+    marked, and Dan pays the creditors of the journal."""
+    await admin_query(
+        world.alice.api.db_env.admin_url,
+        "UPDATE group_people SET bearer_person_id = :b WHERE id = :p",
+        b=world.pid["alice"],
+        p=world.pid["bob"],
+    )
+    await debt(world, app_sessionmaker, "dan", "dan", "bob", 600)
+    await debt(world, app_sessionmaker, "alice", "alice", "carol", 150)
+    alice = await settlement(world.alice, world)
+    inside = {**row(world, "alice", "bob", 150, payee="bob"), "household": True}
+    assert alice == {"balance": -150, "deposit": 0, "transfers": [inside]}
+    assert_only(world, alice, "alice", "bob")
+    bob = await settlement(world.bob, world)
+    assert bob["transfers"] == [
+        {**inside, "payee_account": None},
+        row(world, "dan", "bob", 450),
+    ]
+    dan = await settlement(world.dan, world)
+    assert dan["transfers"] == [
+        row(world, "dan", "bob", 450, payee="bob"),
+        row(world, "dan", "carol", 150, payee="carol"),
+    ]
+    # Recorded like any other payment, it leaves only the others.
+    await pay(world, app_sessionmaker, "bob", "alice", "bob", 150)
+    assert (await settlement(world.alice, world))["transfers"] == []
+    assert (await settlement(world.bob, world))["transfers"] == [row(world, "dan", "bob", 450)]
 
 
 async def test_an_admin_who_takes_no_part_sees_nothing(world: World, app_sessionmaker: Sm) -> None:
