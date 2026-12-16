@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../api/event_models.dart';
+import '../../core/jalali_format.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
@@ -136,6 +137,59 @@ class SheetForm extends StatelessWidget {
               SizedBox(height: tokens.spaceLg),
               child,
             ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// How many messages or shared files are new, as a small filled pill. With
+/// [icon] it says by itself what it counts.
+class NewsBadge extends StatelessWidget {
+  const NewsBadge.messages(this.count, {this.icon, super.key})
+    : _files = false,
+      _max = 99;
+
+  const NewsBadge.files(this.count, {this.icon, super.key})
+    : _files = true,
+      // The server lists no more than these.
+      _max = EventSummary.maxRecentFiles - 1;
+
+  final int count;
+  final IconData? icon;
+  final bool _files;
+  final int _max;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final tokens = Theme.of(context).extension<AppTokens>()!;
+    final text = localDigits(l10n, count > _max ? '$_max+' : '$count');
+    return Semantics(
+      label: _files ? l10n.newFilesBadge(text) : l10n.unreadMessagesBadge(text),
+      excludeSemantics: true,
+      child: Container(
+        constraints: const BoxConstraints(minWidth: 18, minHeight: 18),
+        padding: const EdgeInsets.symmetric(horizontal: 5),
+        decoration: BoxDecoration(
+          color: scheme.error,
+          borderRadius: BorderRadius.circular(tokens.radiusFull),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            if (icon != null) ...[
+              Icon(icon, size: 14, color: scheme.onError),
+              const SizedBox(width: 3),
+            ],
+            Text(
+              text,
+              textDirection: TextDirection.ltr,
+              style: AppTypography.labelSm.copyWith(color: scheme.onError),
+            ),
           ],
         ),
       ),

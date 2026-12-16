@@ -672,6 +672,8 @@
   "myDepositTitle": "Your deposit",
   "inTheFund": "In the group fund",
   "yourEvents": "Your events",
+  "unreadMessagesBadge": "{count} unread messages",
+  "newFilesBadge": "{count} new photos or files",
   "peopleCount": "{count} people",
   "peopleCountWeight": "{count} people (weight {weight})",
   "custodianYouBadge": "Fund keeper: you",

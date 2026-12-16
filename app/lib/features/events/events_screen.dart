@@ -1,12 +1,16 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../api/event_models.dart';
 import '../../auth/auth_providers.dart';
+import '../../chat/chat_providers.dart';
 import '../../core/jalali_format.dart';
 import '../../events/event_logic.dart';
 import '../../events/event_providers.dart';
+import '../../files/gallery_seen.dart';
 import '../../groups/group_providers.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../../ledger/ledger_providers.dart';
@@ -122,6 +126,7 @@ class _EventList extends ConsumerWidget {
       final groups = ref.read(groupsControllerProvider.notifier);
       ref.invalidate(myBalanceProvider);
       ref.invalidate(fundProvider);
+      unawaited(ref.read(chatUnreadProvider.notifier).refresh());
       await Future.wait([groups.refresh(), controller.refresh()]);
     }
 
@@ -272,6 +277,14 @@ class _EventCard extends ConsumerWidget {
     final peopleText = weight > 0
         ? l10n.peopleCountWeight(people, weightText(l10n, weight))
         : l10n.peopleCount(people);
+    final unread = ref.watch(
+      chatUnreadProvider.select((unread) => unread[event.id] ?? 0),
+    );
+    final newFiles = ref.watch(
+      gallerySeenProvider.select(
+        (seen) => seen?.countNew(event.id, event.recentFileTimes) ?? 0,
+      ),
+    );
     final total = event.expenseTotal;
     // From the stored finalize result: once settled it would still read as
     // money owed.
@@ -347,6 +360,14 @@ class _EventCard extends ConsumerWidget {
                       Expanded(
                         child: Text(peopleText, style: AppTypography.bodyMd),
                       ),
+                      if (unread > 0) ...[
+                        NewsBadge.messages(unread, icon: AppIcons.chat),
+                        SizedBox(width: tokens.spaceXs),
+                      ],
+                      if (newFiles > 0) ...[
+                        NewsBadge.files(newFiles, icon: AppIcons.gallery),
+                        SizedBox(width: tokens.spaceXs),
+                      ],
                       Icon(
                         AppIcons.chevron,
                         size: 18,

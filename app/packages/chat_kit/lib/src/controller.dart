@@ -1242,17 +1242,26 @@ class ChatController extends ChangeNotifier implements ChatConversationSink {
     _readTimer = clock.timer(readDebounce, () => unawaited(_flushRead()));
   }
 
+  /// Sends a read position that still waits for its delay. Call it right
+  /// before [dispose]: otherwise what was just read stays unread on the server.
+  Future<void> flushRead() {
+    _readTimer?.cancel();
+    return _flushRead();
+  }
+
   Future<void> _flushRead() async {
     if (_wantRead <= _myRead || _disposed) return;
+    if (_phase == ChatPhase.lostAccess || _phase == ChatPhase.ended) return;
     final target = _wantRead;
     try {
       final r = await transport.markRead(ref, target);
+      if (_disposed) return;
       _myRead = max(_myRead, r.myReadSeq);
       _othersRead = max(_othersRead, r.othersReadSeq);
       _serverUnread = r.unread;
       _commit();
     } on ChatFailure catch (f) {
-      if (f.isNotFound) await _lost();
+      if (f.isNotFound && !_disposed) await _lost();
     }
   }
 

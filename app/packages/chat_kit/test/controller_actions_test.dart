@@ -210,6 +210,27 @@ void main() {
       expect(h.transport.calls.where((x) => x.startsWith('read')), ['read:5']);
     });
 
+    test('closing the chat sends the position that still waits', () async {
+      final h = Harness();
+      final c = await h.open(state(rev: 5, lastSeq: 5, my: 1), [msg('a', 5, 5)]);
+      c.reportViewed(5);
+      final flushed = c.flushRead();
+      c.dispose();
+      await flushed;
+      h.clock.advance(const Duration(seconds: 2));
+      await settle();
+      expect(h.transport.calls.where((x) => x.startsWith('read')), ['read:5']);
+    });
+
+    test('closing a chat that was read already sends nothing', () async {
+      final h = Harness();
+      final c = await h.open(state(rev: 5, lastSeq: 5, my: 5), [msg('a', 5, 5)]);
+      c.reportViewed(5);
+      await c.flushRead();
+      c.dispose();
+      expect(h.transport.calls.where((x) => x.startsWith('read')), isEmpty);
+    });
+
     test('unread counts others\' live messages after my position; the divider '
         'marks the first unread and stays put', () async {
       final h = Harness(sockets: true);

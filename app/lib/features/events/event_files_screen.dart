@@ -13,6 +13,7 @@ import '../../files/downloads.dart';
 import '../../files/file_name.dart';
 import '../../files/file_platform.dart';
 import '../../files/files_providers.dart';
+import '../../files/gallery_seen.dart';
 import '../../files/upload_queue.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../../router/app_router.dart';
@@ -144,6 +145,13 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
         _arrived.forEach(_insert);
       });
       _check();
+      if (page.files.firstOrNull case final newest?) {
+        unawaited(
+          ref
+              .read(gallerySeenProvider.notifier)
+              .markSeen(widget.groupId, widget.eventId, newest.createdAt),
+        );
+      }
     } on ApiException catch (e) {
       if (!mounted || epoch != _epoch) return;
       setState(() {

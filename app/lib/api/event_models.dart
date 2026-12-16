@@ -264,7 +264,11 @@ class EventSummary {
       attendeePreview = json['attendee_preview'] == null
           ? const []
           : _objects(json['attendee_preview'], AttendeePreview.fromJson),
-      myNet = json['my_net'] as int?;
+      myNet = json['my_net'] as int?,
+      recentFileTimes = [
+        for (final time in json['recent_file_times'] as List? ?? const [])
+          DateTime.parse(time as String),
+      ];
 
   final String id;
   final String name;
@@ -297,6 +301,12 @@ class EventSummary {
 
   /// Paid minus charged for the caller, once finalized; null otherwise.
   final int? myNet;
+
+  /// When the newest shared files of others were added; at most
+  /// [maxRecentFiles], which then means "that many or more".
+  final List<DateTime> recentFileTimes;
+
+  static const maxRecentFiles = 20;
 }
 
 /// `EventDetail`.
