@@ -3641,8 +3641,9 @@ paths:
       tags: [games]
       summary: The open rooms of a group, newest first
       description: |
-        Rooms in `lobby` or `playing`. A room that was not changed for 24 hours is deleted when
-        rooms are listed or opened.
+        Rooms in `lobby` or `playing`. A room that was not changed for 24 hours is not listed;
+        it is deleted when a room of the group is opened or by the sweeper of the server. 300
+        reads (this list and `gamesRoom` together) per minute per account.
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: group_id, in: path, required: true, schema: { type: string, format: uuid } }
@@ -3701,7 +3702,9 @@ paths:
         the deadline and answers the new state. No database transaction is held while it waits;
         a phone that is no longer a member gets 404 at the next wake-up. At most 2 waiting
         requests per account (the older one is answered 204) and 2000 per server process; over
-        that, or while the realtime service is down, the answer comes at once (200 or 204).
+        that, or while the realtime service is down, the server reads the room again every 2
+        seconds until `wait` is over. 300 reads (this and `gamesRooms` together) per minute per
+        account (429 `rate_limited`).
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: group_id, in: path, required: true, schema: { type: string, format: uuid } }
@@ -3797,8 +3800,9 @@ paths:
       summary: Change the band, the nokhodi flag or the team of a player
       description: |
         For the host and for the phone that controls the player. Only a dependent can get another
-        band than `adult` (422 `invalid_action`). Band, nokhodi and team change only in the
-        lobby (409 `wrong_phase`). A key that is left out changes nothing; `team: null` takes the
+        band than `adult` (422 `invalid_action`), and only the phone of the guardian can set a
+        band above the default of the share weight (403 `not_allowed`). Band, nokhodi and team
+        change only in the lobby (409 `wrong_phase`). A key that is left out changes nothing; `team: null` takes the
         player out of its team.
       security: [{ bearerAuth: [] }]
       parameters:
@@ -3881,7 +3885,10 @@ paths:
       operationId: gamesRoomAgain
       tags: [games]
       summary: Back to the lobby with the same players (host only)
-      description: "Only a finished room. Errors: 403 `not_allowed`; 409 `wrong_phase`."
+      description: |
+        Only a finished room. It becomes an open room again, so the rules of opening apply.
+        Errors: 403 `not_allowed`, `games_locked`; 409 `wrong_phase`, `too_many_rooms`;
+        429 `rate_limited`.
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: group_id, in: path, required: true, schema: { type: string, format: uuid } }

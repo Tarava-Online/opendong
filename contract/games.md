@@ -20,7 +20,7 @@ JSON of each game. `openapi.yaml` describes the same HTTP operations.
 
 A **nokhodi** player plays with no loss: no negative points, no penalty, time x 1.5 (the larger of the
 two factors counts). Nokhodi players and the bands `child` and `small` are never picked by `chance`
-modes `chore` and `dice`.
+modes `chore` and `dice`. Modes `dice` and `qahvechi` pick adults only, so no `teen` either.
 
 ## 2. HTTP
 
@@ -44,10 +44,18 @@ group gets 404 `not_found`. Every answer that has a room is a `Room` for the cal
 - `action_id` is a UUID made by the phone. A repeated one changes nothing and answers the current room.
 - Joining is possible in `lobby`, and in `playing` for `cards` and `chance` only.
 - `PATCH` is for the host, and for the phone that controls the player. Only a dependent can get another
-  band than `adult`. `band` and `nokhodi` change only in `lobby`.
+  band than `adult`. A phone that does not control the player never sets a band above the default of
+  the share weight (403 `not_allowed`): the host may lower the band or put it back, only the phone of
+  the guardian may raise it above the default. `band` and `nokhodi` change only in `lobby`.
 - A player who leaves during a game is skipped. Below `min_players` the game finishes.
 - One group has at most 5 open rooms. A phone is in at most one room of a group; joining another one
   leaves the first.
+- `again` makes a finished room open again, so it needs what opening needs: the chat right
+  (403 `games_locked`) and fewer than 5 open rooms in the group (409 `too_many_rooms`).
+- When the server cannot wake a long poll (no realtime service, or too many waiting requests), it reads
+  the room again every 2 seconds until `wait` is over.
+- Rate limits per user: 10 rooms an hour; 120 actions a minute; `join`, `leave`, `PATCH`, `start`, `again`
+  and `DELETE` together 120 a minute; `GET /rooms` and `GET /rooms/{room_id}` together 300 a minute.
 
 ### Errors
 
@@ -222,10 +230,12 @@ mine}, history: [{player_id, text, face}]}`. `history` has the last 10.
 | `shown` | `rate` `{"agree": true}` (not the picked one), any adult `next` |
 
 - `chore`: a chore card and a person. `weight` = 100 at the start; the picked one drops to a third, everyone else
-  grows by 20, at most 300. The picked player may `swap` once per room: a new pick without them.
-- `qahvechi`: picks who serves this round, same weights. The others rate with `rate`; one point per
-  `agree`. The last one picked is never picked again at once.
-- `dice`: the picked player is next in order. Faces 1 to 6 have the weights 34, 27, 19, 12, 5, 3. Faces 1 to 4 show
+  grows by 20, at most 300. The picked player may `swap` once per room: a new pick without them. The card stays,
+  unless the new pick is below `adult` and the card is not of the level `family`: then a new card is drawn.
+- `qahvechi`: picks who serves this round among the adults, same weights. The others rate with `rate`; one point per
+  `agree`. The last one picked is never picked again at once, unless they are the only one who can be picked.
+- `dice`: the picked player is the next adult in order (never a nokhodi player), so a player below `adult` never
+  gets `sips`. Faces 1 to 6 have the weights 34, 27, 19, 12, 5, 3. Faces 1 to 4 show
   `sips` with that number; 5 means "you choose someone" and 6 means "everyone", both with `sips` null. `face_weights` is the
   list of the six weights, null in the other modes. The drink is whatever is in the glass; the app never names one.
 - `wheel`: one fair pick among all players.
