@@ -300,6 +300,7 @@
   "bearerRequestWaiting": "منتظر پاسخ {name}، تا {date}",
   "@bearerRequestWaiting": {"placeholders": {"name": {"type": "String"}, "date": {"type": "String"}}},
   "cancelBearerRequest": "لغو درخواست",
+  "errorOverrideBearerNotAllowed": "این شخص را نمی‌شود پرداخت‌کننده این نفر گذاشت.",
   "errorRequestClosed": "این درخواست دیگر باز نیست.",
   "errorRequestDeclined": "این درخواست قبلاً رد شده است؛ تا یک هفته نمی‌شود دوباره فرستادش.",
   "errorGuardianNotAllowed": "مدیر گروه نمی‌تواند خودش را سرپرست کند.",

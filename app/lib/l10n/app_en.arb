@@ -324,6 +324,10 @@
   "@cancelBearerRequest": {
     "description": "Button and menu item that withdraws the user's pending payer or guardian request"
   },
+  "errorOverrideBearerNotAllowed": "This person cannot be set as the payer for this attendee.",
+  "@errorOverrideBearerNotAllowed": {
+    "description": "bearer_not_allowed as the answer to setting who pays for one attendee of an event"
+  },
   "errorRequestClosed": "This request is no longer open.",
   "@errorRequestClosed": {
     "description": "A payer or guardian request was answered, cancelled or had expired before the user's action reached the server"
