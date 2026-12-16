@@ -78,6 +78,10 @@ async def _setup_roles(admin_url: str, owner_pw: str, app_pw: str) -> None:
 
 
 RESET_STATEMENTS = [
+    # 0026_activity_push.
+    "DROP FUNCTION IF EXISTS push_enqueue_chat_message(uuid)",
+    "DROP FUNCTION IF EXISTS push_enqueue_event_file(uuid)",
+    "DROP FUNCTION IF EXISTS push_event_visible(uuid, uuid, uuid)",
     # 0024_gift_codes.
     "DROP TABLE IF EXISTS gift_redemptions, gift_codes CASCADE",
     "DROP FUNCTION IF EXISTS gift_redeem(text)",

@@ -127,6 +127,7 @@ def create_app(
                 deletes,
                 decoder,
                 settings.files_server_quota_bytes,
+                notices,
             )
             app.state.transfer_receipts = TransferReceiptService(
                 app.state.auth, app.state.fund, deletes, decoder
@@ -148,7 +149,7 @@ def create_app(
             chat_publisher = RedisChatPublisher(chat_redis, chat_identity)
             app.state.chat = ChatService(
                 chat_identity,
-                {"event": EventChatAccess()},
+                {"event": EventChatAccess(notices)},
                 ChatRateLimits(app.state.auth.limiter),
                 chat_publisher,
             )

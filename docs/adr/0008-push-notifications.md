@@ -7,6 +7,8 @@
 - Amended 2026-12-03 after the security review: at most 10 subscriptions per user, an enqueue
   that does not wait for locked rows, a payload padded to 256 bytes, a bounded sender round and
   `push_gone` matching the endpoint.
+- Amended 2026-12-16 with migration `0026_activity_push`: notices about new chat messages and new
+  shared files of an event (see [Activity notices](#activity-notices-migration-0026)).
 
 ## Context
 
@@ -37,8 +39,14 @@ The server sends this JSON, encrypted with Web Push (RFC 8291, `aes128gcm`):
 {"v": 1, "kind": "transfer_pending", "group_id": "<uuid>", "id": "<uuid>"}
 ```
 
-`kind` is `event_finalized` (`id` is the event), `transfer_pending`, `transfer_confirmed` or
-`transfer_rejected` (`id` is the transfer). No name, amount, title or note is ever in a payload.
+| `kind` | `id` is | Since |
+| --- | --- | --- |
+| `event_finalized` | the event | `0016` |
+| `transfer_pending`, `transfer_confirmed`, `transfer_rejected` | the transfer | `0016` |
+| `chat_message` | the event of the conversation | `0026` |
+| `event_files` | the event of the shared files | `0026` |
+
+No name, amount, title, note, message text or file name is ever in a payload.
 Before encryption the JSON is padded with trailing spaces to 256 bytes, so the length of a message
 does not show its kind.
 The app shows one fixed, generic text and fetches content only after the user opens it. The code
@@ -110,6 +118,9 @@ empty setting into NULL.
 | `push_status(session)` | the session is the caller's own; returns whether a row exists. |
 | `push_enqueue_event_finalized(event)` | the event is in the current group and the caller is an active member of it. |
 | `push_enqueue_transfer(transfer)` | the transfer is in the current group and the caller is a party to it or the custodian recorded on it. |
+| `push_enqueue_chat_message(message)` (`0026`) | the message is in the current group, was sent by the caller in this transaction, is not deleted and belongs to the conversation of an event. |
+| `push_enqueue_event_file(file)` (`0026`) | the file is in the current group and was stored by the caller's person in this transaction. |
+| `push_event_visible(group, event, user)` (`0026`) | not granted to `opendong_app`. For `push_claim`: asks `event_visible_to` with `app.group_id` bound to the notice's group for that one call, because the sender has no group setting. |
 | `push_claim(limit, max_idle)` | none (the sender). Takes due rows with `FOR UPDATE SKIP LOCKED`, counts the attempt, sets the next one. |
 | `push_done(id)`, `push_gone(session, endpoint)` | none (the sender). `push_gone` deletes the subscription only if both match. |
 
@@ -122,7 +133,7 @@ wrong call cannot notify again, pick a recipient or invent a notice.
 An enqueue first locks the target subscriptions with `FOR KEY SHARE SKIP LOCKED` and inserts only
 for the rows it locked, so a concurrent unsubscribe cannot raise a foreign-key error and is not
 waited for; a skipped subscription gets no notice. Both enqueue functions set
-`lock_timeout = '2s'` for any other lock. The insert is
+`lock_timeout = '2s'` for any other lock. For the kinds of `0016` the insert is
 `ON CONFLICT (session_id, kind, group_id, object_id) DO UPDATE SET sent_at = NULL, attempts = 0,
 created_at = now(), next_attempt_at = now() WHERE push_outbox.sent_at < now() - interval '10 minutes'`: a queued
 notice is not queued twice, one sent less than 10 minutes ago is dropped, an older sent row is
@@ -155,6 +166,32 @@ user not deleted).
 A transfer created already confirmed is a `transfer_confirmed` notice. Cancelling a transfer and
 reopening an event send nothing.
 
+### Activity notices (migration `0026`)
+
+Added 2026-12-16. Both kinds tell the same people: everyone `chat_audience('event', event)` returns
+(the active members who can see the event), except the caller.
+
+| Notice | Queued for | Nothing is queued for | Delay | Gap |
+| --- | --- | --- | --- | --- |
+| `chat_message` | a newly stored message of an event's chat | an edit, a delete, a reaction, a pin, a replayed send | 5 seconds | 1 minute |
+| `event_files` | a newly stored shared file | a removal, a replayed upload | 30 seconds | 10 minutes |
+
+One row per subscription, kind and event. Activity is merged instead of dropped:
+
+- no row yet: a new one, due after the delay;
+- a row that is still queued: left alone, it already announces the event;
+- a sent row: queued again, due after the delay or one gap after it was last sent, whichever is
+  later (`GREATEST(now() + delay, sent_at + gap)`).
+
+Before claiming, `push_claim` drops a queued row of these kinds when there is nothing left to say:
+
+- the recipient can no longer see the event, or the event is gone;
+- `chat_message`: the recipient has nothing unread in the conversation, counted as
+  `chat_summaries` counts it (messages above their read position that are not theirs, not deleted
+  and not hidden by them);
+- `event_files`: no file of the event by somebody else exists that is as new as the row (stored
+  no earlier than one second before the row was queued).
+
 ### Delivery
 
 The service calls the enqueue function in the same transaction as the change, inside a savepoint
@@ -169,8 +206,8 @@ own transaction. A whole round is bounded to 120 seconds. Before returning rows,
 - removes subscriptions whose session is revoked, belongs to a deleted user or was not seen
   within `max_idle` (the refresh-token lifetime);
 - removes queued notices whose recipient is no longer an active member, `transfer_pending`
-  notices of a transfer that is no longer pending, and `event_finalized` notices of an event that
-  is no longer finalized.
+  notices of a transfer that is no longer pending, `event_finalized` notices of an event that
+  is no longer finalized, and activity notices with nothing left to say (see Activity notices).
 
 | Answer from the push server | Effect |
 | --- | --- |
