@@ -89,6 +89,17 @@ _CARDS = text(
     "SELECT event_id, cover_object_key, expense_total, weight_total_permille, "
     "attendee_preview, my_net FROM app_event_cards(CAST(:ids AS uuid[]))"
 )
+# When the newest files of others were shared, newest first: the app counts those it has not shown
+# yet. Runs under the RLS of event_files; the index on (event_id, created_at) stops each scan.
+RECENT_FILES = 20
+_RECENT_FILES = text(
+    "SELECT asked.id AS event_id, ARRAY("
+    "SELECT f.created_at FROM event_files f "
+    "WHERE f.event_id = asked.id "
+    "AND f.uploaded_by_person_id <> (SELECT app_current_person_id()) "
+    "ORDER BY f.created_at DESC, f.id LIMIT :n) AS times "
+    "FROM unnest(CAST(:ids AS uuid[])) AS asked(id)"
+)
 _PROFILES = text("SELECT person_id, display_name, avatar_key FROM group_member_profiles()")
 _NO_CARD: dict[str, Any] = {
     "cover_url": None,
@@ -96,6 +107,7 @@ _NO_CARD: dict[str, Any] = {
     "weight_total_permille": 0,
     "attendee_preview": [],
     "my_net": None,
+    "recent_file_times": [],
 }
 
 _ATTENDEES = text(
@@ -322,10 +334,12 @@ class EventService:
     async def _cards(
         self, s: AsyncSession, event_ids: list[uuid.UUID]
     ) -> dict[uuid.UUID, dict[str, Any]]:
-        """Cover, sums, first attendees and own result of each visible event: two statements
-        for any number of events."""
+        """Cover, sums, first attendees, own result and times of the newest shared files of each
+        visible event: three statements for any number of events."""
         rows = (await s.execute(_CARDS, {"ids": event_ids})).mappings().all()
         profiles = {row.person_id: row for row in (await s.execute(_PROFILES)).all()}
+        result = await s.execute(_RECENT_FILES, {"ids": event_ids, "n": RECENT_FILES})
+        recent = {row.event_id: row.times for row in result.all()}
         store = self.auth.store
 
         def person(entry: dict[str, Any]) -> dict[str, Any]:
@@ -348,6 +362,7 @@ class EventService:
                 "weight_total_permille": row["weight_total_permille"],
                 "attendee_preview": [person(entry) for entry in row["attendee_preview"]],
                 "my_net": row["my_net"],
+                "recent_file_times": recent.get(row["event_id"], []),
             }
             for row in rows
         }

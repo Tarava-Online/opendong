@@ -4233,7 +4233,7 @@ components:
         can_delete: { type: boolean, description: "`can_manage` and status draft." }
     EventSummary:
       type: object
-      required: [id, name, status, phase, start_date, end_date, start_time, location_label, organizer_person_id, attendee_count, guest_count, i_am_attending, cover_url, expense_total, weight_total_permille, attendee_preview, my_net]
+      required: [id, name, status, phase, start_date, end_date, start_time, location_label, organizer_person_id, attendee_count, guest_count, i_am_attending, cover_url, expense_total, weight_total_permille, attendee_preview, my_net, recent_file_times]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
@@ -4271,6 +4271,13 @@ components:
             Finalized or settled only: what the caller paid minus what the caller was charged
             for this event, from the stored finalize result. Null in every other status and
             when the caller is no payer, bearer or sponsor of it. Since 0.5.1.
+        recent_file_times:
+          type: array
+          maxItems: 20
+          items: { type: string, format: date-time }
+          description: |
+            `created_at` of the newest shared files that others added, newest first. The app
+            counts those newer than what it has shown; 20 means "20 or more". Since 0.12.0.
     EventAttendeePreview:
       type: object
       required: [person_id, display_name, avatar_url]

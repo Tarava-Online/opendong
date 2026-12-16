@@ -64,6 +64,7 @@ Map<String, Object?> eventSummaryJson({
   int weightTotal = 0,
   List<Map<String, Object?>> preview = const [],
   int? myNet,
+  List<String> recentFiles = const [],
 }) => {
   'id': id,
   'name': name,
@@ -82,6 +83,7 @@ Map<String, Object?> eventSummaryJson({
   'weight_total_permille': weightTotal,
   'attendee_preview': preview,
   'my_net': myNet,
+  'recent_file_times': recentFiles,
 };
 
 Map<String, Object?> previewJson(
@@ -125,6 +127,7 @@ Map<String, Object?> eventJson({
   List<Map<String, Object?>> guests = const [],
   bool manage = true,
   String? cover,
+  List<String> recentFiles = const [],
 }) {
   final going =
       attendees ?? threeAttendees(frozen: status == 'finalized');
@@ -141,6 +144,7 @@ Map<String, Object?> eventJson({
       attendees: going.length,
       guests: guests.length,
       cover: cover,
+      recentFiles: recentFiles,
     ),
     'latitude': latitude,
     'longitude': longitude,

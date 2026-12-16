@@ -35,6 +35,7 @@ NOTHING = {
     "weight_total_permille": 0,
     "attendee_preview": [],
     "my_net": None,
+    "recent_file_times": [],
 }
 INSERT = (
     "INSERT INTO event_covers (event_id, group_id, object_key, byte_size, width, height, "
