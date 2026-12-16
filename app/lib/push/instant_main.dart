@@ -27,10 +27,19 @@ void instantPushMain() {
 Future<void> _run() async {
   const store = BuiltInPushStore(FlutterSecureKeyValueStore());
   final poller = BuiltInPoller(store, LocalPushNotifications());
-  await InstantListener(store, poller.poll).run();
+  final listener = InstantListener(store, poller.poll);
+  listenToService(listener.retryNow);
+  await listener.run();
   try {
     await _service.invokeMethod<void>('done');
   } on Object {
     // The service is already gone.
   }
+}
+
+/// Calls [onNetwork] when the service says that there is a network again.
+void listenToService(void Function() onNetwork) {
+  _service.setMethodCallHandler((call) async {
+    if (call.method == 'network') onNetwork();
+  });
 }

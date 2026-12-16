@@ -632,6 +632,52 @@ void main() {
       expect(tab(tester), 0);
     });
 
+    for (final (kind, category) in [
+      ('chat_message', PushCategory.messages),
+      ('event_files', PushCategory.files),
+    ]) {
+      testWidgets('$kind: dismissed on coming back to its open screen', (
+        tester,
+      ) async {
+        // The chat may show a spinner: it never settles.
+        Future<void> frames() async {
+          for (var i = 0; i < 10; i++) {
+            await tester.pump(const Duration(milliseconds: 200));
+          }
+        }
+
+        Future<void> awayAndBack() async {
+          for (final state in [
+            AppLifecycleState.inactive,
+            AppLifecycleState.resumed,
+          ]) {
+            tester.binding.handleAppLifecycleStateChanged(state);
+          }
+          await frames();
+        }
+
+        final push = PushFakes();
+        await pump(tester, push);
+        push.notifications.onTap!(payload(kind, second));
+        await frames();
+        push.notifications.cancelled.clear();
+
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        await frames();
+        expect(push.notifications.cancelled, isEmpty);
+        await awayAndBack();
+        expect(push.notifications.cancelled, [category]);
+
+        containerOf(tester).read(appRouterProvider).pop();
+        await frames();
+        push.notifications.cancelled.clear();
+        await awayAndBack();
+        expect(push.notifications.cancelled, isEmpty);
+      });
+    }
+
     for (final kind in ['chat_message', 'event_files']) {
       testWidgets('$kind of an unknown group shows the events', (tester) async {
         final push = PushFakes();

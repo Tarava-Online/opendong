@@ -8,8 +8,12 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import io.flutter.FlutterInjector
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.dart.DartExecutor
@@ -23,6 +27,8 @@ import io.flutter.plugin.common.MethodChannel
  */
 class InstantPushService : Service() {
     private var engine: FlutterEngine? = null
+    private var channel: MethodChannel? = null
+    private var network: ConnectivityManager.NetworkCallback? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -39,8 +45,32 @@ class InstantPushService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (engine == null) engine = startEngine()
+        if (engine == null) {
+            engine = startEngine()
+            watchNetwork()
+        }
         return START_STICKY
+    }
+
+    /** Tells the listener when a network is there, so that it does not wait out its backoff. */
+    private fun watchNetwork() {
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(available: Network) {
+                try {
+                    channel?.invokeMethod("network", null)
+                } catch (e: RuntimeException) {
+                    // The backoff ends by itself.
+                }
+            }
+        }
+        try {
+            // The handler puts the callback on the main thread, where a channel must be used.
+            getSystemService(ConnectivityManager::class.java)
+                .registerDefaultNetworkCallback(callback, Handler(Looper.getMainLooper()))
+            network = callback
+        } catch (e: RuntimeException) {
+            // Not allowed or too many callbacks: the backoff ends by itself.
+        }
     }
 
     private fun enterForeground(): Boolean =
@@ -87,15 +117,17 @@ class InstantPushService : Service() {
         loader.startInitialization(applicationContext)
         loader.ensureInitializationComplete(applicationContext, null)
         val engine = FlutterEngine(applicationContext)
-        MethodChannel(engine.dartExecutor.binaryMessenger, "dongino/instant_push_service")
-            .setMethodCallHandler { call, result ->
-                if (call.method == "done") {
-                    result.success(null)
-                    stopSelf()
-                } else {
-                    result.notImplemented()
-                }
+        val channel =
+            MethodChannel(engine.dartExecutor.binaryMessenger, "dongino/instant_push_service")
+        this.channel = channel
+        channel.setMethodCallHandler { call, result ->
+            if (call.method == "done") {
+                result.success(null)
+                stopSelf()
+            } else {
+                result.notImplemented()
             }
+        }
         engine.dartExecutor.executeDartEntrypoint(
             DartExecutor.DartEntrypoint(
                 loader.findAppBundlePath(),
@@ -108,6 +140,15 @@ class InstantPushService : Service() {
 
     override fun onDestroy() {
         running = false
+        network?.let {
+            try {
+                getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it)
+            } catch (e: RuntimeException) {
+                // It was not registered any more.
+            }
+        }
+        network = null
+        channel = null
         engine?.destroy()
         engine = null
         super.onDestroy()

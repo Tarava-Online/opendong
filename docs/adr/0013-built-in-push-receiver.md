@@ -61,15 +61,19 @@ While the built-in receiver is in use, the user may switch on "instant notificat
 by default and per device.
 
 - A foreground service keeps one WebSocket open: `wss://<app_server host>/<topic>/ws`, with no
-  headers of the app and no token. ntfy's HTTP streams (`/<topic>/json`, `/<topic>/sse`) are not
-  used: a CDN in front of the push server was measured to buffer them, while it passes the
-  WebSocket.
+  headers of the app and no token. Like the read, it follows no redirect. ntfy's HTTP streams
+  (`/<topic>/json`, `/<topic>/sse`) are not used: a CDN in front of the push server was measured
+  to buffer them, while it passes the WebSocket.
 - A frame only says that it is time to read. `open` (after every connect) and `message` frames
   of the own topic start the same read as above; nothing from a frame is shown or trusted.
   Frames that are not text or are over 16 KiB are ignored.
 - No frame for 3 minutes (the server sends a keepalive about every 45 seconds), an error or a
   close: reconnect after 5 seconds, doubling to at most 10 minutes, with up to 20 percent
-  jitter. The delay starts over only after a connection that lived 2 minutes.
+  jitter. The delay starts over after a connection that lived 2 minutes, and when the network
+  comes back.
+- The service watches the default network. When one becomes available, a running wait ends at
+  once; an open connection is kept unless it has been silent for more than 60 seconds. However
+  often the network changes, connects are at least 5 seconds apart.
 - The connection is Dart code in a Flutter engine without a screen. Like the job, it has no
   access to the API client or the session.
 - The service type is `specialUse`. `dataSync` is stopped after 6 hours a day and may not be
@@ -114,8 +118,8 @@ The Bazaar build never asks for another app: it hides the setting when nothing c
   sends it nothing any more.
 - New Android permissions come with WorkManager: `RECEIVE_BOOT_COMPLETED`, `WAKE_LOCK`,
   `ACCESS_NETWORK_STATE`, `FOREGROUND_SERVICE` and `FOREGROUND_SERVICE_SHORT_SERVICE`. Instant mode
-  adds `FOREGROUND_SERVICE_SPECIAL_USE` and declares `FOREGROUND_SERVICE` and
-  `RECEIVE_BOOT_COMPLETED` itself. The app starts no foreground service unless instant mode is on.
+  adds `FOREGROUND_SERVICE_SPECIAL_USE` and declares `FOREGROUND_SERVICE`,
+  `RECEIVE_BOOT_COMPLETED` and `ACCESS_NETWORK_STATE` itself. The app starts no foreground service unless instant mode is on.
 
 ## Alternatives considered
 

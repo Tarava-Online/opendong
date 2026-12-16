@@ -111,8 +111,10 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    dismissPushNotification(ref.read(pushPlatformProvider), PushCategory.files);
     // A saved file may have been deleted in another app meanwhile.
-    if (state == AppLifecycleState.resumed) _check();
+    _check();
   }
 
   void _check() {

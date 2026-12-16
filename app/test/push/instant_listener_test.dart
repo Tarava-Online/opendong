@@ -4,6 +4,8 @@ import 'dart:math';
 
 import 'package:dongino/push/builtin_store.dart';
 import 'package:dongino/push/instant_listener.dart';
+import 'package:dongino/push/instant_main.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/fakes.dart';
@@ -61,6 +63,7 @@ class _Harness {
   final sockets = <_Socket>[];
   int polls = 0;
   bool done = false;
+  late InstantListener listener;
 
   /// Replaced to make connecting fail or hang.
   late Future<InstantSocket> Function() connect = () async {
@@ -72,7 +75,7 @@ class _Harness {
   Future<void> start() async {
     await store.write(_subscription(_topic));
     await store.writeInstant(true);
-    final listener = InstantListener(
+    listener = InstantListener(
       store,
       () async => polls++,
       connect: (url) {
@@ -186,11 +189,118 @@ void main() {
     h.random.value = 0.999999;
     h.connect = () async => throw Exception('offline');
     await h.start();
-    await h.wait(const Duration(milliseconds: 3900));
+    // The first delay would be 4 s, but connects are 5 s apart at least.
+    await h.wait(const Duration(milliseconds: 4100));
     expect(h.urls, hasLength(1));
-    await h.wait(const Duration(milliseconds: 200));
+    await h.wait(const Duration(milliseconds: 900));
     expect(h.urls, hasLength(2));
+    // The second is 10 s less a fifth.
+    await h.wait(const Duration(milliseconds: 7900));
+    expect(h.urls, hasLength(2));
+    await h.wait(const Duration(milliseconds: 200));
+    expect(h.urls, hasLength(3));
     await h.stop();
+  });
+
+  group('the network is back', () {
+    testWidgets('a backoff wait ends and the delay starts over', (
+      tester,
+    ) async {
+      final h = _Harness(tester);
+      h.connect = () async => throw Exception('offline');
+      await h.start();
+      for (final seconds in [5, 10, 20, 40, 80, 160, 320]) {
+        await h.wait(_second * seconds);
+      }
+      expect(h.urls, hasLength(8));
+      // Ten minutes would follow.
+      await h.wait(_second * 30);
+      expect(h.urls, hasLength(8));
+      h.listener.retryNow();
+      await h.settle();
+      await h.settle();
+      expect(h.urls, hasLength(9));
+      await h.wait(_second * 4);
+      expect(h.urls, hasLength(9));
+      await h.wait(_second);
+      expect(h.urls, hasLength(10));
+      await h.stop();
+    });
+
+    testWidgets('a connection that was just heard is kept', (tester) async {
+      final h = _Harness(tester);
+      await h.start();
+      h.listener.retryNow();
+      await h.settle();
+      await h.wait(_second * 60);
+      h.listener.retryNow();
+      await h.settle();
+      await h.settle();
+      expect(h.socket.closed, isFalse);
+      await h.wait(_second * 50);
+      await h.send('keepalive');
+      await h.wait(_second * 50);
+      h.listener.retryNow();
+      await h.settle();
+      await h.settle();
+      expect(h.sockets, hasLength(1));
+      expect(h.socket.closed, isFalse);
+      await h.stop();
+    });
+
+    testWidgets('a connection silent for over a minute is replaced', (
+      tester,
+    ) async {
+      final h = _Harness(tester);
+      await h.start();
+      final first = h.socket;
+      await h.wait(_second * 61);
+      expect(first.closed, isFalse);
+      h.listener.retryNow();
+      await h.settle();
+      await h.settle();
+      expect(first.closed, isTrue);
+      expect(h.sockets, hasLength(2));
+      await h.stop();
+    });
+
+    testWidgets('a flapping network connects at most every 5 seconds', (
+      tester,
+    ) async {
+      final h = _Harness(tester);
+      final times = <DateTime>[];
+      h.connect = () async {
+        times.add(tester.binding.clock.now());
+        throw Exception('offline');
+      };
+      await h.start();
+      for (var i = 0; i < 120; i++) {
+        h.listener.retryNow();
+        await h.wait(const Duration(milliseconds: 500));
+      }
+      expect(times.length, inInclusiveRange(10, 13));
+      for (var i = 1; i < times.length; i++) {
+        expect(
+          times[i].difference(times[i - 1]),
+          greaterThanOrEqualTo(_second * 5),
+        );
+      }
+      await h.stop();
+    });
+
+    testWidgets('the service says so over the channel', (tester) async {
+      var calls = 0;
+      listenToService(() => calls++);
+      const codec = StandardMethodCodec();
+      for (final method in ['other', 'network']) {
+        await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+          'dongino/instant_push_service',
+          codec.encodeMethodCall(MethodCall(method)),
+          (_) {},
+        );
+      }
+      expect(calls, 1);
+    });
   });
 
   testWidgets('a short connection does not reset the delay', (tester) async {
