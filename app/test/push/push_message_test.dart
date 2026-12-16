@@ -2,8 +2,12 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'dart:ui' show Locale;
+
+import 'package:dongino/l10n/gen/app_localizations.dart';
 import 'package:dongino/push/push_background.dart';
 import 'package:dongino/push/push_message.dart';
+import 'package:dongino/push/push_text.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/push.dart';
@@ -108,6 +112,10 @@ void main() {
         'transfer_rejected': PushCategory.updates,
         'chat_message': PushCategory.messages,
         'event_files': PushCategory.files,
+        'bearer_request': PushCategory.updates,
+        'bearer_accepted': PushCategory.updates,
+        'bearer_ended': PushCategory.updates,
+        'bearer_added': PushCategory.updates,
       },
     );
     expect(
@@ -116,6 +124,27 @@ void main() {
           if (kind.isTransfer) kind.wire,
       ],
       ['transfer_pending', 'transfer_confirmed', 'transfer_rejected'],
+    );
+  });
+
+  test('every kind has its fixed text', () {
+    final l10n = lookupAppLocalizations(const Locale('fa'));
+    const plain = 'خبر تازه‌ای در دونگینو داری';
+    expect(
+      {for (final kind in PushKind.values) kind.wire: pushBody(l10n, kind)},
+      {
+        'event_finalized': plain,
+        'transfer_pending': plain,
+        'transfer_confirmed': plain,
+        'transfer_rejected': plain,
+        'chat_message': l10n.pushMessagesBody,
+        'event_files': l10n.pushFilesBody,
+        'bearer_request':
+            'کسی از تو خواسته سهمش را بپردازی یا سرپرستی کسی را بگیری',
+        'bearer_accepted': 'درخواستی که فرستاده بودی پذیرفته شد',
+        'bearer_ended': 'یک پرداخت مشترک در گروه تمام شد',
+        'bearer_added': 'نفر تازه‌ای به خانواده‌ای که سهمش را می‌دهی اضافه شد',
+      },
     );
   });
 
