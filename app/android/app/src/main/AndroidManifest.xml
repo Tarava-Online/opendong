@@ -2,6 +2,11 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- Push notifications; asked only when the user turns them on. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!-- Instant notifications, off until the user switches them on: a connection to the push
+         server is kept open by a foreground service and comes back after a reboot. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <!-- "My location" on the map picker (approximate only), while it is open. Never in the background. -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
     <!-- Shared files of events: keeps the place of capture of the photos the user picks to
@@ -40,6 +45,24 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <service
+            android:name=".InstantPushService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps a WebSocket to the self-hosted notification server open, so that notifications arrive in seconds without Google services. Off by default; the user switches it on."/>
+        </service>
+        <!-- Only the system sends these two broadcasts, and it reaches a receiver that is not
+             exported. -->
+        <receiver
+            android:name=".InstantPushReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+            </intent-filter>
+        </receiver>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

@@ -10,6 +10,7 @@ import 'package:webpush_encryption/webpush_encryption.dart';
 import 'builtin_job.dart';
 import 'builtin_poller.dart';
 import 'builtin_store.dart';
+import 'instant_service.dart';
 import 'push_platform.dart';
 
 const _topicLetters =
@@ -28,12 +29,14 @@ class CombinedDistributor implements PushDistributor, BuiltInReceiver {
     required this._store,
     required this._poller,
     required this._scheduler,
+    this._service = const AndroidInstantService(),
   });
 
   final PushDistributor _apps;
   final BuiltInPushStore _store;
   final BuiltInPoller _poller;
   final PushJobScheduler _scheduler;
+  final InstantService _service;
   PushDistributorListener? _listener;
   String? _appServer;
 
@@ -115,6 +118,11 @@ class CombinedDistributor implements PushDistributor, BuiltInReceiver {
         await _store.write(subscription);
       }
       await _scheduler.schedule();
+      if (await _store.readInstant()) {
+        // A service that runs listens to the old topic.
+        if (!identical(subscription, stored)) await _stopService();
+        await _startService();
+      }
       _listener?.onEndpoint(
         PushEndpointData(
           url: subscription!.endpoint,
@@ -140,6 +148,7 @@ class CombinedDistributor implements PushDistributor, BuiltInReceiver {
     try {
       await _store.wipe();
     } finally {
+      await _stopService();
       try {
         await _scheduler.cancel();
       } on Object {
@@ -147,6 +156,42 @@ class CombinedDistributor implements PushDistributor, BuiltInReceiver {
       }
     }
   }
+
+  Future<void> _startService() async {
+    try {
+      await _service.start();
+    } on Object {
+      // The periodic job goes on; tried again when the app is next opened.
+    }
+  }
+
+  Future<void> _stopService() async {
+    try {
+      await _service.stop();
+    } on Object {
+      // A service left behind finds no subscription and ends itself.
+    }
+  }
+
+  @override
+  Future<bool> instant() async =>
+      await _stored() != null && await _store.readInstant();
+
+  @override
+  Future<void> setInstant(bool on) => _serialized(() async {
+    if (!on) {
+      try {
+        await _store.writeInstant(false);
+      } finally {
+        await _stopService();
+      }
+      return;
+    }
+    if (await _store.read() == null) return;
+    // Before the start: the service's listener reads the flag.
+    await _store.writeInstant(true);
+    await _startService();
+  });
 
   @override
   Future<void> unregister() async {
@@ -160,8 +205,13 @@ class CombinedDistributor implements PushDistributor, BuiltInReceiver {
 
   @override
   Future<void> resume() async {
-    if (await _store.read() == null) return;
-    await _scheduler.schedule();
-    await _poller.poll();
+    // With the other changes, so that nothing starts after an unregister.
+    final inUse = await _serialized(() async {
+      if (await _store.read() == null) return false;
+      await _scheduler.schedule();
+      if (await _store.readInstant()) await _startService();
+      return true;
+    });
+    if (inUse) await _poller.poll();
   }
 }

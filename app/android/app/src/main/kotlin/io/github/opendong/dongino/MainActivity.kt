@@ -31,6 +31,21 @@ class MainActivity : FlutterActivity() {
         val files = SharedFiles(this).also { files = it }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dongino/shared_files")
             .setMethodCallHandler { call, result -> files.handle(call, result) }
+        // Instant notifications (InstantService in Dart).
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dongino/instant_push")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "start" -> {
+                        InstantPushService.start(applicationContext)
+                        result.success(null)
+                    }
+                    "stop" -> {
+                        InstantPushService.stop(applicationContext)
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
         // FLAG_SECURE for the screens that show account details (SecureWindow in Dart).
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dongino/secure_window")
             .setMethodCallHandler { call, result ->

@@ -9,6 +9,7 @@ import 'package:dongino/features/chat/event_chat_screen.dart';
 import 'package:dongino/features/events/event_files_screen.dart';
 import 'package:dongino/features/profile/notification_section.dart';
 import 'package:dongino/groups/group_providers.dart';
+import 'package:dongino/push/builtin_store.dart';
 import 'package:dongino/push/push_message.dart';
 import 'package:dongino/push/push_platform.dart';
 import 'package:dongino/push/push_registration.dart';
@@ -28,7 +29,7 @@ const _put = 'PUT /v1/me/push/subscription';
 const _delete = 'DELETE /v1/me/push/subscription';
 
 SwitchListTile _tile(WidgetTester tester) =>
-    tester.widget<SwitchListTile>(find.byType(SwitchListTile));
+    tester.widget<SwitchListTile>(find.widgetWithText(SwitchListTile, _title));
 
 Future<void> _toggle(WidgetTester tester) =>
     tapVisible(tester, find.text(_title));
@@ -340,6 +341,136 @@ void main() {
       await _logout(tester);
       expect(own.storage.data, isEmpty);
       expect(own.scheduler.scheduled, isFalse);
+    });
+
+    final instant = find.byKey(const Key('push-instant'));
+    const hint = 'خبر پیام‌ها، عکس‌ها، نهایی شدن دورهمی‌ها و پرداخت‌ها';
+
+    Future<void> toggleInstant(WidgetTester tester) async {
+      await tester.scrollUntilVisible(
+        instant,
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tapVisible(tester, instant);
+    }
+
+    bool instantValue(WidgetTester tester) =>
+        tester.widget<SwitchListTile>(instant).value;
+
+    testWidgets('instant mode is offered only while it is on', (tester) async {
+      await open(tester);
+      expect(instant, findsNothing);
+      await toggle(tester);
+      expect(instant, findsOneWidget);
+      expect(instantValue(tester), isFalse);
+      expect(find.text('اعلان فوری'), findsOneWidget);
+      await toggle(tester);
+      expect(instant, findsNothing);
+    });
+
+    testWidgets('instant mode is not offered with a distributor app', (
+      tester,
+    ) async {
+      await open(
+        tester,
+        subscribed: true,
+        apps: FakeDistributor()..chosen = 'io.heckel.ntfy',
+      );
+      expect(instant, findsNothing);
+    });
+
+    testWidgets('instant mode starts and stops the service', (tester) async {
+      final (_, own) = await open(tester);
+      await toggle(tester);
+      expect(own.service.calls, isNot(contains('start')));
+      expect(find.textContaining(delayed), findsOneWidget);
+
+      await toggleInstant(tester);
+      expect(instantValue(tester), isTrue);
+      expect(own.service.running, isTrue);
+      expect(await own.store.readInstant(), isTrue);
+      expect(find.textContaining(delayed), findsNothing);
+      expect(find.textContaining(hint), findsOneWidget);
+
+      await toggleInstant(tester);
+      expect(instantValue(tester), isFalse);
+      expect(own.service.running, isFalse);
+      expect(find.textContaining(delayed), findsOneWidget);
+    });
+
+    testWidgets('turning notifications off ends instant mode', (tester) async {
+      final (_, own) = await open(tester);
+      await toggle(tester);
+      await toggleInstant(tester);
+      await toggle(tester);
+      expect(own.service.running, isFalse);
+      expect(own.storage.data, isEmpty);
+      await toggle(tester);
+      expect(instantValue(tester), isFalse);
+    });
+
+    testWidgets('logout stops the service', (tester) async {
+      final (_, own) = await open(tester);
+      await toggle(tester);
+      await toggleInstant(tester);
+      await _logout(tester);
+      expect(own.service.running, isFalse);
+      expect(own.storage.data, isEmpty);
+    });
+
+    testWidgets('an expired session stops the service', (tester) async {
+      final (_, own) = await open(tester);
+      await toggle(tester);
+      await toggleInstant(tester);
+      unawaited(
+        containerOf(tester)
+            .read(authControllerProvider.notifier)
+            .sessionExpired(),
+      );
+      await tester.pumpAndSettle();
+      expect(own.service.running, isFalse);
+      expect(own.storage.data, isEmpty);
+    });
+
+    testWidgets('a stored choice is shown and resumed at the start', (
+      tester,
+    ) async {
+      final push = PushFakes()
+        ..subscribed = true
+        ..appServer = pushServer;
+      final own = BuiltInFakes(notifications: push.notifications);
+      // Stored without the distributor: its queue belongs to the test's zone.
+      await own.storage.write(
+        BuiltInPushStore.subscriptionKey,
+        jsonEncode({
+          'origin': pushServer,
+          'topic': 'upAAAAAAAAAAAA',
+          'keys': 'replaced at the registration',
+        }),
+      );
+      await own.storage.write(BuiltInPushStore.instantKey, 'true');
+      await pumpApp(
+        tester,
+        overrides: [
+          ...push.profile.overrides,
+          pushPlatformProvider.overrideWithValue(
+            PushPlatform(
+              distributor: own.distributor,
+              notifications: own.notifications,
+            ),
+          ),
+        ],
+      );
+      await tester.tap(find.text('پروفایل'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        instant,
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      expect(instantValue(tester), isTrue);
+      expect(own.service.running, isTrue);
     });
 
     testWidgets('coming back to the app looks for messages', (tester) async {

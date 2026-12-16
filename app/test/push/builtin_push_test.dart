@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:dongino/api/api_models.dart';
 import 'package:dongino/auth/session_store.dart';
+import 'package:dongino/push/builtin_distributor.dart';
 import 'package:dongino/push/builtin_job.dart';
 import 'package:dongino/push/builtin_poller.dart';
 import 'package:dongino/push/builtin_store.dart';
@@ -33,6 +34,11 @@ class _Listener implements PushDistributorListener {
 
   @override
   void onUnregistered() => unregistered++;
+}
+
+class _UndeletableStore extends MemoryKeyValueStore {
+  @override
+  Future<void> delete(String key) async => throw Exception('locked');
 }
 
 Future<(BuiltInFakes, BuiltInSubscription, _Listener)> _registered() async {
@@ -169,6 +175,119 @@ void main() {
       expect(fakes.storage.data, isEmpty);
       expect(fakes.fetched, isEmpty);
       expect(fakes.scheduler.scheduled, isFalse);
+    });
+  });
+
+  group('instant', () {
+    Future<(BuiltInFakes, _Listener)> switchedOn() async {
+      final (fakes, _, listener) = await _registered();
+      await fakes.distributor.setInstant(true);
+      fakes.service.calls.clear();
+      return (fakes, listener);
+    }
+
+    test('off until asked for', () async {
+      final (fakes, _, _) = await _registered();
+      await fakes.distributor.resume();
+      expect(await fakes.distributor.instant(), isFalse);
+      expect(fakes.service.calls, isNot(contains('start')));
+    });
+
+    test('switching on stores the flag and starts the service', () async {
+      final (fakes, _, _) = await _registered();
+      await fakes.distributor.setInstant(true);
+      expect(await fakes.store.readInstant(), isTrue);
+      expect(await fakes.distributor.instant(), isTrue);
+      expect(fakes.service.calls, ['start']);
+      // The periodic job stays as the fallback.
+      expect(fakes.scheduler.scheduled, isTrue);
+    });
+
+    test('switching off stops it and keeps the subscription', () async {
+      final (fakes, _) = await switchedOn();
+      await fakes.distributor.setInstant(false);
+      expect(await fakes.distributor.instant(), isFalse);
+      expect(fakes.service.calls, ['stop']);
+      expect(await fakes.store.read(), isNotNull);
+      expect(fakes.scheduler.scheduled, isTrue);
+    });
+
+    test('not without a subscription', () async {
+      final fakes = BuiltInFakes();
+      await fakes.distributor.setInstant(true);
+      expect(fakes.storage.data, isEmpty);
+      expect(fakes.service.calls, isEmpty);
+    });
+
+    test('started again on register and on resume', () async {
+      final (fakes, _) = await switchedOn();
+      await fakes.distributor.register();
+      expect(fakes.service.calls, ['start']);
+      await fakes.distributor.resume();
+      expect(fakes.service.calls, ['start', 'start']);
+    });
+
+    test('restarted for a new topic', () async {
+      final (fakes, _) = await switchedOn();
+      fakes.distributor.appServer = 'https://other.example.org';
+      await fakes.distributor.register();
+      expect(fakes.service.calls, ['stop', 'start']);
+    });
+
+    test('stopped when the server names no own server any more', () async {
+      final (fakes, listener) = await switchedOn();
+      fakes.distributor.appServer = null;
+      await fakes.distributor.register();
+      expect(listener.unregistered, 1);
+      expect(fakes.service.calls, ['stop']);
+      expect(fakes.storage.data, isEmpty);
+    });
+
+    test('stopped by unregister', () async {
+      final (fakes, _) = await switchedOn();
+      await fakes.distributor.unregister();
+      expect(fakes.service.calls, ['stop']);
+      expect(fakes.storage.data, isEmpty);
+    });
+
+    test('stopped when another distributor is used', () async {
+      final (fakes, _) = await switchedOn();
+      await fakes.distributor.use('io.heckel.ntfy');
+      expect(fakes.service.calls, ['stop']);
+      expect(fakes.storage.data, isEmpty);
+    });
+
+    test('stopped also when the storage cannot be wiped', () async {
+      final service = FakeInstantService();
+      final distributor = CombinedDistributor(
+        apps: FakeDistributor(),
+        store: BuiltInPushStore(_UndeletableStore()),
+        poller: BuiltInFakes().poller,
+        scheduler: FakeScheduler(),
+        service: service,
+      );
+      await expectLater(distributor.unregister(), throwsException);
+      expect(service.calls, ['stop']);
+    });
+
+    test('a resume under way does not start it after an unregister', () async {
+      final (fakes, _) = await switchedOn();
+      final resumed = fakes.distributor.resume();
+      final gone = fakes.distributor.unregister();
+      await Future.wait([resumed, gone]);
+      expect(fakes.service.running, isFalse);
+    });
+
+    test('the flag goes with a wipe and with the session', () async {
+      final storage = MemoryKeyValueStore();
+      final store = BuiltInPushStore(storage);
+      await store.writeInstant(true);
+      expect(storage.data.keys, [BuiltInPushStore.instantKey]);
+      await store.wipe();
+      expect(storage.data, isEmpty);
+      await store.writeInstant(true);
+      await SessionStore(storage).clearSession();
+      expect(storage.data, isEmpty);
     });
   });
 

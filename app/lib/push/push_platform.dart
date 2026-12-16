@@ -60,6 +60,12 @@ abstract interface class BuiltInReceiver {
 
   /// Looks for new messages now, if the built-in receiver is in use.
   Future<void> resume();
+
+  /// Whether the built-in receiver keeps a connection open.
+  Future<bool> instant();
+
+  /// Switches that connection; on only while the built-in receiver is in use.
+  Future<void> setInstant(bool on);
 }
 
 /// Local notifications.

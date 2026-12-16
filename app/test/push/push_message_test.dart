@@ -144,10 +144,13 @@ void main() {
       }
     }
 
-    // The two ways into the app without a screen: a distributor's push and
-    // the periodic job of the built-in receiver.
+    // The ways into the app without a screen: a distributor's push, the
+    // periodic job of the built-in receiver and the service of its instant
+    // mode with its listener.
     visit(Directory.current.uri.resolve('lib/push/push_background.dart'));
     visit(Directory.current.uri.resolve('lib/push/builtin_job.dart'));
+    visit(Directory.current.uri.resolve('lib/push/instant_main.dart'));
+    visit(Directory.current.uri.resolve('lib/push/instant_listener.dart'));
     expect(seen.any((p) => p.endsWith('/builtin_poller.dart')), isTrue);
     expect(
       seen.where((p) => p.contains('/lib/api/') || p.contains('/lib/auth/')),
