@@ -5,10 +5,14 @@ import 'package:dongino/api/api_error.dart';
 import 'package:dongino/api/group_models.dart';
 import 'package:dongino/auth/auth_providers.dart';
 import 'package:dongino/auth/session_store.dart';
+import 'package:dongino/features/chat/event_chat_screen.dart';
+import 'package:dongino/features/events/event_files_screen.dart';
 import 'package:dongino/features/profile/notification_section.dart';
 import 'package:dongino/groups/group_providers.dart';
+import 'package:dongino/push/push_message.dart';
 import 'package:dongino/push/push_platform.dart';
 import 'package:dongino/push/push_registration.dart';
+import 'package:dongino/router/app_router.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -458,6 +462,61 @@ void main() {
       expect(tab(tester), 0);
       expect(containerOf(tester).read(currentGroupProvider)!.id, mine);
     });
+
+    const event = '5c1d2e3f-1111-4222-8333-444455556666';
+
+    testWidgets('a chat message opens the chat of its event', (tester) async {
+      final push = PushFakes();
+      await pump(tester, push);
+      push.notifications.onTap!(payload('chat_message', second));
+      // The chat may show a spinner: it never settles.
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+      final chat = tester.widget<EventChatScreen>(find.byType(EventChatScreen));
+      expect(chat.eventId, event);
+      expect(containerOf(tester).read(currentGroupProvider)!.id, second);
+      expect(push.notifications.cancelled, [PushCategory.messages]);
+      // The fake server knows no such event: the usual handling, no crash.
+      expect(tester.takeException(), isNull);
+      containerOf(tester).read(appRouterProvider).pop();
+      await tester.pumpAndSettle();
+      expect(tab(tester), 0);
+    });
+
+    testWidgets('shared files open the gallery of their event', (tester) async {
+      final push = PushFakes();
+      await pump(tester, push);
+      push.notifications.onTap!(payload('event_files', second));
+      await tester.pumpAndSettle();
+      final gallery = tester.widget<EventFilesScreen>(
+        find.byType(EventFilesScreen),
+      );
+      expect(gallery.eventId, event);
+      expect(gallery.groupId, second);
+      expect(push.notifications.cancelled, [PushCategory.files]);
+      expect(tester.takeException(), isNull);
+      containerOf(tester).read(appRouterProvider).pop();
+      await tester.pumpAndSettle();
+      expect(tab(tester), 0);
+    });
+
+    for (final kind in ['chat_message', 'event_files']) {
+      testWidgets('$kind of an unknown group shows the events', (tester) async {
+        final push = PushFakes();
+        await pump(tester, push);
+        await tester.tap(find.text('پروفایل'));
+        await tester.pumpAndSettle();
+        push.notifications.onTap!(
+          payload(kind, '9c9a6a3e-6b0e-4a39-9f0d-0f3f6a1c2d99'),
+        );
+        await tester.pumpAndSettle();
+        expect(tab(tester), 0);
+        expect(find.byType(EventChatScreen), findsNothing);
+        expect(find.byType(EventFilesScreen), findsNothing);
+        expect(push.notifications.cancelled, isEmpty);
+      });
+    }
 
     testWidgets('signed out: the login screen, no crash', (tester) async {
       final push = PushFakes()

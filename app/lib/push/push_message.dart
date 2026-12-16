@@ -5,17 +5,35 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
+/// What the user sees as one kind of notification: at most one of each shows.
+enum PushCategory { updates, messages, files }
+
 enum PushKind {
   eventFinalized('event_finalized'),
   transferPending('transfer_pending'),
   transferConfirmed('transfer_confirmed'),
-  transferRejected('transfer_rejected');
+  transferRejected('transfer_rejected'),
+  chatMessage('chat_message'),
+  eventFiles('event_files');
 
   const PushKind(this.wire);
 
   final String wire;
 
-  bool get isTransfer => this != eventFinalized;
+  bool get isTransfer => const {
+    transferPending,
+    transferConfirmed,
+    transferRejected,
+  }.contains(this);
+
+  PushCategory get category => switch (this) {
+    chatMessage => PushCategory.messages,
+    eventFiles => PushCategory.files,
+    eventFinalized ||
+    transferPending ||
+    transferConfirmed ||
+    transferRejected => PushCategory.updates,
+  };
 }
 
 /// A validated `{"v": 1, "kind": ..., "group_id": ..., "id": ...}`.

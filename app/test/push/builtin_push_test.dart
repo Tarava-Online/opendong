@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -205,6 +206,66 @@ void main() {
         PushNotice.fromPayload(fakes.notifications.shown.single)!.kind,
         PushKind.transferPending,
       );
+    });
+
+    test('the newest of each category', () async {
+      final (fakes, subscription, _) = await _registered();
+      var n = 0;
+      Future<void> add(String kind, String id) async {
+        final text = noticePayload
+            .replaceAll('event_finalized', kind)
+            .replaceAll('22222222-2222-2222-2222-222222222222', id);
+        fakes.lines.add(
+          ntfyLine(subscription, 'm${n++}', await encryptFor(subscription, text)),
+        );
+      }
+
+      const older = '33333333-3333-3333-3333-333333333333';
+      const newer = '44444444-4444-4444-4444-444444444444';
+      await add('chat_message', older);
+      await add('event_files', older);
+      await add('event_finalized', older);
+      await add('transfer_confirmed', newer);
+      await add('chat_message', newer);
+      await fakes.poller.poll();
+
+      expect(
+        {
+          for (final payload in fakes.notifications.shown)
+            PushNotice.fromPayload(payload)!.kind:
+                PushNotice.fromPayload(payload)!.id,
+        },
+        {
+          PushKind.chatMessage: newer,
+          PushKind.eventFiles: older,
+          PushKind.transferConfirmed: newer,
+        },
+      );
+      expect(fakes.notifications.shown, hasLength(3));
+    });
+
+    test('a call during a run makes one more run after it', () async {
+      final (fakes, subscription, _) = await _registered();
+      final body = await encryptFor(subscription, noticePayload);
+      final fetching = Completer<void>();
+      final release = Completer<void>();
+      fakes.duringFetch = () async {
+        if (fakes.fetched.length > 1) {
+          // Only the second run finds the message.
+          fakes.lines.add(ntfyLine(subscription, 'late', body));
+          return;
+        }
+        fetching.complete();
+        await release.future;
+      };
+      final first = fakes.poller.poll();
+      await fetching.future;
+      final second = fakes.poller.poll();
+      final third = fakes.poller.poll();
+      release.complete();
+      await Future.wait([first, second, third]);
+      expect(fakes.fetched, hasLength(2));
+      expect(fakes.notifications.shown, hasLength(1));
     });
 
     test('invalid and undecryptable messages are ignored', () async {

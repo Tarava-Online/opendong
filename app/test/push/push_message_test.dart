@@ -98,6 +98,27 @@ void main() {
     });
   });
 
+  test('every kind has its category; only three are transfers', () {
+    expect(
+      {for (final kind in PushKind.values) kind.wire: kind.category},
+      {
+        'event_finalized': PushCategory.updates,
+        'transfer_pending': PushCategory.updates,
+        'transfer_confirmed': PushCategory.updates,
+        'transfer_rejected': PushCategory.updates,
+        'chat_message': PushCategory.messages,
+        'event_files': PushCategory.files,
+      },
+    );
+    expect(
+      [
+        for (final kind in PushKind.values)
+          if (kind.isTransfer) kind.wire,
+      ],
+      ['transfer_pending', 'transfer_confirmed', 'transfer_rejected'],
+    );
+  });
+
   // ADR-0008: receiving a push makes no authenticated request and does not
   // touch the tokens.
   test('the receiving code cannot reach the API client or the session', () {
