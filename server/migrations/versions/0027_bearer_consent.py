@@ -197,8 +197,12 @@ BEGIN
       END IF;
       RETURN NULL;
     END IF;
-    -- The session user: this function runs as the owner, the question is who connected.
-    IF session_user = 'opendong_app'
+    -- A write of the application is known by the user its transaction is bound to, whatever
+    -- role connected: the API may log in as another role and SET ROLE opendong_app.
+    -- current_user cannot tell, this function runs as the owner; and pg_has_role() is true for
+    -- every superuser and for any member that is not acting as the application. The login
+    -- role itself stays in, so that the application without a bound user is refused too.
+    IF (public.app_current_user_id() IS NOT NULL OR session_user = 'opendong_app')
         AND NEW.guardian_person_id IS DISTINCT FROM public.app_current_person_id() THEN
       {_raise_guardian()}
     END IF;
@@ -216,8 +220,13 @@ BEGIN
   IF NOT (v_bearer_changed OR v_guardian_changed OR v_left) THEN
     RETURN NULL;
   END IF;
-  -- The service holds it already. A writer that does not waits for the others here.
-  PERFORM 1 FROM public.groups g WHERE g.id = NEW.group_id FOR NO KEY UPDATE;
+  -- The service holds it already. A writer that does not waits for the others here before a
+  -- consent is read. A plain departure only ends and closes rows and takes no lock: the guard
+  -- of 0013 locks the group for it at commit, and locking here would block that writer while
+  -- its statement runs.
+  IF v_bearer_changed OR v_guardian_changed THEN
+    PERFORM 1 FROM public.groups g WHERE g.id = NEW.group_id FOR NO KEY UPDATE;
+  END IF;
 
   IF NEW.kind = 'member' THEN
     IF v_bearer_changed AND NEW.bearer_person_id <> NEW.id AND NOT EXISTS (

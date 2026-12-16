@@ -991,7 +991,8 @@ paths:
         member or by the previous bearer (on a reset they come back to the member), and clears
         the bearer overrides of draft and scheduled events that name the previous bearer for
         those people. Dependents of another guardian do not move. A bearer who leaves the
-        group is replaced as `POST /leave` describes.
+        group is replaced as `POST /leave` describes. Any change of a member's bearer, whoever
+        makes it, also cancels that member's own pending bearer request, without a notice.
 
         `bearer_person_id` must be an active member of the group who bears their own
         share; a person who bears other members cannot get another bearer (409

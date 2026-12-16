@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
+from app.db import make_engine
 from tests.conftest import DbEnv, admin_query
 from tests.events_helpers import FixedClock, World, make_world
 from tests.expenses_helpers import Sm, as_replica, constraint, tenant
@@ -223,6 +224,34 @@ async def test_the_application_inserts_a_dependent_only_under_the_caller(db: Db)
     await db.refused("alice", insert, GUARDIAN, g=g, b=carol, p=carol)
     await db.refused("bob", insert, BEARER, g=g, b=carol, p=bob)
     await db.run("bob", insert, g=g, b=bob, p=bob)
+
+
+async def test_another_login_role_acting_as_the_application_is_held_to_it(db: Db) -> None:
+    """The API may connect as another role and ``SET ROLE opendong_app``: ``session_user`` is then
+    that role (here the superuser of the tests)."""
+    insert = text(
+        "INSERT INTO group_people (group_id, kind, display_name, weight_permille, "
+        "bearer_person_id, guardian_person_id) VALUES (:g, 'dependent', 'x', 500, :p, :p)"
+    )
+    bind = text("SELECT set_config('app.user_id', :u, true), set_config('app.group_id', :g, true)")
+    group = db.world.group["id"]
+    engine = make_engine(db.env.admin_url, pooled=False)
+
+    async def insert_as_alice(guardian: str) -> None:
+        async with engine.begin() as conn:
+            await conn.execute(text("SET LOCAL ROLE opendong_app"))
+            roles = (await conn.execute(text("SELECT session_user, current_user"))).one()
+            assert roles[0] != "opendong_app" and roles[1] == "opendong_app"
+            await conn.execute(bind, {"u": db.world.alice.id, "g": group})
+            await conn.execute(insert, {"g": group, "p": db.pid[guardian]})
+
+    try:
+        with pytest.raises(DBAPIError) as caught:
+            await insert_as_alice("carol")
+        assert constraint(caught) == GUARDIAN, str(caught.value)
+        await insert_as_alice("alice")
+    finally:
+        await engine.dispose()
 
 
 async def test_the_application_inserts_no_member_with_a_payer(db: Db) -> None:

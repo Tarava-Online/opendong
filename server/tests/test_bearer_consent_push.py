@@ -133,6 +133,25 @@ async def test_a_dependent_without_another_payer_tells_nobody(db_env: DbEnv, wor
     assert await _take(db_env, world) == []
 
 
+async def test_a_dependent_waiting_under_a_paid_admin_tells_the_admins_payer(
+    db_env: DbEnv, world: World
+) -> None:
+    own = await _ask(world, world.alice, "alice", "dan")
+    assert (await world.dan.accept(world.group, own)).status_code == 204
+    await clear_outbox(db_env)
+    kid = await world.alice.dependent(world.group, "Theirs", guardian_person_id=world.pid["bob"])
+    assert (kid["guardian_person_id"], kid["bearer_person_id"]) == (
+        world.pid["alice"],
+        world.pid["dan"],
+    )
+    assert await _take(db_env, world) == sorted(
+        [
+            ("bob", "bearer_request", kid["bearer_request"]["id"]),
+            ("dan", "bearer_added", kid["id"]),
+        ]
+    )
+
+
 async def test_a_handover_into_a_paid_household_tells_the_payer(
     db_env: DbEnv, world: World
 ) -> None:
