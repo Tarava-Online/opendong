@@ -232,7 +232,7 @@ final chatControllerProvider = Provider.autoDispose
         unawaited(
           flushed.whenComplete(() {
             try {
-              if (container.exists(chatUnreadProvider)) {
+              if (container.read(chatUnreadProvider.exists)) {
                 unawaited(container.read(chatUnreadProvider.notifier).refresh());
               }
             } on StateError {

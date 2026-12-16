@@ -90,7 +90,7 @@ void main() {
       }
       if (r.path.endsWith('/dong')) return jsonBody(200, eventDongJson());
       if (r.path == _base) {
-        return jsonBody(200, [eventSummaryJson(recentFiles: times)]);
+        return jsonBody(200, [eventSummaryJson(status: 'finalized', recentFiles: times)]);
       }
       if (r.path == '$_base/e1/files') {
         return jsonBody(
@@ -101,7 +101,7 @@ void main() {
         );
       }
       if (r.path == '$_base/e1') {
-        return jsonBody(200, eventJson(recentFiles: times));
+        return jsonBody(200, eventJson(status: 'finalized', recentFiles: times));
       }
       return null;
     });
