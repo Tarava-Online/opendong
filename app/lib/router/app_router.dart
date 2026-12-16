@@ -13,6 +13,7 @@ import '../features/chat/event_chat_screen.dart';
 import '../features/events/event_form_screen.dart';
 import '../features/events/event_hub_screen.dart';
 import '../features/events/events_screen.dart';
+import '../features/fal/fal_screen.dart';
 import '../features/groups/create_group.dart';
 import '../features/groups/gift_screen.dart';
 import '../features/groups/group_screen.dart';
@@ -53,6 +54,7 @@ abstract final class AppRoutes {
   static const group = '/group';
   static const groupInvites = '/group/invites';
   static const groupGift = '/group/gift';
+  static const groupFal = '/group/fal';
   static const groupNew = '/groups/new';
   static const groupJoin = '/groups/join';
   static const pendingInvites = '/groups/invites';
@@ -168,6 +170,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: AppRoutes.groupGift,
         redirect: needsGroup,
         builder: (context, state) => const GiftScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.groupFal,
+        redirect: needsGroup,
+        builder: (context, state) => const FalScreen(),
       ),
       // `new` before the id pattern, which would match it too.
       GoRoute(
