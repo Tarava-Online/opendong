@@ -16,6 +16,9 @@ _EVENT_FINALIZED = text("SELECT push_enqueue_event_finalized(:id)")
 _TRANSFER = text("SELECT push_enqueue_transfer(:id)")
 _CHAT_MESSAGE = text("SELECT push_enqueue_chat_message(:id)")
 _EVENT_FILE = text("SELECT push_enqueue_event_file(:id)")
+_BEARER_REQUEST = text("SELECT push_enqueue_bearer_request(:id)")
+_BEARER_ENDED = text("SELECT push_enqueue_bearer_ended(:id)")
+_BEARER_ADDED = text("SELECT push_enqueue_bearer_added(:id)")
 
 
 class PushNotices:
@@ -38,6 +41,18 @@ class PushNotices:
     async def event_file(self, s: AsyncSession, file_id: uuid.UUID) -> None:
         """For a shared file that was just stored."""
         await self._queue(s, _EVENT_FILE, file_id)
+
+    async def bearer_request(self, s: AsyncSession, request_id: uuid.UUID) -> None:
+        """For a bearer request that was just made or accepted."""
+        await self._queue(s, _BEARER_REQUEST, request_id)
+
+    async def bearer_ended(self, s: AsyncSession, person_id: uuid.UUID) -> None:
+        """For a person after a change that may have ended a household of theirs."""
+        await self._queue(s, _BEARER_ENDED, person_id)
+
+    async def bearer_added(self, s: AsyncSession, dependent_id: uuid.UUID) -> None:
+        """For a dependent that was just created or handed over."""
+        await self._queue(s, _BEARER_ADDED, dependent_id)
 
     async def _queue(self, s: AsyncSession, query: TextClause, object_id: uuid.UUID) -> None:
         if not self.enabled:

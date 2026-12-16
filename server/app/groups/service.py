@@ -43,6 +43,7 @@ from app.groups.schemas import (
     PersonUpdateIn,
 )
 from app.groups.validation import clean_group_name
+from app.push.notices import PushNotices
 
 logger = logging.getLogger("opendong.groups")
 
@@ -77,6 +78,7 @@ _SAME_REQUEST = text(
 )
 _REQUEST = text("SELECT outcome, request_id FROM bearer_request_create(:k, :p, :t)")
 _WITHDRAW = text("SELECT bearer_withdraw(:p)")
+_ANSWERED = text("SELECT kind, person_id FROM bearer_consents WHERE id = :i")
 _ANSWERS = {
     "accept": text("SELECT bearer_request_accept(:i)"),
     "decline": text("SELECT bearer_request_decline(:i)"),
@@ -202,9 +204,12 @@ def _comes_along(roster: Roster, request: Any) -> list[uuid.UUID]:
 
 
 class GroupService:
-    def __init__(self, auth: AuthService, codes: InviteCodes) -> None:
+    def __init__(
+        self, auth: AuthService, codes: InviteCodes, notices: PushNotices | None = None
+    ) -> None:
         self.auth = auth
         self.codes = codes
+        self.notices = notices or PushNotices()
 
     # ------------------------------------------------------------------ helpers
     async def membership(self, ctx: AuthContext, group_id: uuid.UUID) -> Membership:
@@ -353,7 +358,7 @@ class GroupService:
     async def _leave(self, s: AsyncSession, roster: Roster) -> None:
         if roster.is_last_admin(roster.me) and len(roster.members()) > 1:
             raise ApiError(409, "last_admin")
-        await remove_member(s, roster, roster.me)
+        await remove_member(s, roster, roster.me, self.notices)
 
     # ------------------------------------------------------------------ people
     async def list_people(self, member: Membership) -> list[dict[str, Any]]:
@@ -399,6 +404,8 @@ class GroupService:
             )
             if owner.id != guardian.id:
                 await self._ask(s, member, "guardian", person_id, guardian.id)
+            else:
+                await self.notices.bearer_added(s, person_id)
             return await self._one_person(s, member, person_id)
 
     async def _ask(
@@ -408,9 +415,9 @@ class GroupService:
         kind: str,
         person_id: uuid.UUID,
         to_person_id: uuid.UUID,
-    ) -> uuid.UUID | None:
-        """Ask ``to_person_id`` for their consent, in the open transaction. ``None`` when nothing
-        new was asked: the same request is pending, or what it asks for already holds."""
+    ) -> None:
+        """Ask ``to_person_id`` for their consent, in the open transaction. Nothing new is
+        asked when the same request is pending or when what it asks for already holds."""
         params = {"k": kind, "p": person_id, "t": to_person_id}
         if not (await s.execute(_SAME_REQUEST, params)).scalar_one():
             await self.auth.limiter.hit(
@@ -418,10 +425,9 @@ class GroupService:
             )
         row = (await s.execute(_REQUEST, params)).one()
         if row.outcome == "created":
-            return row.request_id
-        if row.outcome in ("exists", "holds"):
-            return None
-        raise _request_error(row.outcome)
+            await self.notices.bearer_request(s, row.request_id)
+        elif row.outcome not in ("exists", "holds"):
+            raise _request_error(row.outcome)
 
     async def update_person(
         self, member: Membership, person_id: uuid.UUID, body: PersonUpdateIn
@@ -503,6 +509,7 @@ class GroupService:
                 outcome = (await s.execute(_WITHDRAW, {"p": target.id})).scalar_one()
                 if outcome not in ("withdrawn", "unchanged"):
                     raise _request_error(outcome)
+                await self.notices.bearer_ended(s, target.id)
             if ask is not None:
                 await self._ask(s, member, ask[0], target.id, ask[1])
             if body.role == "member" and target.role == "admin":
@@ -535,7 +542,7 @@ class GroupService:
                 if target.id == roster.me.id:
                     await self._leave(s, roster)  # the same rules as POST /leave
                 else:
-                    await remove_member(s, roster, target)
+                    await remove_member(s, roster, target, self.notices)
                 return
             if not roster.is_admin and target.guardian_person_id != roster.me.id:
                 raise not_admin()
@@ -566,6 +573,13 @@ class GroupService:
     ) -> None:
         async with tenant_session(member.user_id, member.group_id, sessionmaker=self.auth.sm) as s:
             outcome = (await s.execute(_ANSWERS[action], {"i": request_id})).scalar_one()
+            if outcome == "accepted":
+                row = (await s.execute(_ANSWERED, {"i": request_id})).one()
+                await self.notices.bearer_request(s, request_id)
+                if row.kind == "guardian":
+                    await self.notices.bearer_added(s, row.person_id)
+                else:
+                    await self.notices.bearer_ended(s, row.person_id)
         # Raised after the commit: a request that can no longer be accepted stays closed.
         if outcome not in ("accepted", "declined", "cancelled"):
             raise _request_error(outcome)

@@ -25,6 +25,7 @@ from app.me.balance import BalanceGuard
 from app.me.images import ImageDecoder, process_avatar
 from app.me.schemas import AccountDeleteIn, MeUpdateIn
 from app.me.validation import clean_iban, clean_payment_card
+from app.push.notices import PushNotices
 from app.storage import ObjectStore
 from app.storage.outbox import ObjectDeleteQueue, enqueue, own_key
 from app.storage.upload import stored_object
@@ -49,8 +50,10 @@ class ProfileService:
         guard: BalanceGuard,
         deletes: ObjectDeleteQueue,
         decoder: ImageDecoder,
+        notices: PushNotices | None = None,
     ) -> None:
         self.auth = auth
+        self.notices = notices or PushNotices()
         self.store = store
         self.deletes = deletes
         self.guard = guard
@@ -189,7 +192,7 @@ class ProfileService:
             if row is None:
                 raise unauthenticated()
             # Under the user row lock, in the same transaction (ADR-0004).
-            is_open = await leave_all_groups(s, ctx.user_id, self.guard.is_open)
+            is_open = await leave_all_groups(s, ctx.user_id, self.guard.is_open, self.notices)
             # Raised only now: the payer rules of ADR-0006, which refuse while leaving, come
             # first and cannot be confirmed away. The refusal rolls everything back.
             if is_open and not body.confirm_balance:
