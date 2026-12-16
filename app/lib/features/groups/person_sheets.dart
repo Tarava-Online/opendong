@@ -238,18 +238,11 @@ class _EditPersonSheetState extends ConsumerState<EditPersonSheet>
     guardianPersonId: _guardian,
   );
 
-  /// A new guardian takes the share over, as the server does; when they do not
-  /// pay their own, their bearer does.
+  /// A hand-over takes the new guardian's payer on accept, so no payer is
+  /// chosen or sent with it; undoing it starts from the stored one again.
   void _setGuardian(String id) => setState(() {
     _guardian = id;
-    if (!_guardianChanged) {
-      _bearer = widget.person.bearerPersonId;
-      return;
-    }
-    final options = _bearers;
-    _bearer = options.any((p) => p.id == id) || options.isEmpty
-        ? id
-        : options.first.id;
+    _bearer = widget.person.bearerPersonId;
   });
 
   Map<String, Object> _changes() {
@@ -262,8 +255,8 @@ class _EditPersonSheetState extends ConsumerState<EditPersonSheet>
       if (may.weight && _weight != person.weightPermille)
         'weight_permille': _weight!,
       // Only a real change: an admin may not repeat another member's bearer.
-      // Without one, a new guardian's payer takes over on the server.
-      if (may.bearer && _bearer != person.bearerPersonId)
+      // Never with a hand-over: the new guardian's payer applies on accept.
+      if (may.bearer && !_guardianChanged && _bearer != person.bearerPersonId)
         'bearer_person_id': _bearer,
       if (may.role && role != person.role) 'role': role.name,
       if (_guardianChanged) 'guardian_person_id': _guardian!,
@@ -375,19 +368,15 @@ class _EditPersonSheetState extends ConsumerState<EditPersonSheet>
             initialValue: person.weightPermille,
             onChanged: (value) => _weight = value,
           ),
-        if (may.bearer) ...[
-          // A new guardian brings other options: start the field afresh.
-          KeyedSubtree(
-            key: ValueKey(_guardian),
-            child: _picker(
-              key: const Key('bearer-picker'),
-              label: l10n.bearerLabel,
-              value: _bearer,
-              options: _bearers,
-              text: (p) =>
-                  p.id == person.id ? l10n.bearerSelf : personName(l10n, p),
-              onChanged: (id) => setState(() => _bearer = id),
-            ),
+        if (may.bearer && !_guardianChanged) ...[
+          _picker(
+            key: const Key('bearer-picker'),
+            label: l10n.bearerLabel,
+            value: _bearer,
+            options: _bearers,
+            text: (p) =>
+                p.id == person.id ? l10n.bearerSelf : personName(l10n, p),
+            onChanged: (id) => setState(() => _bearer = id),
           ),
           if (bearsMembers(person, widget.people)) Text(l10n.bearerLocked),
           if (person.isMember &&

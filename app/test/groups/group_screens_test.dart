@@ -728,10 +728,7 @@ void main() {
       await _pick(tester, 'guardian-picker', 'رضا');
       expect(find.text('تا رضا نپذیرد، سرپرست عوض نمی‌شود.'), findsOneWidget);
       await tapVisible(tester, find.text('ذخیره'));
-      expect(
-        fakes.writes.single.body,
-        containsPair('guardian_person_id', 'p2'),
-      );
+      expect(fakes.writes.single.body, {'guardian_person_id': 'p2'});
       expect(find.text('درخواست فرستاده شد؛ منتظر پاسخ رضا'), findsOneWidget);
     });
 
@@ -848,26 +845,25 @@ void main() {
         expect(_offered(tester, 'guardian-picker'), offered);
 
         await _pick(tester, 'guardian-picker', 'سارا');
+        expect(find.byKey(const Key('bearer-picker')), findsNothing);
         await tapVisible(tester, find.text('ذخیره'));
-        // Sara is borne by Ali.
-        expect(fakes.writes.single.body, {
-          if (admin) 'bearer_person_id': 'p1',
-          'guardian_person_id': 'p3',
-        });
+        // Sara's payer takes over on accept: none is sent.
+        expect(fakes.writes.single.body, {'guardian_person_id': 'p3'});
       });
     }
 
+    // No payer is offered or sent with a hand-over.
     for (final (title, guardians, offered, sent) in [
       (
-        'sends the new guardian as bearer',
+        'to a member who pays for themself sends no bearer',
         ['رضا'],
-        'p2',
-        {'bearer_person_id': 'p2', 'guardian_person_id': 'p2'},
+        null,
+        {'guardian_person_id': 'p2'},
       ),
       (
-        'keeps an unchanged bearer to itself',
+        'to a member with the same payer sends no bearer',
         ['سارا'],
-        'p1',
+        null,
         {'guardian_person_id': 'p3'},
       ),
       ('undone sends nothing', ['رضا', 'علی'], 'p1', null),
@@ -887,7 +883,11 @@ void main() {
         for (final guardian in guardians) {
           await _pick(tester, 'guardian-picker', guardian);
         }
-        expect(_offered(tester), [offered]);
+        if (offered == null) {
+          expect(find.byKey(const Key('bearer-picker')), findsNothing);
+        } else {
+          expect(_offered(tester), [offered]);
+        }
         await tapVisible(tester, find.text('ذخیره'));
 
         expect([for (final w in fakes.writes) w.body], [?sent]);
