@@ -106,6 +106,18 @@ android {
     }
 }
 
+// Release APKs are downloaded from the website as one file, so keep that file small:
+// - native libraries are compressed (Android unpacks them at install time);
+// - x86_64 is left out, since phones are ARM. Debug builds keep it for emulators.
+// Excluded here, not with abiFilters: the Flutter plugin puts all its ABIs in
+// defaultConfig, and a build type can only add to that list.
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        variant.packaging.jniLibs.useLegacyPackaging.set(true)
+        variant.packaging.jniLibs.excludes.add("lib/x86_64/**")
+    }
+}
+
 flutter {
     source = "../.."
 }
