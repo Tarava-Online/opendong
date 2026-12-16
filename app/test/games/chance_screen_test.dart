@@ -181,7 +181,22 @@ void main() {
     );
     await tester.pump(const Duration(seconds: 2));
     expect(textOf(tester, const Key('ch-face')), '۳');
-    expect(textOf(tester, const Key('ch-sips')), contains('جرعه'));
+    expect(textOf(tester, const Key('ch-sips')), '۳ جرعه');
+    expect(find.byKey(const Key('ch-young-note')), findsNothing);
+  });
+
+  testWidgets('shown dice: a child gets sips of juice or soda', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      _room(_view('shown', mode: 'dice', picked: 'p3', face: 2, sips: 2)),
+    );
+    await tester.pump(const Duration(seconds: 2));
+    expect(
+      textOf(tester, const Key('ch-sips')),
+      '۲ جرعه آب‌میوه یا نوشابه',
+    );
   });
 
   testWidgets('shown dice: faces 5 and 6 have their own texts', (
@@ -193,12 +208,14 @@ void main() {
     );
     await tester.pump(const Duration(seconds: 2));
     expect(textOf(tester, const Key('ch-sips')), contains('انتخاب'));
+    expect(find.byKey(const Key('ch-young-note')), findsOneWidget);
     await _pump(
       tester,
       _room(_view('shown', mode: 'dice', picked: 'p2', face: 6)),
     );
     await tester.pump(const Duration(seconds: 2));
     expect(textOf(tester, const Key('ch-sips')), contains('همه'));
+    expect(find.byKey(const Key('ch-young-note')), findsOneWidget);
   });
 
   testWidgets('shown qahvechi: the others rate, the picked one does not', (

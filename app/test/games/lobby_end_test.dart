@@ -144,10 +144,20 @@ void main() {
     expect(textOf(tester, const Key('band-hint-p4')), contains('دو برابر'));
   });
 
-  testWidgets('bands: a refused raise says that only the guardian can do it', (
+  testWidgets('bands: the host cannot change the level of a child', (
     tester,
   ) async {
     final rig = await _pumpLobby(tester, _lobby(mine: ['p1']));
+    for (final band in Bands.choices) {
+      await tapKey(tester, Key('band-p4-$band'));
+    }
+    expect(rig.repo.calls, isEmpty);
+  });
+
+  testWidgets('bands: a refused change says that it is for the guardian', (
+    tester,
+  ) async {
+    final rig = await _pumpLobby(tester, _lobby(mine: ['p1', 'p4']));
     rig.repo.patchFailure = const GamesException(
       GamesErrors.notAllowed,
       statusCode: 403,
@@ -155,7 +165,7 @@ void main() {
     await tapKey(tester, const Key('band-p4-teen'));
     await tester.pump();
     expect(rig.repo.calls, ['patch p4 {band: teen}']);
-    expect(find.textContaining('گوشی سرپرستش'), findsOneWidget);
+    expect(find.textContaining('فقط سرپرستش'), findsOneWidget);
   });
 
   testWidgets('nokhodi: the switch is sent', (tester) async {

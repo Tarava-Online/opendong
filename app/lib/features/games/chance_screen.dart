@@ -148,12 +148,25 @@ class ChanceScreen extends StatelessWidget {
           switch (view.face) {
             5 => l10n.gamesChChoose,
             6 => l10n.gamesChEveryone,
-            _ => view.sips == null ? '' : l10n.gamesChSips(view.sips!),
+            _ when view.sips == null => '',
+            _ when picked != null && !picked.isAdult => l10n.gamesChSipsYoung(
+              view.sips!,
+            ),
+            _ => l10n.gamesChSips(view.sips!),
           },
           key: const Key('ch-sips'),
           textAlign: TextAlign.center,
           style: AppTypography.titleMd,
         ),
+        // Faces 5 and 6 can reach anybody, so the room is told once for all.
+        if ((view.face == 5 || view.face == 6) &&
+            room.players.any((p) => !p.left && !p.isAdult))
+          Text(
+            l10n.gamesChYoungNote,
+            key: const Key('ch-young-note'),
+            textAlign: TextAlign.center,
+            style: AppTypography.bodyMd,
+          ),
       ],
       ChanceView.wheel => [headline(l10n.gamesChWheelFor(name))],
       _ => [headline(name)],

@@ -57,11 +57,11 @@ class _LobbyViewState extends ConsumerState<LobbyView> {
   Future<void> _patch(String playerId, Map<String, Object?> changes) async {
     final error = await widget.controller.patchPlayer(playerId, changes);
     if (error == null || !mounted) return;
-    // The server lets only the guardian's phone raise a child above the level
-    // that follows from the share weight.
-    final raised =
+    // The level of a child belongs to the phone of the guardian. The chips are
+    // off elsewhere; this is for a guardian who changed in the meantime.
+    final band =
         error.code == GamesErrors.notAllowed && changes.containsKey('band');
-    if (!raised) return _report(error);
+    if (!band) return _report(error);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(AppLocalizations.of(context).gamesErrorBandGuardian),
@@ -203,7 +203,7 @@ class _PlayerTile extends StatelessWidget {
               ],
             ),
             if (teams && !player.left) _teams(context, editable),
-            if (player.dependent && !player.left) _bands(context, editable),
+            if (player.dependent && !player.left) _bands(context, mine),
             if (!player.left) _nokhodi(context, editable),
           ],
         ),

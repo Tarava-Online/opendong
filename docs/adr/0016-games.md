@@ -25,20 +25,25 @@ data.
    arrives. Each phone asks again when its own countdown ends.
 5. **Who may open a room.** A member who has the chat right in this group, also through a gift. Every
    active member of the group may join. Guests of one event may not, in this version.
-6. **Children.** A dependent gets a difficulty band from the share weight, which a person can
-   correct. Below the adult band a player only gets content of the family level, whatever the level
-   of the room. The phone of the guardian plays for the dependent.
+6. **Children.** A dependent gets a difficulty band from the share weight. Only the phone of
+   the guardian changes it, not the host. Below the adult band a player only gets content of the
+   family level, whatever the level of the room. The phone of the guardian plays for the
+   dependent. In the dice game the sips of a player below the adult band are juice or soda, and
+   the app says so.
 7. **Levels.** `family` and `friends`. The level `adult` is refused in this version. If it comes, it
    will need its own decision, and it will never be open to dependents.
 8. **No money.** Points never turn into money or into an expense.
-9. **Short life.** A room is deleted 24 hours after its last change. No history is kept.
+9. **Short life.** A room is gone for every request 24 hours after its last change, and the
+   periodic sweeper of the server deletes it, also in a group that stopped playing. No history is
+   kept.
 
 The wire format and the rules are in [`contract/games.md`](../../contract/games.md).
 
 ## Consequences
 
 - A new word pack needs a server release only. A new kind of screen needs an app release.
-- Long polling keeps one HTTP request open per phone in a room. The number of waiting requests is
-  limited per user and per process.
+- Long polling keeps one HTTP request open per phone in a room. The number of requests that wait
+  for a wake-up is limited per user and per process; a request over that, or without a subscriber,
+  reads its room every 2 seconds instead. Reads and writes are rate limited per user.
 - A dishonest player can still look at a neighbour's phone. The other team judges, and one objection
   per round goes to a vote.

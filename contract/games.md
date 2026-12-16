@@ -19,8 +19,8 @@ JSON of each game. `openapi.yaml` describes the same HTTP operations.
 | small | 1 to 399 | 1 | x 2.0 |
 
 A **nokhodi** player plays with no loss: no negative points, no penalty, time x 1.5 (the larger of the
-two factors counts). Nokhodi players and the bands `child` and `small` are never picked by `chance`
-modes `chore` and `dice`.
+two factors counts). Nokhodi players are never picked by the `chance` modes `chore` and `dice`. Mode
+`chore` picks adults and teens, `qahvechi` picks adults only, `dice` and `wheel` pick every band.
 
 ## 2. HTTP
 
@@ -42,12 +42,20 @@ group gets 404 `not_found`. Every answer that has a room is a `Room` for the cal
 | `DELETE /rooms/{room_id}` | | 204; host only |
 
 - `action_id` is a UUID made by the phone. A repeated one changes nothing and answers the current room.
-- Joining is possible in `lobby`, and in `playing` for `cards` and `chance` only.
+- Joining is possible in `lobby`, and in `playing` for `truth_dare` and `chance` only.
 - `PATCH` is for the host, and for the phone that controls the player. Only a dependent can get another
-  band than `adult`. `band` and `nokhodi` change only in `lobby`.
+  band than `adult`, and only the phone of the guardian sets it: the host gets 403 `not_allowed`.
+  `band` and `nokhodi` change only in `lobby`.
 - A player who leaves during a game is skipped. Below `min_players` the game finishes.
 - One group has at most 5 open rooms. A phone is in at most one room of a group; joining another one
   leaves the first.
+- `again` makes a finished room open again, so it needs what opening needs: the chat right
+  (403 `games_locked`) and fewer than 5 open rooms in the group (409 `too_many_rooms`). Players whose phone
+  is in another open room by then are not carried over; the phone of the host leaves its other rooms.
+- When the server cannot wake a long poll (no realtime service, or too many waiting requests), it reads
+  the room again every 2 seconds until `wait` is over.
+- Rate limits per user: 10 rooms an hour; 120 actions a minute; `join`, `leave`, `PATCH`, `start`, `again`
+  and `DELETE` together 120 a minute; `GET /rooms` and `GET /rooms/{room_id}` together 300 a minute.
 
 ### Errors
 
@@ -222,12 +230,15 @@ mine}, history: [{player_id, text, face}]}`. `history` has the last 10.
 | `shown` | `rate` `{"agree": true}` (not the picked one), any adult `next` |
 
 - `chore`: a chore card and a person. `weight` = 100 at the start; the picked one drops to a third, everyone else
-  grows by 20, at most 300. The picked player may `swap` once per room: a new pick without them.
-- `qahvechi`: picks who serves this round, same weights. The others rate with `rate`; one point per
-  `agree`. The last one picked is never picked again at once.
-- `dice`: the picked player is next in order. Faces 1 to 6 have the weights 34, 27, 19, 12, 5, 3. Faces 1 to 4 show
+  grows by 20, at most 300. The picked player may `swap` once per room: a new pick without them. The card stays,
+  unless the new pick is below `adult` and the card is not of the level `family`: then a new card is drawn.
+- `qahvechi`: picks who serves this round among the adults, same weights. The others rate with `rate`; one point per
+  `agree`. The last one picked is never picked again at once, unless they are the only one who can be picked.
+- `dice`: the picked player is the next one in order, of any band, never a nokhodi player.
+  Faces 1 to 6 have the weights 34, 27, 19, 12, 5, 3. Faces 1 to 4 show
   `sips` with that number; 5 means "you choose someone" and 6 means "everyone", both with `sips` null. `face_weights` is the
-  list of the six weights, null in the other modes. The drink is whatever is in the glass; the app never names one.
+  list of the six weights, null in the other modes. For a player below `adult` the app says that the sips are juice or soda, and it says so on
+  the faces 5 and 6 too when such a player is in the room. For adults the app never names a drink.
 - `wheel`: one fair pick among all players.
 
 There is no deadline. It ends when the host sends `finish`.
