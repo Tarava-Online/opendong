@@ -168,6 +168,7 @@ class SettlementTransferOut(BaseModel):
     from_: PartyOut = Field(alias="from")
     to: PartyOut
     amount: int
+    household: bool
     payee_account: PaymentAccountOut | None
 
 

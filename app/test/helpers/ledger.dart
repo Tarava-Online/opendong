@@ -50,10 +50,12 @@ Map<String, Object?> settlementTransferJson({
   Map<String, Object?>? to,
   int amount = 340000,
   Map<String, Object?>? payee,
+  bool household = false,
 }) => {
   'from': from ?? partyJson('member', 'p1'),
   'to': to ?? partyJson('member', 'p2'),
   'amount': amount,
+  'household': household,
   'payee_account': payee,
 };
 

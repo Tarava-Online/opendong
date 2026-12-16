@@ -301,6 +301,61 @@ void main() {
     });
   });
 
+  testWidgets('a household transfer comes last, with a note and its own button',
+      (tester) async {
+    final server = _Server()
+      ..settlement = mySettlementJson(
+        transfers: [
+          settlementTransferJson(amount: 150000, household: true),
+          settlementTransferJson(
+            from: partyJson('member', 'p2'),
+            to: partyJson('member', 'p1'),
+          ),
+        ],
+      );
+    await _open(tester, server, ids: ['id-9']);
+
+    final note = find.textContaining('دونگ شما با هم حساب می‌شود');
+    expect(note, findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('تو ← رضا')).dy,
+      greaterThan(tester.getTopLeft(find.text('رضا ← تو')).dy),
+    );
+    expect(_button(FilledButton, 'ثبت پرداخت'), findsNothing);
+
+    // It is recorded like any other payment.
+    await tester.ensureVisible(_button(FilledButton, 'ثبت تسویه'));
+    await tester.tap(_button(FilledButton, 'ثبت تسویه'));
+    await tester.pumpAndSettle();
+    await tester.tap(_button(FilledButton, 'ثبت'));
+    await tester.pumpAndSettle();
+    expect(server.posts('/transfers').single.body, {
+      'id': 'id-9',
+      'kind': 'payment',
+      'amount': 150000,
+      'from_person_id': 'p1',
+      'to_person_id': 'p2',
+    });
+  });
+
+  testWidgets('who receives inside a household still records a receipt',
+      (tester) async {
+    final server = _Server()
+      ..settlement = mySettlementJson(
+        transfers: [
+          settlementTransferJson(
+            from: partyJson('member', 'p2'),
+            to: partyJson('member', 'p1'),
+            household: true,
+          ),
+        ],
+      );
+    await _open(tester, server);
+
+    expect(_button(FilledButton, 'ثبت دریافت'), findsOneWidget);
+    expect(_button(FilledButton, 'ثبت تسویه'), findsNothing);
+  });
+
   testWidgets('the caller saves their own statement as a PDF', (tester) async {
     final saved = <(String, Uint8List)>[];
     await _open(tester, _Server(), saved: saved);
