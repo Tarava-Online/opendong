@@ -708,6 +708,27 @@ async def test_again_counts_against_the_open_rooms_of_the_group(w: World) -> Non
     assert (await again(w, w.alice, room)).json()["status"] == "lobby"
 
 
+async def test_again_keeps_every_phone_in_one_room(w: World) -> None:
+    def ids(answer: dict) -> set[str]:
+        return {p["id"] for p in answer["players"] if not p["left"]}
+
+    first = await playing_pair(w)
+    await act(w, w.alice, first, w.a, "finish")
+    # Bob goes on to a room of his own and stays there.
+    second = await open_room(w, w.bob)
+    again_room = (await again(w, w.alice, first)).json()
+    assert ids(again_room) == {str(w.a)}
+    assert ids((await get_room(w, w.bob, second)).json()) == {str(w.b)}
+    # The host who went on leaves the other room for the one that starts again.
+    await join(w, w.carol, first)
+    await start(w, w.alice, first)
+    await act(w, w.alice, first, w.a, "finish")
+    await join(w, w.alice, second)
+    again_room = (await again(w, w.alice, first)).json()
+    assert ids(again_room) == {str(w.a), str(w.c)}
+    assert ids((await get_room(w, w.bob, second)).json()) == {str(w.b)}
+
+
 async def test_only_the_host_deletes_a_room(w: World) -> None:
     room = await lobby_of_three(w)
     assert error(await w.bob.delete(f"{w.base()}/rooms/{room['id']}")) == NOT_ALLOWED

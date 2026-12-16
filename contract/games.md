@@ -51,7 +51,8 @@ group gets 404 `not_found`. Every answer that has a room is a `Room` for the cal
 - One group has at most 5 open rooms. A phone is in at most one room of a group; joining another one
   leaves the first.
 - `again` makes a finished room open again, so it needs what opening needs: the chat right
-  (403 `games_locked`) and fewer than 5 open rooms in the group (409 `too_many_rooms`).
+  (403 `games_locked`) and fewer than 5 open rooms in the group (409 `too_many_rooms`). Players whose phone
+  is in another open room by then are not carried over; the phone of the host leaves its other rooms.
 - When the server cannot wake a long poll (no realtime service, or too many waiting requests), it reads
   the room again every 2 seconds until `wait` is over.
 - Rate limits per user: 10 rooms an hour; 120 actions a minute; `join`, `leave`, `PATCH`, `start`, `again`

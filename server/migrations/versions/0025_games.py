@@ -24,6 +24,7 @@ Revision ID: 0025_games
 Revises: 0024_gift_codes
 """
 
+# ruff: noqa: S608 - every statement is built only from the constants of this file.
 from alembic import op
 
 revision = "0025_games"

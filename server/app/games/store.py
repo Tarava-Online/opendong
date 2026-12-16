@@ -15,7 +15,6 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-
 # The CHECK on ``game_rooms.state`` in migration 0025_games (MAX_STATE_BYTES there); keep both the
 # same. The CHECK measures ``state::text``, and jsonb prints a space after every colon and comma.
 MAX_STATE_BYTES = 256 * 1024

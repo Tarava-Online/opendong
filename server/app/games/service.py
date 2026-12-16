@@ -129,6 +129,13 @@ def controlled(roster: Roster) -> frozenset[uuid.UUID]:
     return frozenset({me, *guarded})
 
 
+def phone_of(person: Person | None) -> uuid.UUID | None:
+    """The member whose phone plays for this person."""
+    if person is None:
+        return None
+    return person.guardian_person_id if person.kind == "dependent" else person.id
+
+
 def new_player(person: Person) -> dict[str, Any]:
     return {
         "id": str(person.id),
@@ -734,10 +741,25 @@ class GameService:
             raise ApiError(403, "games_locked")
         if await store.count_open(t.s, room.group_id) >= MAX_OPEN_ROOMS:
             raise ApiError(409, "too_many_rooms")
-        room.players = [p for p in room.players if not p["left"]]
+        # A phone is in one room of a group. Who went on to another open room stays there; the host
+        # asked for this one, so the phone of the host leaves the others.
+        people = t.roster.people
+        busy = {
+            phone_of(people.get(uuid.UUID(p["id"])))
+            for other in await store.open_rooms(t.s, room.group_id)
+            for p in other.players
+            if not p["left"]
+        } - {t.roster.me.id}
+        room.players = [
+            p
+            for p in room.players
+            if not p["left"] and phone_of(people.get(uuid.UUID(p["id"]))) not in busy
+        ]
         room.status = "lobby"
         room.state = {}
         room.recent = []
+        # Last, so that a refusal above leaves the other rooms alone.
+        await self._leave_elsewhere(t.s, t.roster, room.id, t.touched)
 
     async def _op_delete(self, t: Txn) -> None:
         self._need_host(t)
