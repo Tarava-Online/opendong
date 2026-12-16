@@ -5,6 +5,7 @@ import copy
 import pytest
 
 from app.games.engine import Ctx, GameError
+from app.games.packs import PACK_DIR, Packs
 from app.games.registry import ENGINES
 from tests.test_games_common import (
     at,
@@ -23,6 +24,7 @@ from tests.test_games_common import (
 E = ENGINES["pantomime"]
 ITEMS = make_items(family=3, friends=3)
 T0 = 1_000_000
+EASY = {"category": "cat", "level": "easy"}  # 10 points
 IDS = [f"p{i}" for i in range(6)]
 TYPES = ["begin", "skip", "correct", "foul", "object", "vote"]
 
@@ -44,7 +46,7 @@ def go(state, ctx, pid, typ, data=None, now=T0):
 def to_result(outcome="correct", now=T0, **kw):
     """Turn 0: p0 acts, p1 judges. Returns the state in `result`."""
     state, ctx = new(**kw)
-    state = go(state, ctx, "p0", "begin", now=now)
+    state = go(state, ctx, "p0", "begin", EASY, now=now)
     state = go(state, ctx, "p1", outcome, now=now + 1000)
     return state, ctx
 
@@ -161,6 +163,9 @@ def test_start_state_and_view():
         "rounds": 2,
         "team": 0,
         "actor_id": "p0",
+        "choices": None,
+        "category": None,
+        "points": None,
         "secret": None,
         "team_scores": [0, 0],
         "words_done": 0,
@@ -245,17 +250,18 @@ def at_ready(state, ctx):
 
 def test_correct_and_foul_only_from_the_other_team():
     state, ctx = new()
-    state = go(state, ctx, "p0", "begin")
+    state = go(state, ctx, "p0", "begin", EASY)
     for pid in ("p0", "p2", "p4"):  # the actor and the own team
         refused("not_allowed", go, state, ctx, pid, "correct", None, T0 + 1)
         refused("not_allowed", go, state, ctx, pid, "foul", None, T0 + 1)
     refused("not_allowed", go, state, ctx, "ghost", "correct")
     right = go(state, ctx, "p3", "correct", now=T0 + 2000)
-    assert right["phase"] == "result" and right["scores"] == [1, 0]
+    assert right["phase"] == "result" and right["scores"] == [10, 0]
     assert right["last"] == {
         "team": 0,
         "actor_id": "p0",
         "word": state["word"]["text"],
+        "points": 10,
         "outcome": "correct",
     }
     assert right["done"] == 1
@@ -263,7 +269,7 @@ def test_correct_and_foul_only_from_the_other_team():
     wrong = go(state, ctx, "p1", "foul", now=T0 + 2000)
     assert wrong["scores"] == [0, 0] and wrong["last"]["outcome"] == "foul"
     refused("wrong_phase", go, right, ctx, "p1", "correct", None, T0 + 3000)
-    assert E.scores(right) == {"p0": 1, "p1": 0, "p2": 1, "p3": 0, "p4": 1, "p5": 0}
+    assert E.scores(right) == {"p0": 10, "p1": 0, "p2": 10, "p3": 0, "p4": 10, "p5": 0}
 
 
 def test_the_word_is_shown_in_result_and_vote_only():
@@ -332,7 +338,7 @@ def test_the_game_has_rounds_times_two_turns_and_then_finishes():
     out = E.tick(state, at(ctx, state["deadline"]))
     assert out["phase"] == "finished" and E.finished(out)
     assert E.deadline(out) is None
-    assert out["scores"] == [1, 1]
+    assert out["scores"] == [10, 10]
     view = E.view(out, frozenset(), ctx)
     assert view["phase"] == "finished" and view["team"] is None and view["actor_id"] is None
     assert view["round"] == 1 and view["words_done"] == 2
@@ -389,7 +395,7 @@ def test_vote_counts_mine_and_refuses_a_second_vote():
 
 def test_a_majority_turns_correct_into_foul():
     state, ctx = objected("correct")
-    assert state["scores"] == [1, 0]
+    assert state["scores"] == [10, 0]
     state = vote_all(state, ctx, ["p1", "p2", "p3"], True, T0 + 3000)
     assert state["phase"] == "vote"
     state = vote_all(state, ctx, ["p4", "p5"], False, T0 + 3000)  # 3 to 2
@@ -402,58 +408,58 @@ def test_a_majority_turns_foul_into_correct_for_the_actors_team():
     state, ctx = objected("foul", objector="p2")
     assert state["objection"]["team"] == 0
     state = vote_all(state, ctx, ["p1", "p2", "p3", "p4", "p5"], True, T0 + 3000)
-    assert state["scores"] == [1, 0] and state["last"]["outcome"] == "correct"
+    assert state["scores"] == [10, 0] and state["last"]["outcome"] == "correct"
 
 
 def test_a_lost_objection_costs_the_objecting_team_a_point():
-    state, ctx = objected("correct", scores=[2, 2])
+    state, ctx = objected("correct", scores=[20, 20])
     state = vote_all(state, ctx, ["p1", "p2", "p3", "p4", "p5"], False, T0 + 3000)
-    assert state["scores"] == [3, 1] and state["last"]["outcome"] == "correct"
+    assert state["scores"] == [30, 10] and state["last"]["outcome"] == "correct"
 
 
 def test_a_lost_objection_never_goes_below_zero():
     state, ctx = objected("correct")
     state = vote_all(state, ctx, ["p1", "p2", "p3", "p4", "p5"], False, T0 + 3000)
-    assert state["scores"] == [1, 0]
+    assert state["scores"] == [10, 0]
 
 
 def test_a_lost_objection_of_a_nokhodi_player_costs_nothing():
-    state, ctx = objected("correct", scores=[2, 2], nokhodi=(1,))
+    state, ctx = objected("correct", scores=[20, 20], nokhodi=(1,))
     state = vote_all(state, ctx, ["p1", "p2", "p3", "p4", "p5"], False, T0 + 3000)
-    assert state["scores"] == [3, 2]
+    assert state["scores"] == [30, 20]
     # A nokhodi player who only judges does not protect the team.
-    state, ctx = objected("correct", scores=[2, 2], nokhodi=(3,))
+    state, ctx = objected("correct", scores=[20, 20], nokhodi=(3,))
     state = vote_all(state, ctx, ["p1", "p2", "p3", "p4", "p5"], False, T0 + 3000)
-    assert state["scores"] == [3, 1]
+    assert state["scores"] == [30, 10]
 
 
 def test_a_tie_cancels_the_word_at_the_deadline():
-    state, ctx = objected("correct", scores=[2, 2])
+    state, ctx = objected("correct", scores=[20, 20])
     state = vote_all(state, ctx, ["p1", "p2"], True, T0 + 3000)
     state = vote_all(state, ctx, ["p3", "p4"], False, T0 + 3000)
     assert state["phase"] == "vote"
     out = pure(E.tick, state, at(ctx, T0 + 2000 + 15_000))
     assert out["phase"] == "ready" and out["last"]["outcome"] == "cancelled"
-    assert out["scores"] == [2, 2]  # the point of the correct word is taken back
+    assert out["scores"] == [20, 20]  # the point of the correct word is taken back
     # A tie after `foul` costs nobody a point.
-    state, ctx = objected("foul", scores=[2, 2], objector="p2")
+    state, ctx = objected("foul", scores=[20, 20], objector="p2")
     state = vote_all(state, ctx, ["p1"], True, T0 + 3000)
     state = vote_all(state, ctx, ["p2"], False, T0 + 3000)
     out = E.tick(state, at(ctx, T0 + 2000 + 15_000))
-    assert out["last"]["outcome"] == "cancelled" and out["scores"] == [2, 2]
+    assert out["last"]["outcome"] == "cancelled" and out["scores"] == [20, 20]
 
 
 def test_open_votes_are_counted_at_the_deadline():
-    state, ctx = objected("correct", scores=[2, 2])
+    state, ctx = objected("correct", scores=[20, 20])
     state = vote_all(state, ctx, ["p1", "p3"], True, T0 + 3000)
     state = vote_all(state, ctx, ["p4"], False, T0 + 3000)
     assert E.tick(state, at(ctx, T0 + 16_999))["phase"] == "vote"
     out = E.tick(state, at(ctx, T0 + 17_000))
-    assert out["last"]["outcome"] == "foul" and out["scores"] == [2, 2]
+    assert out["last"]["outcome"] == "foul" and out["scores"] == [20, 20]
     # Nobody voted: a tie.
-    state, ctx = objected("correct", scores=[2, 2])
+    state, ctx = objected("correct", scores=[20, 20])
     out = E.tick(state, at(ctx, T0 + 17_000))
-    assert out["last"]["outcome"] == "cancelled" and out["scores"] == [2, 2]
+    assert out["last"]["outcome"] == "cancelled" and out["scores"] == [20, 20]
 
 
 def test_object_refusals():
@@ -553,14 +559,14 @@ def test_the_turns_skip_players_who_left():
 
 
 def test_leave_of_a_voter_closes_the_vote_when_the_rest_has_voted():
-    state, ctx = objected("correct", scores=[2, 2])
+    state, ctx = objected("correct", scores=[20, 20])
     state = vote_all(state, ctx, ["p1", "p2", "p3", "p4"], True, T0 + 3000)
     assert state["phase"] == "vote"
     out = E.leave(state, "p5", at(ctx, T0 + 4000))
     assert out["phase"] == "ready" and out["last"]["outcome"] == "foul"
-    assert out["scores"] == [2, 2]
+    assert out["scores"] == [20, 20]
     # A vote that was cast before leaving no longer counts.
-    state, ctx = objected("correct", scores=[2, 2])
+    state, ctx = objected("correct", scores=[20, 20])
     state = vote_all(state, ctx, ["p1", "p2", "p3"], True, T0 + 3000)
     state = vote_all(state, ctx, ["p4"], False, T0 + 3000)
     out = E.leave(state, "p1", at(ctx, T0 + 4000))
@@ -569,14 +575,14 @@ def test_leave_of_a_voter_closes_the_vote_when_the_rest_has_voted():
 
 
 def test_leave_of_the_objector_keeps_the_objection():
-    state, ctx = objected("correct", scores=[2, 2])
+    state, ctx = objected("correct", scores=[20, 20])
     state = E.leave(state, "p1", ctx)
     state = vote_all(state, ctx, ["p2", "p3", "p4", "p5"], False, T0 + 3000)
-    assert state["scores"] == [3, 1]
+    assert state["scores"] == [30, 10]
 
 
 def test_leave_of_the_actor_during_the_vote_keeps_the_vote_going():
-    state, ctx = objected("correct", scores=[2, 2])
+    state, ctx = objected("correct", scores=[20, 20])
     state = E.leave(state, "p0", ctx)
     state = vote_all(state, ctx, ["p1", "p2", "p3", "p4", "p5"], True, T0 + 3000)
     assert state["last"]["outcome"] == "foul" and state["phase"] == "ready"
@@ -782,3 +788,91 @@ def test_a_bad_input_is_a_game_error_not_a_crash():
         for data in (None, [], "x", 3):
             with pytest.raises(GameError):
                 E.apply(state, "p0", typ, data, ctx)
+
+
+# --- category, level and points -----------------------------------------------------------
+
+
+def choices(state, ctx, pid="p0"):
+    return E.view(state, frozenset({pid}), ctx)["choices"]
+
+
+def test_only_the_actor_sees_the_choices():
+    state, ctx = new()
+    assert choices(state, ctx) == [{"category": "cat", "levels": ["easy", "medium", "hard"]}]
+    assert choices(state, ctx, "p1") is None and choices(state, ctx, "p2") is None
+    state = go(state, ctx, "p0", "begin", EASY)
+    assert choices(state, ctx) is None
+
+
+def test_the_levels_of_each_band_and_their_points():
+    for band, levels in (
+        ("adult", {"easy": (2, 10), "medium": (3, 20), "hard": (4, 30)}),
+        ("teen", {"easy": (2, 10), "medium": (3, 20), "hard": (4, 30)}),
+        ("child", {"easy": (1, 10), "medium": (2, 20), "hard": (3, 30)}),
+        ("small", {"easy": (1, 10), "medium": (2, 20)}),
+    ):
+        state, ctx = new(bands={0: band})
+        assert choices(state, ctx)[0]["levels"] == list(levels)
+        for level, (difficulty, points) in levels.items():
+            out = go(state, ctx, "p0", "begin", {"category": "cat", "level": level})
+            for _ in range(2):  # the second time after a skip
+                assert out["word"]["id"].split("-")[-2] == str(difficulty)
+                assert band == "adult" or out["word"]["level"] == "family"
+                for mine in viewers(IDS):
+                    view = E.view(out, mine, ctx)
+                    assert (view["category"], view["points"]) == ("cat", points)
+                out = go(out, ctx, "p0", "skip") if not out["skipped"] else out
+            out = go(out, ctx, "p1", "correct")
+            assert out["scores"] == [points, 0] and out["last"]["points"] == points
+
+
+def test_the_same_pick_twice_in_a_row_is_refused_for_the_team():
+    state, ctx = to_result()
+    state = E.tick(state, at(ctx, state["deadline"]))
+    now = T0 + 20_000
+    assert state["actor_id"] == "p1"  # the other team may pick it
+    state = go(state, ctx, "p1", "begin", EASY, now)
+    state = E.tick(state, at(ctx, state["deadline"] + 10_000))
+    now = T0 + 200_000
+    assert state["actor_id"] == "p2"
+    assert choices(state, ctx, "p2")[0]["levels"] == ["medium", "hard"]
+    refused("invalid_action", go, state, ctx, "p2", "begin", EASY, now)
+    hard = go(state, ctx, "p2", "begin", {"category": "cat", "level": "hard"}, now)
+    assert hard["word"]["points"] == 30
+
+
+def test_bad_picks_are_refused():
+    state, ctx = new(bands={0: "small"})
+    for bad in (
+        {"category": "cat"},
+        {"level": "easy"},
+        {"category": "cat", "level": "hard"},  # not for a small child
+        {"category": "nope", "level": "easy"},
+        {"category": ["cat"], "level": "easy"},
+        {"category": "cat", "level": {"x": 1}},
+        {"category": "cat", "level": 1},
+    ):
+        refused("invalid_action", go, state, ctx, "p0", "begin", bad)
+
+
+def test_a_random_word_has_the_points_of_its_difficulty():
+    seen = set()
+    for seed in range(40):
+        state, ctx = new(seed=seed)
+        state = go(state, ctx, "p0", "begin")
+        difficulty = int(state["word"]["id"].split("-")[-2])
+        assert state["word"]["points"] == {2: 10, 3: 20, 4: 30}[difficulty]
+        seen.add(difficulty)
+    assert seen == {2, 3, 4}
+
+
+def test_every_category_of_the_real_pack_can_be_picked():
+    items = Packs(PACK_DIR).items("pantomime", "friends")
+    state, ctx = new(items=items)
+    offered = choices(state, ctx)
+    assert len(offered) == 18
+    for c in offered:
+        for level in c["levels"]:
+            out = go(state, ctx, "p0", "begin", {"category": c["category"], "level": level})
+            assert out["word"]["category"] == c["category"]

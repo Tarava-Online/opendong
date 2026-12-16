@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from app.games.engine import DIFFICULTIES, Ctx, GameError, Player
 from app.games.engines.common import (
     active,
+    allowed_items,
     check_keys,
     draw,
     ensure_pool,
@@ -26,6 +27,15 @@ VOTE_MS = 15_000
 BALANCES = ("random", "keep")
 # How often a turn gets a word of each difficulty. Children keep the fixed order of their band.
 MIX = {"adult": {2: 35, 3: 40, 4: 25}, "teen": {2: 60, 3: 40}}
+# What each level means for a band: a child gets the same points for an easier word.
+LEVELS = {
+    "adult": {"easy": 2, "medium": 3, "hard": 4},
+    "teen": {"easy": 2, "medium": 3, "hard": 4},
+    "child": {"easy": 1, "medium": 2, "hard": 3},
+    "small": {"easy": 1, "medium": 2},
+}
+POINTS = {"easy": 10, "medium": 20, "hard": 30}
+OBJECTION_COST = 10
 ACTIONS = ("begin", "skip", "correct", "foul", "object", "vote")
 
 
@@ -36,6 +46,32 @@ def _order(band: str, rng) -> tuple[int, ...] | None:
     mix = MIX[band]
     first = rng.choices(list(mix), weights=list(mix.values()))[0]
     return (first, *(d for d in DIFFICULTIES[band] if d != first))
+
+
+def _level_of(band: str, difficulty: int) -> str:
+    """The level of a drawn word: the nearest one of the band."""
+    levels = LEVELS[band]
+    return min(levels, key=lambda name: abs(levels[name] - difficulty))
+
+
+def _choices(s: dict, actor: dict, items: Sequence) -> list[dict]:
+    """What the actor may pick: categories with their levels, without the last pick of the team."""
+    family = actor["band"] != "adult"
+    found: dict[str, set[int]] = {}
+    for i in allowed_items(items, family):
+        if i.category:
+            found.setdefault(i.category, set()).add(i.difficulty)
+    last = s["picked"][s["team"]]
+    out = []
+    for category, difficulties in found.items():
+        levels = [
+            name
+            for name, d in LEVELS[actor["band"]].items()
+            if d in difficulties and [category, name] != last
+        ]
+        if levels:
+            out.append({"category": category, "levels": levels})
+    return out
 
 
 def _alive(s: dict) -> bool:
@@ -97,9 +133,27 @@ def _begin_turn(s: dict) -> None:
     s["team"] = s["turn"] % 2
     if s["team"] == 0:
         s["objections_left"] = [1, 1]
-    s.update(phase="ready", word=None, skipped=False, deadline=None, objection=None, votes={})
+    s.update(
+        phase="ready", word=None, pick=None, skipped=False, deadline=None, objection=None, votes={}
+    )
     if not _next_actor(s):
         _finish(s)
+
+
+def _give_word(s: dict, actor: dict, ctx: Ctx, avoid: str | None = None) -> None:
+    """A word for the pick of the actor, or any word when nothing was picked."""
+    band, pick = actor["band"], s["pick"]
+    items, order = ctx.items, _order(band, ctx.rng)
+    if pick is not None:
+        wanted = LEVELS[band][pick[1]]
+        items = [i for i in items if i.category == pick[0] and i.difficulty == wanted]
+        order = (wanted,)
+    item, s["used"] = draw(
+        items, s["used"], band, band != "adult", ctx.rng, avoid=avoid, order=order
+    )
+    level = pick[1] if pick is not None else _level_of(band, item.difficulty)
+    s["word"] = {**snap(item), "points": POINTS[level]}
+    s["picked"][s["team"]] = [item.category, level]
 
 
 def _end_turn(s: dict, outcome: str, at: int) -> None:
@@ -107,10 +161,11 @@ def _end_turn(s: dict, outcome: str, at: int) -> None:
         "team": s["team"],
         "actor_id": s["actor_id"],
         "word": s["word"]["text"],
+        "points": s["word"]["points"],
         "outcome": outcome,
     }
     if outcome == "correct":
-        _add(s, s["team"], 1)
+        _add(s, s["team"], s["word"]["points"])
     s.update(phase="result", deadline=at + RESULT_MS, done=s["done"] + 1, objection=None, votes={})
 
 
@@ -123,14 +178,14 @@ def _resolve_vote(s: dict) -> None:
     ob, last = s["objection"], s["last"]
     if yes > no:
         last["outcome"] = "foul" if ob["from"] == "correct" else "correct"
-        _add(s, last["team"], -1 if ob["from"] == "correct" else 1)
+        _add(s, last["team"], -last["points"] if ob["from"] == "correct" else last["points"])
     elif yes < no:
         if not ob["nokhodi"]:
-            _add(s, ob["team"], -1)
+            _add(s, ob["team"], -OBJECTION_COST)
     else:
         last["outcome"] = "cancelled"
         if ob["from"] == "correct":
-            _add(s, last["team"], -1)
+            _add(s, last["team"], -last["points"])
     s["turn"] += 1
     _begin_turn(s)
 
@@ -175,6 +230,8 @@ class Pantomime:
             "team": 0,
             "actor_id": None,
             "word": None,
+            "pick": None,
+            "picked": [None, None],
             "skipped": False,
             "deadline": None,
             "scores": [0, 0],
@@ -239,21 +296,18 @@ class Pantomime:
         p = require_player(s, player_id)
         phase = s["phase"]
         actor = find(s, s["actor_id"]) if s["actor_id"] else None
-        family = actor is not None and actor["band"] != "adult"
         if type == "begin":
             if phase != "ready":
                 raise GameError("wrong_phase")
             if player_id != s["actor_id"]:
                 raise GameError("not_allowed")
-            item, s["used"] = draw(
-                ctx.items,
-                s["used"],
-                actor["band"],
-                family,
-                ctx.rng,
-                order=_order(actor["band"], ctx.rng),
-            )
-            s["word"] = snap(item)
+            category, level = data.get("category"), data.get("level")
+            if category is not None or level is not None:
+                offered = _choices(s, actor, ctx.items)
+                if not any(c["category"] == category and level in c["levels"] for c in offered):
+                    raise GameError("invalid_action")
+                s["pick"] = [category, level]
+            _give_word(s, actor, ctx)
             s["phase"] = "acting"
             s["deadline"] = ctx.now + time_ms(s["seconds"], [actor])
         elif type == "skip":
@@ -263,16 +317,7 @@ class Pantomime:
                 raise GameError("not_allowed")
             if s["skipped"]:
                 raise GameError("wrong_phase")
-            item, s["used"] = draw(
-                ctx.items,
-                s["used"],
-                actor["band"],
-                family,
-                ctx.rng,
-                avoid=s["word"]["id"],
-                order=_order(actor["band"], ctx.rng),
-            )
-            s["word"] = snap(item)
+            _give_word(s, actor, ctx, avoid=s["word"]["id"])
             s["skipped"] = True
         elif type in ("correct", "foul"):
             if phase != "acting":
@@ -331,6 +376,10 @@ class Pantomime:
                 "text": s["word"]["text"],
                 "category": s["word"]["category"],
             }
+        choices = None
+        if phase == "ready" and s["actor_id"] in mine:
+            choices = _choices(s, find(s, s["actor_id"]), ctx.items)
+        playing = s["word"] if phase in ("acting", "result", "vote") else None
         vote = vote_view(s["votes"], _voters(s), mine) if phase == "vote" else None
         objection = None
         if s["objection"] is not None:
@@ -342,6 +391,9 @@ class Pantomime:
             "rounds": s["rounds"],
             "team": None if phase == "finished" else s["team"],
             "actor_id": None if phase == "finished" else s["actor_id"],
+            "choices": choices,
+            "category": playing["category"] if playing else None,
+            "points": playing["points"] if playing else None,
             "secret": secret,
             "team_scores": list(s["scores"]),
             "words_done": s["done"],
