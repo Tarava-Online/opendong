@@ -58,13 +58,26 @@ final pushOpenerProvider = Provider<void>((ref) {
     if (known != null) {
       unawaited(ref.read(groupsControllerProvider.notifier).select(known.id));
     }
-    ref
-        .read(appRouterProvider)
-        .go(
-          known != null && notice.kind.isTransfer
-              ? AppRoutes.settlement
-              : AppRoutes.events,
-        );
+    final router = ref.read(appRouterProvider);
+    router.go(
+      known != null && notice.kind.isTransfer
+          ? AppRoutes.settlement
+          : AppRoutes.events,
+    );
+    if (known == null) return;
+    // On top of the events, so that back leads there. Whether the user may
+    // see the event is the screen's usual question to the server.
+    switch (notice.kind) {
+      case PushKind.chatMessage:
+        unawaited(router.push(AppRoutes.eventChat(notice.id)));
+      case PushKind.eventFiles:
+        unawaited(router.push(AppRoutes.eventFiles(notice.id), extra: known.id));
+      case PushKind.eventFinalized ||
+          PushKind.transferPending ||
+          PushKind.transferConfirmed ||
+          PushKind.transferRejected:
+        break;
+    }
   }
 
   // After the change that woke us up has reached everyone, the router first.

@@ -11,6 +11,8 @@ import '../../chat/chat_theme.dart';
 import '../../core/jalali_format.dart';
 import '../../groups/group_providers.dart';
 import '../../l10n/gen/app_localizations.dart';
+import '../../push/push_message.dart';
+import '../../push/push_platform.dart';
 import '../../theme/app_tokens.dart';
 import '../../router/app_router.dart';
 import '../../theme/app_typography.dart';
@@ -89,10 +91,35 @@ class EventChatScreen extends ConsumerStatefulWidget {
   }
 }
 
-class _EventChatScreenState extends ConsumerState<EventChatScreen> {
+class _EventChatScreenState extends ConsumerState<EventChatScreen>
+    with WidgetsBindingObserver {
   /// The purchase screen opens by itself once per visit, never again after
   /// the user comes back to read the chat.
   bool _offered = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _dismissNotification();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // One may have arrived while the app was away with the chat open.
+    if (state == AppLifecycleState.resumed) _dismissNotification();
+  }
+
+  void _dismissNotification() => dismissPushNotification(
+    ref.read(pushPlatformProvider),
+    PushCategory.messages,
+  );
 
   void _openPurchase() {
     final open = widget.onOpenPurchase;

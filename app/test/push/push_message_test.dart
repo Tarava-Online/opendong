@@ -98,6 +98,27 @@ void main() {
     });
   });
 
+  test('every kind has its category; only three are transfers', () {
+    expect(
+      {for (final kind in PushKind.values) kind.wire: kind.category},
+      {
+        'event_finalized': PushCategory.updates,
+        'transfer_pending': PushCategory.updates,
+        'transfer_confirmed': PushCategory.updates,
+        'transfer_rejected': PushCategory.updates,
+        'chat_message': PushCategory.messages,
+        'event_files': PushCategory.files,
+      },
+    );
+    expect(
+      [
+        for (final kind in PushKind.values)
+          if (kind.isTransfer) kind.wire,
+      ],
+      ['transfer_pending', 'transfer_confirmed', 'transfer_rejected'],
+    );
+  });
+
   // ADR-0008: receiving a push makes no authenticated request and does not
   // touch the tokens.
   test('the receiving code cannot reach the API client or the session', () {
@@ -123,10 +144,13 @@ void main() {
       }
     }
 
-    // The two ways into the app without a screen: a distributor's push and
-    // the periodic job of the built-in receiver.
+    // The ways into the app without a screen: a distributor's push, the
+    // periodic job of the built-in receiver and the service of its instant
+    // mode with its listener.
     visit(Directory.current.uri.resolve('lib/push/push_background.dart'));
     visit(Directory.current.uri.resolve('lib/push/builtin_job.dart'));
+    visit(Directory.current.uri.resolve('lib/push/instant_main.dart'));
+    visit(Directory.current.uri.resolve('lib/push/instant_listener.dart'));
     expect(seen.any((p) => p.endsWith('/builtin_poller.dart')), isTrue);
     expect(
       seen.where((p) => p.contains('/lib/api/') || p.contains('/lib/auth/')),

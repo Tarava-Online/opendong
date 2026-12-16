@@ -10,6 +10,10 @@ import 'storage/secure_key_value_store.dart';
 import 'theme/remote_skin_providers.dart';
 import 'theme/skin_providers.dart';
 
+// Android starts this entry point by name: exporting it keeps its library in
+// the build.
+export 'push/instant_main.dart' show instantPushMain;
+
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   final push = createPushPlatform();
