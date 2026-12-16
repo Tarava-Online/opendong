@@ -280,14 +280,61 @@ def test_qahvechi_uses_the_weights_and_never_picks_the_last_one_again():
     for _ in range(3):
         one = go(go(one, octx, "p0", "roll"), octx, "p0", "next")
     assert one["last_picked"] == "p0"
-    # Players who cannot be picked in `chore` can be in qahvechi.
+    # A nokhodi player cannot be picked in `chore` and can be in qahvechi.
     seen = set()
-    state, ctx = new(4, "qahvechi", bands={1: "child"}, nokhodi=(2,), seed=6)
+    state, ctx = new(4, "qahvechi", nokhodi=(2,), seed=6)
     for _ in range(100):
         state = go(state, ctx, "p0", "roll")
         seen.add(state["picked"])
         state = go(state, ctx, "p0", "next")
     assert seen == {"p0", "p1", "p2", "p3"}
+
+
+@pytest.mark.parametrize("mode", ["dice", "qahvechi"])
+def test_only_adults_are_picked_for_dice_and_qahvechi(mode):
+    bands = {1: "teen", 2: "child", 3: "small"}
+    state, ctx = new(6, mode, bands=bands, seed=21)
+    picked = set()
+    for _ in range(200):
+        state = go(state, ctx, "p0", "roll")
+        picked.add(state["picked"])
+        state = go(state, ctx, "p0", "next")
+    assert picked == {"p0", "p4", "p5"}
+    shown = {w["player_id"] for w in E.view(state, frozenset(), ctx)["weights"]}
+    assert shown == {"p0", "p4", "p5"}
+    only, octx = new(2, mode, bands={0: "teen", 1: "teen"})
+    assert E.view(only, frozenset(), octx)["weights"] == []
+
+
+def test_a_swap_to_a_teen_replaces_a_friends_card():
+    items = make_items(family=3, friends=3)
+    friends = next(i for i in items if i.level == "friends")
+    for seed in range(30):
+        state, ctx = new(2, "chore", bands={1: "teen"}, seed=seed, items=items)
+        state.update(phase="shown", picked="p0", last_picked="p0", before=weights(state))
+        state["card"] = {
+            "id": friends.id,
+            "text": friends.text,
+            "category": friends.category,
+            "level": "friends",
+            "kind": friends.kind,
+        }
+        state["history"] = [{"player_id": "p0", "text": friends.text, "face": None}]
+        out = pure(E.apply, state, "p0", "swap", {}, at(ctx, T0))
+        assert out["picked"] == "p1"
+        assert out["card"]["level"] == "family" and out["card"]["id"] != friends.id
+        assert out["card"]["id"] in out["used"]
+        assert out["history"] == [{"player_id": "p1", "text": out["card"]["text"], "face": None}]
+
+
+def test_a_swap_keeps_a_family_card_and_the_card_of_an_adult():
+    for bands, level in (({1: "teen"}, "family"), ({}, "friends")):
+        state, ctx = new(2, "chore", bands=bands)
+        card = {"id": "c", "text": "t", "category": "x", "level": level, "kind": None}
+        state.update(phase="shown", picked="p0", last_picked="p0", before=weights(state), card=card)
+        state["history"] = [{"player_id": "p0", "text": "t", "face": None}]
+        out = go(state, ctx, "p0", "swap")
+        assert out["picked"] == "p1" and out["card"] == card
 
 
 def test_ratings_give_the_picked_one_point_per_agree():

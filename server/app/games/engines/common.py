@@ -104,7 +104,9 @@ def weakest_band(players: Sequence[dict]) -> str:
 
 
 def family_only(state: dict) -> bool:
-    """Content reaches the whole room, so one player below `adult` makes it family only."""
+    """True when a player below `adult` plays. For content that the whole room plays with at once
+    (the letter of `esm_famil`); where an item belongs to one turn, the engines look at the band
+    of the player whose turn it is instead."""
     return any(p["band"] != "adult" for p in active(state))
 
 

@@ -29,10 +29,16 @@ ACTIONS = ("roll", "swap", "rate", "next", "finish")
 
 
 def _eligible(s: dict) -> list[dict]:
-    """Who can be picked: in `chore` and `dice` not nokhodi players, children or small ones."""
+    """Who can be picked. `dice` (sips) and `qahvechi` are for adults only, `chore` also takes
+    teens. Nokhodi players are never picked in `chore` and `dice`."""
     rows = active(s)
-    if s["mode"] in ("chore", "dice"):
+    mode = s["mode"]
+    if mode == "chore":
         return [p for p in rows if not p["nokhodi"] and p["band"] in ("adult", "teen")]
+    if mode == "dice":
+        return [p for p in rows if not p["nokhodi"] and p["band"] == "adult"]
+    if mode == "qahvechi":
+        return [p for p in rows if p["band"] == "adult"]
     return rows
 
 
@@ -225,6 +231,10 @@ class Chance:
                 s["weights"][i] = w
         picked = _pick_weighted(s, ctx, {p["id"]})
         _update_weights(s, picked)
+        band = find(s, picked)["band"]
+        if band != "adult" and s["card"]["level"] != "family":
+            item, s["used"] = draw(ctx.items, s["used"], band, True, ctx.rng)
+            s["card"] = snap(item)
         s["swapped"].append(p["id"])
         s.update(picked=picked, last_picked=picked, ratings={})
         _remember(s, picked, None, replace=True)
