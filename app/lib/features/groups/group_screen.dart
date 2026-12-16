@@ -15,6 +15,7 @@ import '../auth/auth_error_text.dart';
 import '../auth/auth_widgets.dart';
 import '../fal/fal_card.dart';
 import '../profile/profile_widgets.dart';
+import 'bearer_cards.dart';
 import 'gift_screen.dart';
 import 'group_widgets.dart';
 import 'households.dart';
@@ -33,6 +34,9 @@ class GroupScreen extends ConsumerStatefulWidget {
 class _GroupScreenState extends ConsumerState<GroupScreen> {
   late Group _group;
   List<Person>? _people;
+
+  /// The requests that wait for the caller's answer.
+  List<BearerRequest> _incoming = const [];
   ApiException? _loadError;
   bool _busy = false;
 
@@ -52,11 +56,13 @@ class _GroupScreenState extends ConsumerState<GroupScreen> {
     try {
       final group = await api.group(_group.id);
       final people = await api.people(_group.id);
+      final incoming = await _loadIncoming();
       if (!mounted) return;
       _controller.replace(group);
       setState(() {
         _group = group;
         _people = people;
+        _incoming = incoming;
         _loadError = null;
       });
     } on ApiException catch (e) {
@@ -70,6 +76,19 @@ class _GroupScreenState extends ConsumerState<GroupScreen> {
         return;
       }
       setState(() => _loadError = e);
+    }
+  }
+
+  /// The group is usable without them (also on a server that does not have
+  /// them yet), so a failure keeps what is shown.
+  Future<List<BearerRequest>> _loadIncoming() async {
+    try {
+      final requests = await ref
+          .read(groupsApiProvider)
+          .listBearerRequests(_group.id);
+      return requests.incoming;
+    } on ApiException {
+      return _incoming;
     }
   }
 
@@ -177,6 +196,33 @@ class _GroupScreenState extends ConsumerState<GroupScreen> {
     return _change(() => api.cancelBearerRequest(_group.id, request.id));
   }
 
+  Future<void> _answer(BearerRequest request, {required bool accept}) {
+    final api = ref.read(groupsApiProvider);
+    return _change(
+      () => accept
+          ? api.acceptBearerRequest(_group.id, request.id)
+          : api.declineBearerRequest(_group.id, request.id),
+    );
+  }
+
+  Future<void> _stopPaying(Person member) async {
+    final l10n = AppLocalizations.of(context);
+    final api = ref.read(groupsApiProvider);
+    final confirmed = await confirmDialog(
+      context,
+      title: l10n.stopPayingQuestion(personName(l10n, member)),
+      body: l10n.stopPayingNote,
+      confirmLabel: l10n.stopPaying,
+    );
+    if (confirmed && mounted) {
+      await _change(() async {
+        await api.updatePerson(_group.id, member.id, {
+          'bearer_person_id': member.id,
+        });
+      });
+    }
+  }
+
   Future<void> _leave() async {
     final l10n = AppLocalizations.of(context);
     final confirmed = await confirmDialog(
@@ -249,6 +295,29 @@ class _GroupScreenState extends ConsumerState<GroupScreen> {
                 if (people == null && error == null)
                   const Center(child: CircularProgressIndicator()),
                 if (people != null) ...[
+                  if (_incoming.isNotEmpty) ...[
+                    Text(
+                      l10n.incomingRequestsTitle(_incoming.length),
+                      style: AppTypography.labelLg,
+                    ),
+                    SizedBox(height: tokens.spaceSm),
+                  ],
+                  for (final request in _incoming)
+                    IncomingRequestCard(
+                      request: request,
+                      people: people,
+                      onAccept: _busy
+                          ? null
+                          : () => _answer(request, accept: true),
+                      onDecline: _busy
+                          ? null
+                          : () => _answer(request, accept: false),
+                    ),
+                  PayingForCard(
+                    people: people,
+                    myPersonId: _group.myPersonId,
+                    onStop: _busy ? null : _stopPaying,
+                  ),
                   Card(
                     clipBehavior: Clip.antiAlias,
                     child: ListTile(

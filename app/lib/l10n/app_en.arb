@@ -234,6 +234,67 @@
   "@someMember": {
     "description": "Stands in for the name of a person who is not in the loaded people list"
   },
+  "someDependent": "a person without an account",
+  "@someDependent": {
+    "description": "Stands in for the name of a dependent who is not in the loaded people list"
+  },
+  "listComma": ", ",
+  "@listComma": {
+    "description": "Separator between names in a short list"
+  },
+  "incomingRequestsTitle": "Requests waiting for your answer: {count}",
+  "@incomingRequestsTitle": {
+    "description": "Heading above the payer and guardian requests that wait for the user",
+    "placeholders": {"count": {"type": "int", "format": "decimalPattern"}}
+  },
+  "incomingBearerTitle": "{name} asks you to pay their share",
+  "@incomingBearerTitle": {
+    "description": "Title of a request from another member to pay for them",
+    "placeholders": {"name": {"type": "String"}}
+  },
+  "incomingBearerDependents": "With them: {names}",
+  "@incomingBearerDependents": {
+    "description": "The dependents that come along when the request to pay is accepted",
+    "placeholders": {"names": {"type": "String"}}
+  },
+  "incomingBearerMeaning": "Their share, and the share of the people in their care now or later, goes on your account in every gathering finalized from now on, including ones already open. You can stop at any time.",
+  "@incomingBearerMeaning": {
+    "description": "What accepting a request to pay for a member means"
+  },
+  "incomingGuardianTitle": "{name} asks you to take over {dependent}",
+  "@incomingGuardianTitle": {
+    "description": "Title of a request to become the guardian of a dependent",
+    "placeholders": {"name": {"type": "String"}, "dependent": {"type": "String"}}
+  },
+  "incomingGuardianMeaning": "Their share goes to you (or to whoever pays for you).",
+  "@incomingGuardianMeaning": {
+    "description": "What accepting a request to become a dependent's guardian means"
+  },
+  "acceptBearerRequest": "Accept",
+  "@acceptBearerRequest": {
+    "description": "Button that accepts a payer or guardian request"
+  },
+  "declineBearerRequest": "Decline",
+  "@declineBearerRequest": {
+    "description": "Button that declines a payer or guardian request"
+  },
+  "payingForTitle": "You pay for these people",
+  "@payingForTitle": {
+    "description": "Title of the card with the members whose share the user pays"
+  },
+  "stopPaying": "Stop paying",
+  "@stopPaying": {
+    "description": "Button, and confirmation button, that ends paying for a member"
+  },
+  "stopPayingQuestion": "Stop paying {name}'s share?",
+  "@stopPayingQuestion": {
+    "description": "Title of the confirmation before the user stops paying for a member",
+    "placeholders": {"name": {"type": "String"}}
+  },
+  "stopPayingNote": "This takes effect at once: open gatherings go back to them, finalized ones stay as they are.",
+  "@stopPayingNote": {
+    "description": "Body of the confirmation before the user stops paying for a member"
+  },
   "bearerRequestNote": "{name} will see your gatherings, with their costs and chat, after accepting.",
   "@bearerRequestNote": {
     "description": "Shown to a member before they ask another member to pay their share",
