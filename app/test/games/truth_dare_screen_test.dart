@@ -51,6 +51,21 @@ Future<GameRig> _pump(WidgetTester tester, Room room) async {
 }
 
 void main() {
+  testWidgets('card: the name of the other player is put in', (tester) async {
+    const card = {'id': 'c2', 'kind': 'truth', 'text': 'به {b} چه گفتی؟'};
+    await _pump(
+      tester,
+      _room(_view('card', card: {...card, 'other_id': 'p2'})),
+    );
+    expect(textOf(tester, const Key('td-card')), 'به رضا چه گفتی؟');
+    // Somebody who is gone from the group has no name any more.
+    await _pump(
+      tester,
+      _room(_view('card', card: {...card, 'other_id': 'gone'})),
+    );
+    expect(textOf(tester, const Key('td-card')), 'به یکی از جمع چه گفتی؟');
+  });
+
   testWidgets('choose: the current player picks truth or dare', (
     tester,
   ) async {

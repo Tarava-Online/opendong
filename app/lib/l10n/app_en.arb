@@ -1021,6 +1021,7 @@
   "gamesTdTurn": "{name}'s turn",
   "gamesTdChoose": "Truth or dare?",
   "gamesTdWaitChoose": "{name} is choosing",
+  "gamesTdSomeone": "someone here",
   "gamesTdTruth": "Truth",
   "gamesTdDare": "Dare",
   "gamesTdDone": "Done",

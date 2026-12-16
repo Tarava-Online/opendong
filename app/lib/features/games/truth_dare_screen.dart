@@ -140,6 +140,7 @@ class TruthDareScreen extends StatelessWidget {
     final card = view.card;
     if (card == null) return const SizedBox.shrink();
     final truth = card.kind == 'truth';
+    final other = room.player(card.otherId)?.name ?? '';
     return BigPanel(
       color: truth ? scheme.primaryContainer : scheme.tertiaryContainer,
       child: Column(
@@ -154,7 +155,7 @@ class TruthDareScreen extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            card.text,
+            card.textWith(other.isEmpty ? l10n.gamesTdSomeone : other),
             key: const Key('td-card'),
             textAlign: TextAlign.center,
             style: AppTypography.headlineMd.copyWith(

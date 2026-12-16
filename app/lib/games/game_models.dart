@@ -360,7 +360,12 @@ class PantomimeView extends GameView {
 }
 
 class TruthCard {
-  const TruthCard({required this.id, required this.kind, required this.text});
+  const TruthCard({
+    required this.id,
+    required this.kind,
+    required this.text,
+    this.otherId,
+  });
 
   static TruthCard? fromJson(Object? raw) {
     if (raw is! Map) return null;
@@ -369,6 +374,7 @@ class TruthCard {
       id: _str(json['id']) ?? '',
       kind: _str(json['kind']) ?? '',
       text: _str(json['text']) ?? '',
+      otherId: _str(json['other_id']),
     );
   }
 
@@ -376,7 +382,14 @@ class TruthCard {
 
   /// `truth` or `dare`.
   final String kind;
+
+  /// May hold [placeholder], where the name of [otherId] goes.
   final String text;
+  final String? otherId;
+
+  static const placeholder = '{b}';
+
+  String textWith(String name) => text.replaceAll(placeholder, name);
 }
 
 class TruthDareView extends GameView {

@@ -1124,6 +1124,7 @@
   "gamesTdChoose": "حقیقت یا جرئت؟",
   "gamesTdWaitChoose": "{name} دارد انتخاب می‌کند",
   "@gamesTdWaitChoose": {"placeholders": {"name": {"type": "String"}}},
+  "gamesTdSomeone": "یکی از جمع",
   "gamesTdTruth": "حقیقت",
   "gamesTdDare": "جرئت",
   "gamesTdDone": "انجام شد",
