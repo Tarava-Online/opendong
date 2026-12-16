@@ -160,8 +160,8 @@ def draw(
 ) -> tuple[PackItem, list[str]]:
     """One item that has not been used; ``used`` is returned as a new list.
 
-    The first difficulty of the band (or of ``order``) that still has an item wins; after the list any item that the
-    level rule allows. When the pool is empty it starts again (only the items of this pool).
+    The first difficulty of the band (or of ``order``) that still has an item wins; after the list
+    any item that the level rule allows. When the pool is empty it starts again (only the items of this pool).
     """
     pool = allowed_items(items, family, kind, max_difficulty)
     if not pool:

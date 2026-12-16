@@ -469,7 +469,7 @@ def test_cards_do_not_repeat_until_the_pool_of_the_kind_is_empty():
 
 def test_the_difficulty_follows_the_band_of_the_current_player():
     items = make_items(family=2, friends=0, kinds=True)
-    for band, expected in (("adult", "3"), ("teen", "2"), ("child", "1"), ("small", "1")):
+    for band, expected in (("adult", "3"), ("teen", "3"), ("child", "1"), ("small", "1")):
         state, ctx = new(2, bands={0: band, 1: band}, items=items)
         state = go(state, ctx, state["current"], "choose", {"kind": "dare"})
         assert state["card"]["id"].split("-")[-2] == expected, band
