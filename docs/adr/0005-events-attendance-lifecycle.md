@@ -183,6 +183,11 @@ account, or, when none exists, deletes the draft or cancels the scheduled event.
   bearing others or leave the group. A leaving member's overrides are cleared by
   `events_release_left_people()` (the live value applies again); a failure at finalize is 409
   `invalid_bearer` and the organizer fixes it, then retries.
+- Amended 2026-12-16 (DONG-135, [ADR-0017](0017-bearer-consent.md)): an override that changes may
+  name only the attendee themself, the dependent's guardian, the attendee's live bearer or the
+  caller (403 `bearer_not_allowed`, also enforced by a trigger). When a member's bearer changes,
+  the overrides of draft and scheduled events that name the previous bearer for that member and
+  the dependents they guard are cleared.
 - **Effective** weight and bearer are: the snapshot after finalize, else the override, else the
   live `group_people` value. The API returns the effective values and, separately, the
   overrides as set. Group edits never touch a finalized event.
@@ -349,6 +354,9 @@ a cover exists.
 - Accepted (2026-11-26, DONG-53): a person named as payer gets no consent prompt, they can
   simply see the event (consent for money is decided with E5), and a cancelled event, which
   has no snapshot, follows the live bearer.
+  Amended 2026-12-16 (DONG-135, [ADR-0017](0017-bearer-consent.md)): a person becomes a member's
+  live bearer only by accepting a request, and sees nothing new before that. The visibility rule
+  itself is unchanged, and so is the line about cancelled events.
 - Accepted 2026-11-27 (Behrang, DONG-54): an admin who becomes a member's payer can see and
   therefore manage that member's events, like any admin on events they can see.
 - `app_can_see_event` and the group leave and remove routes become coupled: the group server

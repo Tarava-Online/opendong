@@ -19,6 +19,7 @@ We use the format described by Michael Nygard: one short file per decision.
 | [0013](0013-built-in-push-receiver.md) | A built-in receiver for push notifications | Accepted | 2026-12-07 |
 | [0015](0015-encryption-of-stored-files.md) | Encryption of stored files and backups | Proposed | 2026-12-14 |
 | [0016](0016-games.md) | Party games in a group | Proposed | 2026-12-15 |
+| [0017](0017-bearer-consent.md) | Consent before someone pays another person's share | Accepted | 2026-12-16 |
 
 ## Adding an ADR
 

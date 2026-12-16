@@ -900,6 +900,12 @@ paths:
         cannot create a dependent for another guardian when that bearer would be the admin
         (403 `guardian_not_allowed`). At most 100 active people per group (409
         `limit_reached`).
+
+        Since 0.5.1 (ADR-0017) a dependent for another guardian needs that member's consent:
+        it is created with the admin as guardian and the admin's bearer as bearer, and the
+        answer carries the pending `guardian` request in `bearer_request`. It moves when the
+        named member accepts. That request counts against the limit of 10 requests per user
+        and day (429 `rate_limited`) and can answer 409 `request_declined`.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -927,8 +933,14 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "404": { $ref: "#/components/responses/GroupNotFound" }
-        "409": { $ref: "#/components/responses/LimitReached" }
+        "409":
+          description: "`limit_reached` or `request_declined` (since 0.5.1)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /v1/groups/{group_id}/people/{person_id}:
     parameters:
       - $ref: "#/components/parameters/GroupId"
@@ -960,17 +972,26 @@ paths:
         - a member names their own bearer. A member who is not an admin may send
           `bearer_person_id` for themself and no other field;
         - an admin who is not that member may only change it to the member's own id (the
-          member bears their own share again);
+          member bears their own share again). Since 0.5.1 the member's current bearer may
+          send that too, as the only field: they stop paying;
         - a dependent's bearer is the guardian or whoever pays the guardian, judged against
-          the new guardian when the request changes `guardian_person_id`. Without
-          `bearer_person_id` a new guardian's bearer becomes the dependent's bearer (the
-          guardian when they bear their own share).
+          the new guardian when the request names one. A new guardian's bearer becomes the
+          dependent's bearer (the guardian when they bear their own share).
 
-        When a member's bearer changes, by the member or by an admin's reset, the same request
+        Since 0.5.1 (ADR-0017) two values change only when the named person accepts: a
+        member's bearer when it is another member, and a dependent's guardian. Such a request
+        answers 200 with the **old** value and the pending request in `bearer_request`; the
+        other fields of the body apply at once. A new request for the same person replaces
+        the pending one, and a request for something that already holds changes nothing. At
+        most 10 requests per user and day (429 `rate_limited`); after a decline the same
+        request waits 7 days (409 `request_declined`).
+
+        When a member's bearer changes, by an accept or by a reset, the same transaction
         moves to the new bearer the active dependents that member guards who are paid by the
-        member or by the previous bearer (on a reset they come back to the member).
-        Dependents of another guardian do not move. A bearer who leaves the group is replaced
-        as `POST /leave` describes.
+        member or by the previous bearer (on a reset they come back to the member), and clears
+        the bearer overrides of draft and scheduled events that name the previous bearer for
+        those people. Dependents of another guardian do not move. A bearer who leaves the
+        group is replaced as `POST /leave` describes.
 
         `bearer_person_id` must be an active member of the group who bears their own
         share; a person who bears other members cannot get another bearer (409
@@ -1006,11 +1027,13 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         "404": { $ref: "#/components/responses/GroupNotFound" }
         "409":
-          description: "`bearer_chain` or `last_admin`."
+          description: "`bearer_chain`, `last_admin` or `request_declined` (since 0.5.1)."
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
     delete:
       operationId: groupPersonRemove
       tags: [groups]
@@ -1035,6 +1058,98 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+  /v1/groups/{group_id}/bearer-requests:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+    get:
+      operationId: groupBearerRequestsList
+      tags: [groups]
+      summary: The caller's pending payer and guardian requests in the group
+      x-opendong-since: "0.5.1"
+      x-opendong-status: planned
+      description: |
+        ADR-0017. `incoming` holds the requests that wait for the caller's answer, `outgoing`
+        the ones the caller made. Expired requests are not listed. Requests between other
+        people are never shown, also not to an admin. Nothing about events or amounts is part
+        of a request.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Pending requests of the caller.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BearerRequests" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
+  /v1/groups/{group_id}/bearer-requests/{request_id}:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/BearerRequestId"
+    delete:
+      operationId: groupBearerRequestCancel
+      tags: [groups]
+      summary: Cancel a request the caller made
+      x-opendong-since: "0.5.1"
+      x-opendong-status: planned
+      description: |
+        Only who made the request. A request of someone else, also one that waits for the
+        caller's answer, answers 404 like an unknown id.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "204": { description: Cancelled. }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
+        "409": { $ref: "#/components/responses/RequestClosed" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /v1/groups/{group_id}/bearer-requests/{request_id}/accept:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/BearerRequestId"
+    post:
+      operationId: groupBearerRequestAccept
+      tags: [groups]
+      summary: Accept to pay for a member, or to become a dependent's guardian
+      x-opendong-since: "0.5.1"
+      x-opendong-status: planned
+      description: |
+        Only the person asked. Everything is judged again at this moment. For `bearer` the
+        member and the dependents that come along (ADR-0004, R6) move to the caller; this
+        applies to every event that is not finalized, and the caller sees those events from
+        now on. For `guardian` the dependent gets the caller as guardian and the caller's
+        current bearer as bearer. 409 `bearer_chain` while the result would be a chain (the
+        request stays pending), 409 `request_closed` for a request that was answered,
+        cancelled, has expired or no longer can be accepted.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "204": { description: Accepted. }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
+        "409":
+          description: "`request_closed` or `bearer_chain`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /v1/groups/{group_id}/bearer-requests/{request_id}/decline:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/BearerRequestId"
+    post:
+      operationId: groupBearerRequestDecline
+      tags: [groups]
+      summary: Decline a request that waits for the caller
+      x-opendong-since: "0.5.1"
+      x-opendong-status: planned
+      description: |
+        Only the person asked. Nothing else changes. The same request can be made again
+        after 7 days.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "204": { description: Declined. }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
+        "409": { $ref: "#/components/responses/RequestClosed" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
   /v1/groups/{group_id}/invites:
     parameters:
       - $ref: "#/components/parameters/GroupId"
@@ -1565,7 +1680,10 @@ paths:
         Every `person_id` must be an active person of this group, once (400 `invalid_person`).
         A `weight_permille` override is 1..1000. A `bearer_person_id` override must be an
         eligible bearer: an active member of the group who bears their own share, attending or
-        not (400 `invalid_bearer`). Removing a person that a guest names as sponsor answers 409
+        not (400 `invalid_bearer`). Since 0.5.1 (ADR-0017) an override that changes may only
+        name the attendee themself, the dependent's guardian, the attendee's current bearer or
+        the caller (403 `bearer_not_allowed`); an override that stays as it is saves as
+        before. Removing a person that a guest names as sponsor answers 409
         `invalid_sponsor`; change the guest first. A change after which the caller could no
         longer see the event (an attending admin who bears no other attendee removing
         themself) answers 409 `would_lose_access`. Since 0.3.0 leaving out a payer of a live
@@ -1593,7 +1711,11 @@ paths:
               schema: { $ref: "#/components/schemas/EventDetail" }
         "400": { $ref: "#/components/responses/BadInput" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403": { $ref: "#/components/responses/NotAdmin" }
+        "403":
+          description: "`not_admin` or `bearer_not_allowed` (since 0.5.1)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "404": { $ref: "#/components/responses/EventNotFound" }
         "409":
           description: "`not_editable`, `invalid_sponsor`, `would_lose_access` or `attendee_is_payer` (since 0.3.0)."
@@ -1638,7 +1760,11 @@ paths:
               schema: { $ref: "#/components/schemas/EventAttendee" }
         "400": { $ref: "#/components/responses/BadInput" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403": { $ref: "#/components/responses/NotAdmin" }
+        "403":
+          description: "`not_admin` or `bearer_not_allowed` (since 0.5.1)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "404": { $ref: "#/components/responses/EventNotFound" }
         "409": { $ref: "#/components/responses/NotEditable" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
@@ -3663,6 +3789,11 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    BearerRequestId:
+      name: request_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     InviteId:
       name: invite_id
       in: path
@@ -3847,7 +3978,7 @@ components:
             unauthenticated, not_found, rate_limited, balance_not_zero, unavailable.
             Group codes: invalid_group_name, invalid_field, invalid_person, not_admin,
             last_admin, bearer_chain, bearer_not_allowed, guardian_not_allowed, invalid_invite,
-            limit_reached.
+            limit_reached; since 0.5.1 request_closed and request_declined.
             Event codes: invalid_event_name, invalid_dates, invalid_location, invalid_cursor,
             invalid_bearer, invalid_sponsor, invalid_organizer, invalid_transition,
             not_editable, event_not_started, no_attendees, would_lose_access (plus
@@ -4072,6 +4203,58 @@ components:
           description: Dependents only; the member who manages them.
         is_me: { type: boolean }
         joined_at: { type: string, format: date-time }
+        bearer_request:
+          description: |
+            Since 0.5.1. The pending request the caller made for this person: a new bearer for
+            a member, a new guardian for a dependent. Null or absent otherwise, and always for
+            everyone but the asker.
+          oneOf:
+            - { $ref: "#/components/schemas/PersonBearerRequest" }
+            - { type: "null" }
+    BearerRequestKind:
+      description: "`bearer`: pay for a member and their household. `guardian`: take over a dependent."
+      type: string
+      enum: [bearer, guardian]
+    PersonBearerRequest:
+      type: object
+      required: [id, kind, to_person_id, expires_at]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { $ref: "#/components/schemas/BearerRequestKind" }
+        to_person_id:
+          type: string
+          format: uuid
+          description: The member who is asked.
+        expires_at: { type: string, format: date-time }
+    BearerRequest:
+      type: object
+      description: |
+        A pending request (ADR-0017). `person_id` is who the request is about: the member who
+        wants another payer, or the dependent to hand over. `requested_by_person_id` is the
+        asker and `to_person_id` the member who is asked. `dependent_ids` of an incoming
+        request are the dependents that come along on accept; it is empty for an outgoing one.
+      required: [id, kind, person_id, to_person_id, requested_by_person_id, dependent_ids, created_at, expires_at]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { $ref: "#/components/schemas/BearerRequestKind" }
+        person_id: { type: string, format: uuid }
+        to_person_id: { type: string, format: uuid }
+        requested_by_person_id: { type: string, format: uuid }
+        dependent_ids:
+          type: array
+          items: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+    BearerRequests:
+      type: object
+      required: [incoming, outgoing]
+      properties:
+        incoming:
+          type: array
+          items: { $ref: "#/components/schemas/BearerRequest" }
+        outgoing:
+          type: array
+          items: { $ref: "#/components/schemas/BearerRequest" }
     InviteCode:
       description: |
         10 characters of Crockford base32, shown as "ABCDE-FGHJK". Lower case, spaces and
@@ -4717,6 +4900,23 @@ components:
           description: Since 0.4.0. Personal debts of the user, without the other person.
           type: array
           items: { $ref: "#/components/schemas/ExportDebt" }
+        bearer_requests:
+          description: Since 0.5.1. Payer and guardian requests the user made or was asked, without any other person.
+          type: array
+          items:
+            type: object
+            required: [id, group_id, kind, direction, status, basis, created_at, expires_at, decided_at, ended_at]
+            properties:
+              id: { type: string, format: uuid }
+              group_id: { type: string, format: uuid }
+              kind: { $ref: "#/components/schemas/BearerRequestKind" }
+              direction: { type: string, enum: [sent, received] }
+              status: { type: string, enum: [pending, accepted, declined, cancelled, ended] }
+              basis: { type: string, enum: [accepted, before_consent] }
+              created_at: { type: string, format: date-time }
+              expires_at: { type: string, format: date-time }
+              decided_at: { type: [string, "null"], format: date-time }
+              ended_at: { type: [string, "null"], format: date-time }
         chat_messages:
           description: Added with the chat (ADR-0010). The user's own messages, also from left groups.
           type: array
@@ -5475,6 +5675,11 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
     InvalidInvite:
       description: "`invalid_invite`: wrong, expired, revoked, declined or used-up invite (same answer)."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    RequestClosed:
+      description: "`request_closed`: the request is no longer pending."
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
