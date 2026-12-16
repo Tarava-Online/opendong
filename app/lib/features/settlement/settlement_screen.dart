@@ -744,7 +744,11 @@ class _SuggestionCard extends StatelessWidget {
                     ),
                   ),
                   child: Text(
-                    household ? l10n.settlementHouseholdRecord : action.$1,
+                    // Who receives confirms at once, so their button keeps
+                    // saying that they record a receipt.
+                    household && iPay
+                        ? l10n.settlementHouseholdRecord
+                        : action.$1,
                   ),
                 ),
               ),

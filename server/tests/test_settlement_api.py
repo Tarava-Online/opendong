@@ -133,35 +133,45 @@ async def test_each_member_sees_only_their_own_transfers(
         assert_only(world, seen, *pair)
 
 
-async def test_a_household_is_set_off_first(world: World, app_sessionmaker: Sm) -> None:
-    """Alice bears Bob. Dan owes Bob 600 and Alice owes Carol 150: the pair Alice and Bob is
-    marked, and Dan pays the creditors of the journal."""
+async def _set_bearer(world: World, person: str, bearer: str) -> None:
     await admin_query(
         world.alice.api.db_env.admin_url,
         "UPDATE group_people SET bearer_person_id = :b WHERE id = :p",
-        b=world.pid["alice"],
-        p=world.pid["bob"],
+        b=world.pid[bearer],
+        p=world.pid[person],
     )
+
+
+async def test_a_transfer_inside_a_household_is_marked(world: World, app_sessionmaker: Sm) -> None:
+    await _set_bearer(world, "bob", "alice")
     await debt(world, app_sessionmaker, "dan", "dan", "bob", 600)
-    await debt(world, app_sessionmaker, "alice", "alice", "carol", 150)
-    alice = await settlement(world.alice, world)
+    await debt(world, app_sessionmaker, "alice", "alice", "bob", 150)
     inside = {**row(world, "alice", "bob", 150, payee="bob"), "household": True}
+    alice = await settlement(world.alice, world)
     assert alice == {"balance": -150, "deposit": 0, "transfers": [inside]}
     assert_only(world, alice, "alice", "bob")
-    bob = await settlement(world.bob, world)
-    assert bob["transfers"] == [
+    assert (await settlement(world.bob, world))["transfers"] == [
+        row(world, "dan", "bob", 600),
         {**inside, "payee_account": None},
-        row(world, "dan", "bob", 450),
     ]
-    dan = await settlement(world.dan, world)
-    assert dan["transfers"] == [
-        row(world, "dan", "bob", 450, payee="bob"),
-        row(world, "dan", "carol", 150, payee="carol"),
-    ]
-    # Recorded like any other payment, it leaves only the others.
+    # Recorded like any other payment, it leaves only the other one.
     await pay(world, app_sessionmaker, "bob", "alice", "bob", 150)
     assert (await settlement(world.alice, world))["transfers"] == []
-    assert (await settlement(world.bob, world))["transfers"] == [row(world, "dan", "bob", 450)]
+    assert (await settlement(world.bob, world))["transfers"] == [row(world, "dan", "bob", 600)]
+
+
+async def test_naming_a_bearer_does_not_steer_the_plan(world: World, app_sessionmaker: Sm) -> None:
+    """Nobody is asked before they are named as a bearer, so a debtor who names a creditor must
+    not be paired with them: that would show the creditor's balance and card."""
+    await debt(world, app_sessionmaker, "dan", "dan", "alice", 500)
+    await debt(world, app_sessionmaker, "bob", "bob", "carol", 263)
+    before = {name: await settlement(getattr(world, name), world) for name in MEMBERS}
+    r = await world.dan.patch(
+        url(world, f"/people/{world.pid['dan']}"), {"bearer_person_id": world.pid["carol"]}
+    )
+    assert r.status_code == 200, r.text
+    assert {name: await settlement(getattr(world, name), world) for name in MEMBERS} == before
+    assert_only(world, before["dan"], "dan", "alice")
 
 
 async def test_an_admin_who_takes_no_part_sees_nothing(world: World, app_sessionmaker: Sm) -> None:

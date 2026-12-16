@@ -1,5 +1,5 @@
 {
-  "description": "Golden vectors of the settlement plan, the pending items and fund cover (ADR-0007). Synthetic data; expected values are worked out by hand. A null 'from' is the fund. 'bearers' and 'household' are optional: without them everyone bears their own share.",
+  "description": "Golden vectors of the settlement plan, the pending items and fund cover (ADR-0007). Synthetic data; expected values are worked out by hand. A null 'from' is the fund.",
   "plan": [
     {
       "name": "fund-first",
@@ -150,77 +150,6 @@
         "inactive": []
       },
       "expected": []
-    },
-    {
-      "name": "household-first",
-      "why": "0d bears 0e. 0d owes 150 and 0e is owed 600, so they set off 150 first. 0e stays a creditor of 450 and is paid directly; the bearer 0d is never paid in their place.",
-      "input": {
-        "balances": {
-          "00000000-0000-0000-0000-00000000000a": -1900,
-          "00000000-0000-0000-0000-00000000000b": 1607,
-          "00000000-0000-0000-0000-00000000000c": -157,
-          "00000000-0000-0000-0000-00000000000d": -150,
-          "00000000-0000-0000-0000-00000000000e": 600
-        },
-        "free_cash": 0,
-        "inactive": [],
-        "bearers": {
-          "00000000-0000-0000-0000-00000000000a": "00000000-0000-0000-0000-00000000000a",
-          "00000000-0000-0000-0000-00000000000b": "00000000-0000-0000-0000-00000000000b",
-          "00000000-0000-0000-0000-00000000000c": "00000000-0000-0000-0000-00000000000c",
-          "00000000-0000-0000-0000-00000000000d": "00000000-0000-0000-0000-00000000000d",
-          "00000000-0000-0000-0000-00000000000e": "00000000-0000-0000-0000-00000000000d"
-        }
-      },
-      "expected": [
-        {"from": "00000000-0000-0000-0000-00000000000d", "to": "00000000-0000-0000-0000-00000000000e", "amount": 150, "household": true},
-        {"from": "00000000-0000-0000-0000-00000000000a", "to": "00000000-0000-0000-0000-00000000000b", "amount": 1607},
-        {"from": "00000000-0000-0000-0000-00000000000a", "to": "00000000-0000-0000-0000-00000000000e", "amount": 293},
-        {"from": "00000000-0000-0000-0000-00000000000c", "to": "00000000-0000-0000-0000-00000000000e", "amount": 157}
-      ]
-    },
-    {
-      "name": "household-before-the-fund",
-      "why": "The household of 0a sets off 100 first; the fund then pays the 50 that 0b is still owed.",
-      "input": {
-        "balances": {
-          "00000000-0000-0000-0000-00000000000a": -100,
-          "00000000-0000-0000-0000-00000000000b": 150
-        },
-        "free_cash": 50,
-        "inactive": [],
-        "bearers": {
-          "00000000-0000-0000-0000-00000000000b": "00000000-0000-0000-0000-00000000000a"
-        }
-      },
-      "expected": [
-        {"from": "00000000-0000-0000-0000-00000000000a", "to": "00000000-0000-0000-0000-00000000000b", "amount": 100, "household": true},
-        {"from": null, "to": "00000000-0000-0000-0000-00000000000b", "amount": 50}
-      ]
-    },
-    {
-      "name": "household-of-a-third-person",
-      "why": "0c bears both 0a and 0b and has no balance. The pair is set off although 0d is an exact match for 0b.",
-      "input": {
-        "balances": {
-          "00000000-0000-0000-0000-00000000000a": -50,
-          "00000000-0000-0000-0000-00000000000b": 80,
-          "00000000-0000-0000-0000-00000000000d": -80,
-          "00000000-0000-0000-0000-00000000000e": 50
-        },
-        "free_cash": 0,
-        "inactive": [],
-        "bearers": {
-          "00000000-0000-0000-0000-00000000000a": "00000000-0000-0000-0000-00000000000c",
-          "00000000-0000-0000-0000-00000000000b": "00000000-0000-0000-0000-00000000000c",
-          "00000000-0000-0000-0000-00000000000c": "00000000-0000-0000-0000-00000000000c"
-        }
-      },
-      "expected": [
-        {"from": "00000000-0000-0000-0000-00000000000a", "to": "00000000-0000-0000-0000-00000000000b", "amount": 50, "household": true},
-        {"from": "00000000-0000-0000-0000-00000000000d", "to": "00000000-0000-0000-0000-00000000000e", "amount": 50},
-        {"from": "00000000-0000-0000-0000-00000000000d", "to": "00000000-0000-0000-0000-00000000000b", "amount": 30}
-      ]
     }
   ],
   "apply_pending": [

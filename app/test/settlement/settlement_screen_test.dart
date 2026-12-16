@@ -338,6 +338,24 @@ void main() {
     });
   });
 
+  testWidgets('who receives inside a household still records a receipt',
+      (tester) async {
+    final server = _Server()
+      ..settlement = mySettlementJson(
+        transfers: [
+          settlementTransferJson(
+            from: partyJson('member', 'p2'),
+            to: partyJson('member', 'p1'),
+            household: true,
+          ),
+        ],
+      );
+    await _open(tester, server);
+
+    expect(_button(FilledButton, 'ثبت دریافت'), findsOneWidget);
+    expect(_button(FilledButton, 'ثبت تسویه'), findsNothing);
+  });
+
   testWidgets('the caller saves their own statement as a PDF', (tester) async {
     final saved = <(String, Uint8List)>[];
     await _open(tester, _Server(), saved: saved);

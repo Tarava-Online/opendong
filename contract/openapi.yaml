@@ -5227,8 +5227,8 @@ components:
         household:
           type: boolean
           description: |
-            Both sides have the same bearer, so no money may need to move. Recorded like any
-            other payment. Since 0.11.3; an older server does not send it.
+            Both sides have the same bearer, so no money may need to move. A label: it does not
+            change who is told to pay whom. Recorded like any other payment. Since 0.11.3; an older server does not send it.
         payee_account:
           anyOf:
             - $ref: "#/components/schemas/PaymentAccount"
