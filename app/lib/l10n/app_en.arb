@@ -896,6 +896,7 @@
   "gamesErrorLocked": "Opening a room is locked for this group",
   "gamesErrorLevel": "This level is not open yet",
   "gamesErrorNotAllowed": "You may not do that",
+  "gamesErrorBandGuardian": "Only the phone of the guardian can raise the level of a child",
   "gamesErrorWrongPhase": "Not possible right now; the screen will refresh itself",
   "gamesErrorNotEnough": "Not enough players",
   "gamesErrorRoomFull": "The room is full",

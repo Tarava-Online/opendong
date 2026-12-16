@@ -109,6 +109,9 @@ class FakeGamesRepository implements GamesRepository {
   /// What `open` throws; null lets it succeed.
   GamesException? openFailure;
 
+  /// What `patchPlayer` throws; null lets it succeed.
+  GamesException? patchFailure;
+
   @override
   Future<Room?> room(
     String groupId,
@@ -186,6 +189,8 @@ class FakeGamesRepository implements GamesRepository {
     Map<String, Object?> changes,
   ) async {
     calls.add('patch $playerId $changes');
+    final failure = patchFailure;
+    if (failure != null) throw failure;
     return answer;
   }
 

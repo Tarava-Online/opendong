@@ -3,6 +3,7 @@ import 'package:dongino/api/groups_api.dart';
 import 'package:dongino/features/games/end_screen.dart';
 import 'package:dongino/features/games/lobby_screen.dart';
 import 'package:dongino/games/game_models.dart';
+import 'package:dongino/games/games_api.dart';
 import 'package:dongino/groups/group_providers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
@@ -141,6 +142,20 @@ void main() {
       ),
     );
     expect(textOf(tester, const Key('band-hint-p4')), contains('دو برابر'));
+  });
+
+  testWidgets('bands: a refused raise says that only the guardian can do it', (
+    tester,
+  ) async {
+    final rig = await _pumpLobby(tester, _lobby(mine: ['p1']));
+    rig.repo.patchFailure = const GamesException(
+      GamesErrors.notAllowed,
+      statusCode: 403,
+    );
+    await tapKey(tester, const Key('band-p4-teen'));
+    await tester.pump();
+    expect(rig.repo.calls, ['patch p4 {band: teen}']);
+    expect(find.textContaining('گوشی سرپرستش'), findsOneWidget);
   });
 
   testWidgets('nokhodi: the switch is sent', (tester) async {

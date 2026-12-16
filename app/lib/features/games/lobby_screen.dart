@@ -55,7 +55,18 @@ class _LobbyViewState extends ConsumerState<LobbyView> {
   }
 
   Future<void> _patch(String playerId, Map<String, Object?> changes) async {
-    _report(await widget.controller.patchPlayer(playerId, changes));
+    final error = await widget.controller.patchPlayer(playerId, changes);
+    if (error == null || !mounted) return;
+    // The server lets only the guardian's phone raise a child above the level
+    // that follows from the share weight.
+    final raised =
+        error.code == GamesErrors.notAllowed && changes.containsKey('band');
+    if (!raised) return _report(error);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(AppLocalizations.of(context).gamesErrorBandGuardian),
+      ),
+    );
   }
 
   @override

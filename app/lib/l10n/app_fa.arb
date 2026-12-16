@@ -986,6 +986,7 @@
   "gamesErrorLocked": "ساختن اتاق برای این گروه قفل است",
   "gamesErrorLevel": "این سطح هنوز باز نیست",
   "gamesErrorNotAllowed": "این کار از تو برنمی‌آید",
+  "gamesErrorBandGuardian": "بالا بردن سطح بچه فقط از گوشی سرپرستش ممکن است",
   "gamesErrorWrongPhase": "الان این کار ممکن نیست؛ صفحه خودش تازه می‌شود",
   "gamesErrorNotEnough": "بازیکن کافی نیست",
   "gamesErrorRoomFull": "اتاق پر است",
