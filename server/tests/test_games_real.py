@@ -90,3 +90,32 @@ async def test_the_word_of_pantomime_reaches_the_phone_of_the_actor_only(w: Worl
         else:
             assert not seen.get("secret")
             assert json.dumps(word, ensure_ascii=False) not in json.dumps(seen, ensure_ascii=False)
+
+
+async def test_the_room_shows_the_teams_that_play(w: World) -> None:
+    """Nobody picked a team in the lobby: the phones still need to know who judges whom."""
+    room = await play(w, "pantomime")
+    for user in (w.alice, w.bob, w.carol):
+        players = (await get_room(w, user, room)).json()["players"]
+        assert sorted(p["team"] for p in players) == [0, 0, 1, 1]
+    actor = room["view"]["actor_id"]
+    team = {p["id"]: p["team"] for p in room["players"]}
+    assert team[actor] == room["view"]["team"]
+    phones = {w.a: w.alice, w.kid: w.alice, w.b: w.bob, w.c: w.carol}
+    assert (await act(w, phones[actor], room, actor, "begin")).status_code == 200
+    judge = next(i for i, t in team.items() if t != team[actor])
+    done = await act(w, phones[judge], room, judge, "correct")
+    assert (done.status_code, done.json()["view"]["phase"]) == (200, "result"), done.text
+
+
+async def test_the_teams_of_the_lobby_are_kept(w: World) -> None:
+    room = await open_room(w, w.alice, game="pantomime", level="family")
+    await join(w, w.alice, room, w.a, w.kid)
+    await join(w, w.bob, room)
+    await join(w, w.carol, room)
+    wanted = {w.a: 1, w.kid: 0, w.b: 1, w.c: 0}
+    for pid, team in wanted.items():
+        url = f"{w.base()}/rooms/{room['id']}/players/{pid}"
+        assert (await w.alice.patch(url, {"team": team})).status_code == 200
+    started = (await start(w, w.alice, room)).json()
+    assert {p["id"]: p["team"] for p in started["players"]} == wanted

@@ -61,7 +61,7 @@ def vote_all(state, ctx, ids, agree, now):
 
 
 def test_options_defaults_and_bounds():
-    assert E.options({}) == {"rounds": 2, "seconds": 60, "balance": "random"}
+    assert E.options({}) == {"rounds": 2, "seconds": 60, "balance": "keep"}
     assert E.options({"rounds": 5, "seconds": 180, "balance": "keep"}) == {
         "rounds": 5,
         "seconds": 180,

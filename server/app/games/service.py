@@ -275,6 +275,11 @@ class GameService:
         roster = with_guests(roster, room)
         mine = controlled(roster)
         scores = engine.scores(room.state) if room.status != "lobby" else {}
+        # The engine spreads players without a team at the start, so in play the teams are in its
+        # state; the entry keeps the choice of the lobby for the next game.
+        teams: dict[str, int | None] = {}
+        if engine.teams and room.status != "lobby":
+            teams = {p["id"]: p["team"] for p in room.state["players"]}
         players: list[dict[str, Any]] = []
         my_ids: list[uuid.UUID] = []
         for entry in room.players:
@@ -290,7 +295,7 @@ class GameService:
                     "band": entry["band"],
                     "nokhodi": entry["nokhodi"],
                     "driver": entry["driver"],
-                    "team": entry["team"],
+                    "team": teams.get(entry["id"], entry["team"]),
                     "score": int(scores.get(entry["id"], 0)),
                     "left": gone,
                 }

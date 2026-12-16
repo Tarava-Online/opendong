@@ -200,7 +200,7 @@ class Pantomime:
 
     def options(self, raw: dict) -> dict:
         raw = check_keys(raw, ("rounds", "seconds", "balance"))
-        balance = raw.get("balance", "random")
+        balance = raw.get("balance", "keep")
         if balance not in BALANCES:
             raise GameError("invalid_action")
         return {

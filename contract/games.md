@@ -159,7 +159,8 @@ player. The phone covers it until the player taps.
 ### 4.1 pantomime (2 teams, 4 to 20 players, family and friends)
 
 Options: `rounds` 1 to 5 (default 2), `seconds` 30 to 180 (default 60), `balance` `random` or `keep`
-(default `random`). `keep` uses the teams of the lobby; players without a team are spread. A team needs 2
+(default `keep`). `keep` uses the teams of the lobby; players without a team are spread. While the room is
+`playing` or `finished`, `team` of a player in `Room` is the team they play in. A team needs 2
 players. One round is one turn per team; actors of a team take turns.
 
 View: `{phase, round, rounds, team, actor_id, choices, category, points, secret, team_scores: [0, 0], words_done, word, objection,
