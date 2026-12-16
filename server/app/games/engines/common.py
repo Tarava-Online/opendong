@@ -156,10 +156,11 @@ def draw(
     kind: str | None = None,
     max_difficulty: int | None = None,
     avoid: str | None = None,
+    order: Sequence[int] | None = None,
 ) -> tuple[PackItem, list[str]]:
     """One item that has not been used; ``used`` is returned as a new list.
 
-    The first difficulty of the band that still has an item wins; after the list any item that the
+    The first difficulty of the band (or of ``order``) that still has an item wins; after the list any item that the
     level rule allows. When the pool is empty it starts again (only the items of this pool).
     """
     pool = allowed_items(items, family, kind, max_difficulty)
@@ -174,7 +175,7 @@ def draw(
     if avoid is not None and len(left) > 1:
         left = [i for i in left if i.id != avoid]
     chosen = None
-    for difficulty in DIFFICULTIES[band]:
+    for difficulty in order or DIFFICULTIES[band]:
         same = [i for i in left if i.difficulty == difficulty]
         if same:
             chosen = rng.choice(same)

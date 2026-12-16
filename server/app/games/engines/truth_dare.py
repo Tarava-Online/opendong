@@ -25,11 +25,35 @@ from app.games.engines.common import (
 VOTE_MS = 20_000
 PASSES = 2
 KINDS = ("truth", "dare")
+OTHER = "{b}"  # the app puts the name of another player here
+# Adults and teens skip the cards for children while there are others. The sharper cards (4) come in
+# the second half of the game.
+ORDERS = {"adult": ((3, 4, 2, 1), (4, 3, 2, 1)), "teen": ((3, 2, 1), (3, 2, 1))}
 ACTIONS = ("choose", "done", "pass", "vote", "next")
 
 
 def _voters(s: dict) -> list[str]:
     return [p["id"] for p in active(s) if p["id"] != s["current"]]
+
+
+def _others(s: dict, level: str) -> list[str]:
+    """Who can be named on a card of this level: only adults on a card for friends."""
+    return [
+        p["id"]
+        for p in active(s)
+        if p["id"] != s["current"] and (level == "family" or p["band"] == "adult")
+    ]
+
+
+def _deal(s: dict, p: dict, kind: str, ctx: Ctx) -> None:
+    """A card for the player, with another player for its name."""
+    items = [i for i in ctx.items if OTHER not in i.text or _others(s, i.level)]
+    late = s["cards_left"] * 2 <= s["cards"]
+    order = ORDERS[p["band"]][late] if p["band"] in ORDERS else None
+    family = p["band"] != "adult"
+    item, s["used"] = draw(items, s["used"], p["band"], family, ctx.rng, kind=kind, order=order)
+    other = ctx.rng.choice(_others(s, item.level)) if OTHER in item.text else None
+    s["card"] = {**snap(item), "other": other}
 
 
 def _finish(s: dict) -> None:
@@ -79,6 +103,7 @@ class TruthDare:
             "phase": "choose",
             "players": rows,
             "current": rows[ctx.rng.randrange(len(rows))]["id"],
+            "cards": opts["cards"],
             "cards_left": opts["cards"],
             "card": None,
             "deadline": None,
@@ -162,10 +187,7 @@ class TruthDare:
             kind = data.get("kind")
             if kind not in KINDS:
                 raise GameError("invalid_action")
-            item, s["used"] = draw(
-                ctx.items, s["used"], p["band"], p["band"] != "adult", ctx.rng, kind=kind
-            )
-            s["card"] = snap(item)
+            _deal(s, p, kind, ctx)
             s["cards_left"] -= 1
             s["phase"] = "card"
         elif type == "done":
@@ -195,6 +217,7 @@ class TruthDare:
         card = None
         if s["card"] is not None:
             card = {k: s["card"][k] for k in ("id", "kind", "text")}
+            card["other_id"] = s["card"]["other"]
         cur = s["current"]
         return {
             "phase": s["phase"],

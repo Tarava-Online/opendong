@@ -231,3 +231,19 @@ def test_a_pack_is_read_once(tmp_path):
 def test_the_packs_of_the_repository_are_valid():
     # The content may not be there yet; what is there must load.
     Packs(PACK_DIR).validate()
+
+
+def test_only_the_cards_of_truth_dare_have_a_place_for_a_name():
+    packs = Packs(PACK_DIR)
+    for game in ("pantomime", "truth_dare", "esm_famil", "chance"):
+        for i in packs.items(game, "friends"):
+            rest = i.text.replace("{b}", "") if game == "truth_dare" else i.text
+            assert "{" not in rest and "}" not in rest, i.id
+
+
+def test_truth_dare_has_enough_cards_without_a_name_for_every_band():
+    cards = Packs(PACK_DIR).items("truth_dare", "family")
+    for kind in ("truth", "dare"):
+        for difficulty in (1, 2, 3):
+            same = [c for c in cards if c.kind == kind and c.difficulty == difficulty]
+            assert len([c for c in same if "{b}" not in c.text]) >= 15

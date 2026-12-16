@@ -184,8 +184,10 @@ does not go below 0. The player score is the score of the team.
 
 Options: `cards` 5 to 60 (default 20). Pack `kind` is `truth` or `dare`.
 
-View: `{phase, player_id, card: {id, kind, text} | null, cards_left, passes_left, vote: {yes, no, voters,
-mine}}`. The card is public. `passes_left` is that of the current player (2 at the start).
+View: `{phase, player_id, card: {id, kind, text, other_id} | null, cards_left, passes_left, vote: {yes, no, voters,
+mine}}`. The card is public. When `text` holds `{b}`, the app
+puts the name of the player `other_id` there (null otherwise). A card of the level `friends` names only adults.
+Adults get cards of difficulty 3 first and of 4 in the second half of the game, teens 3. `passes_left` is that of the current player (2 at the start).
 
 | Phase | Deadline | Actions |
 | --- | --- | --- |

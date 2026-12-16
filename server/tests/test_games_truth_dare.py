@@ -2,7 +2,7 @@
 
 import pytest
 
-from app.games.engine import Ctx, Player
+from app.games.engine import Ctx, PackItem, Player
 from app.games.registry import ENGINES
 from tests.test_games_common import (
     at,
@@ -113,6 +113,7 @@ def test_choose_draws_a_public_card_of_the_kind():
                 "id": out["card"]["id"],
                 "kind": kind,
                 "text": out["card"]["text"],
+                "other_id": None,
             }
             assert view["cards_left"] == 9 and view["player_id"] == cur
         assert "level" not in E.view(out, frozenset(), ctx)["card"]
@@ -482,7 +483,7 @@ def test_the_view_holds_only_the_public_fields():
     for mine in viewers(["p0", "p1", "p2"]):
         view = E.view(state, mine, ctx)
         assert set(view) == {"phase", "player_id", "card", "cards_left", "passes_left", "vote"}
-        assert set(view["card"]) == {"id", "kind", "text"}
+        assert set(view["card"]) == {"id", "kind", "text", "other_id"}
         text = dump(view)
         assert "level" not in text and "used" not in text
 
@@ -546,3 +547,47 @@ def test_random_games_only_raise_game_errors_and_can_finish(batch):
         state = finish(state, items, seed)
         assert E.finished(state)
         assert all(v >= 0 for v in E.scores(state).values())
+
+
+# --- names on cards and the order of the cards ---------------------------------------------
+
+
+def card(n, level="family", difficulty=3, text="{b}?", kind="truth"):
+    return PackItem(f"c{n}", text, level, difficulty, None, kind)
+
+
+def pool(*cards):
+    return (*cards, card(90, text="plain", kind="dare"), card(91, text="plain", difficulty=1))
+
+
+def choose(state, ctx, pid="p0"):
+    state = {**state, "current": pid, "phase": "choose"}
+    return go(state, ctx, pid, "choose", {"kind": "truth"})
+
+
+def test_a_card_names_another_player_who_is_here():
+    for seed in range(30):
+        state, ctx = new(4, seed=seed, items=pool(card(1)))
+        state = E.leave(state, "p3", ctx)
+        out = choose(state, ctx)
+        view = E.view(out, frozenset(), ctx)["card"]
+        assert view["text"] == "{b}?" and view["other_id"] in ("p1", "p2")
+
+
+def test_a_card_for_friends_never_names_a_child():
+    items = pool(card(1, level="friends"))
+    for seed in range(30):
+        state, ctx = new(3, seed=seed, items=items, bands={1: "child"})
+        assert E.view(choose(state, ctx), frozenset(), ctx)["card"]["other_id"] == "p2"
+        state, ctx = new(2, seed=seed, items=items, bands={1: "child"})
+        assert E.view(choose(state, ctx), frozenset(), ctx)["card"]["id"] == "c91"
+
+
+def test_the_sharper_cards_come_in_the_second_half():
+    items = pool(card(1, text="warm"), card(2, text="sharp", difficulty=4))
+    state, ctx = new(2, items=items, cards=10)
+    assert choose(state, ctx)["card"]["text"] == "warm"
+    assert choose({**state, "cards_left": 5}, ctx)["card"]["text"] == "sharp"
+    # A child gets the easy ones all the time.
+    state, ctx = new(2, items=items, cards=10, bands={0: "child"})
+    assert choose({**state, "cards_left": 2}, ctx)["card"]["id"] == "c91"
