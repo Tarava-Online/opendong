@@ -1066,7 +1066,6 @@ paths:
       tags: [groups]
       summary: The caller's pending payer and guardian requests in the group
       x-opendong-since: "0.5.1"
-      x-opendong-status: planned
       description: |
         ADR-0017. `incoming` holds the requests that wait for the caller's answer, `outgoing`
         the ones the caller made. Expired requests are not listed. Requests between other
@@ -1090,7 +1089,6 @@ paths:
       tags: [groups]
       summary: Cancel a request the caller made
       x-opendong-since: "0.5.1"
-      x-opendong-status: planned
       description: |
         Only who made the request. A request of someone else, also one that waits for the
         caller's answer, answers 404 like an unknown id.
@@ -1110,7 +1108,6 @@ paths:
       tags: [groups]
       summary: Accept to pay for a member, or to become a dependent's guardian
       x-opendong-since: "0.5.1"
-      x-opendong-status: planned
       description: |
         Only the person asked. Everything is judged again at this moment. For `bearer` the
         member and the dependents that come along (ADR-0004, R6) move to the caller; this
@@ -1139,7 +1136,6 @@ paths:
       tags: [groups]
       summary: Decline a request that waits for the caller
       x-opendong-since: "0.5.1"
-      x-opendong-status: planned
       description: |
         Only the person asked. Nothing else changes. The same request can be made again
         after 7 days.

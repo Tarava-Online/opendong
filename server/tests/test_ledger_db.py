@@ -199,11 +199,7 @@ async def _guest_id(db_env: DbEnv, event_id: str, mode: str) -> str:
 async def test_a_sponsor_and_an_override_bearer_are_charged(
     db_env: DbEnv, world: World, app_sessionmaker: Sm, rich: Standard
 ) -> None:
-    r = await world.alice.patch(
-        world.url(rich.event, f"/attendees/{world.pid['bob']}"),
-        {"bearer_person_id": world.pid["dan"]},
-    )
-    assert r.status_code == 200, r.text
+    await world.stored_override(rich.event, "bob", "dan")
     charged = charges(world, {"alice": 1000, "carol": 1500, "dan": 1000})
     async with tenant(world, app_sessionmaker, "alice") as s:
         # Bob bears the child, Dan bears Bob; Carol sponsors a guest.
@@ -1203,11 +1199,7 @@ async def test_nobody_of_the_event_may_be_gone(
     charged = {name: 100 for name in who if name != "child"}
     charged["bob"] += 100  # the child
     if gone == "override bearer":
-        r = await organizer.patch(
-            world.url(event, f"/attendees/{world.pid['alice']}"),
-            {"bearer_person_id": world.pid["carol"]},
-        )
-        assert r.status_code == 200, r.text
+        await world.stored_override(event, "alice", "carol")
         charged["carol"] = charged.pop("alice")
     elif gone == "sponsor":
         # Sponsors attend, so the sponsor is checked as a guest's sponsor and an attendee.

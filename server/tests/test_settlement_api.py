@@ -134,11 +134,9 @@ async def test_each_member_sees_only_their_own_transfers(
 
 
 async def _set_bearer(world: World, person: str, bearer: str) -> None:
-    await admin_query(
-        world.alice.api.db_env.admin_url,
-        "UPDATE group_people SET bearer_person_id = :b WHERE id = :p",
-        b=world.pid[bearer],
-        p=world.pid[person],
+    pid = world.pid
+    await getattr(world, person).ask(
+        world.group, pid[person], getattr(world, bearer), bearer_person_id=pid[bearer]
     )
 
 
@@ -161,15 +159,13 @@ async def test_a_transfer_inside_a_household_is_marked(world: World, app_session
 
 
 async def test_naming_a_bearer_does_not_steer_the_plan(world: World, app_sessionmaker: Sm) -> None:
-    """Nobody is asked before they are named as a bearer, so a debtor who names a creditor must
-    not be paired with them: that would show the creditor's balance and card."""
+    """Also with the consent of the bearer (ADR-0017), a debtor who names a creditor must not be
+    paired with them: that would show the creditor's balance and card."""
     await debt(world, app_sessionmaker, "dan", "dan", "alice", 500)
     await debt(world, app_sessionmaker, "bob", "bob", "carol", 263)
     before = {name: await settlement(getattr(world, name), world) for name in MEMBERS}
-    r = await world.dan.patch(
-        url(world, f"/people/{world.pid['dan']}"), {"bearer_person_id": world.pid["carol"]}
-    )
-    assert r.status_code == 200, r.text
+    pid = world.pid
+    await world.dan.ask(world.group, pid["dan"], world.carol, bearer_person_id=pid["carol"])
     assert {name: await settlement(getattr(world, name), world) for name in MEMBERS} == before
     assert_only(world, before["dan"], "dan", "alice")
 

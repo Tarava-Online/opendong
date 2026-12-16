@@ -52,6 +52,7 @@ INVITE_CREATE_PER_GROUP = (20, 3600)
 PHONE_INVITE_PER_GROUP = (20, 86400)
 INVITE_FAILURES_PER_USER = (10, 3600)
 INVITE_FAILURES_PER_IP = (30, 3600)
+BEARER_REQUESTS_PER_USER = (10, 86400)
 # Size limits. Groups per user (30) and the join functions live in migration 0004.
 MAX_PEOPLE_PER_GROUP = 100
 # Active invite codes per group. Phone invites are not counted (the 202 of a phone invite must
@@ -63,6 +64,24 @@ PHONE_INVITE_DAYS = 30
 _SELECT_GROUP = text(
     "SELECT id, name, currency, custodian_person_id, created_at FROM groups WHERE id = :g"
 )
+# Row-level security shows the caller only the requests they made or are asked (ADR-0017).
+_PENDING_REQUESTS = text(
+    "SELECT id, kind, person_id, to_person_id, requested_by_person_id, created_at, expires_at "
+    "FROM bearer_consents WHERE group_id = :g AND status = 'pending' AND expires_at > now() "
+    "ORDER BY created_at, id"
+)
+_SAME_REQUEST = text(
+    "SELECT EXISTS (SELECT 1 FROM bearer_consents WHERE kind = :k AND person_id = :p "
+    "AND to_person_id = :t AND requested_by_person_id = app_current_person_id() "
+    "AND status = 'pending' AND expires_at > now())"
+)
+_REQUEST = text("SELECT outcome, request_id FROM bearer_request_create(:k, :p, :t)")
+_WITHDRAW = text("SELECT bearer_withdraw(:p)")
+_ANSWERS = {
+    "accept": text("SELECT bearer_request_accept(:i)"),
+    "decline": text("SELECT bearer_request_decline(:i)"),
+    "cancel": text("SELECT bearer_request_cancel(:i)"),
+}
 _COUNT_ACTIVE_INVITES = text(
     "SELECT count(*) FROM group_invites WHERE group_id = :g AND kind = 'code' "
     "AND revoked_at IS NULL AND expires_at > now() AND uses < max_uses"
@@ -101,16 +120,39 @@ def guardian_not_allowed() -> ApiError:
     return ApiError(403, "guardian_not_allowed")
 
 
+def _request_error(outcome: str) -> ApiError:
+    """The API error of an outcome of the request functions of migration 0027."""
+    match outcome:
+        case "not_found":
+            return not_found()
+        case "invalid":
+            return invalid_person()
+        case "not_admin":
+            return not_admin()
+        case "bearer_not_allowed" | "not_allowed":
+            return bearer_not_allowed()
+        case "guardian_not_allowed":
+            return guardian_not_allowed()
+        case "chain":
+            return ApiError(409, "bearer_chain")
+        case "declined":
+            return ApiError(409, "request_declined")
+        case "closed":
+            return ApiError(409, "request_closed")
+    raise RuntimeError(f"unknown outcome {outcome!r}")
+
+
 def _require_admin(roster: Roster) -> None:
     if not roster.is_admin:
         raise not_admin()
 
 
 def _new_bearer(roster: Roster, target: Person, body: PersonUpdateIn) -> uuid.UUID | None:
-    """The bearer an allowed update writes, ``None`` to keep it. A bearer sees the events of
+    """The bearer an allowed update asks for, ``None`` to keep it. A bearer sees the events of
     the people they pay for, so nobody names themself (ADR-0004, amended 2026-11-26): only a
-    member hands their own share to someone else, and a dependent is paid by the guardian or by
-    whoever pays the guardian."""
+    member asks someone else to pay their share, and a dependent is paid by the guardian or by
+    whoever pays the guardian. Another member as bearer, and a new guardian, take effect only
+    when that member accepts (ADR-0017)."""
     bearer_id = body.bearer_person_id
     if target.is_member:
         if bearer_id == target.bearer_person_id:
@@ -142,6 +184,21 @@ def _household_moves(roster: Roster, target: Person, bearer_id: uuid.UUID | None
         and p.bearer_person_id != bearer_id
         and p.bearer_person_id in (target.id, target.bearer_person_id)
     }
+
+
+def _comes_along(roster: Roster, request: Any) -> list[uuid.UUID]:
+    """The dependents that move with an accept of ``request``."""
+    if request["kind"] == "guardian":
+        return [request["person_id"]]
+    asker = roster.active_member(request["person_id"])
+    if asker is None:
+        return []
+    payers = (asker.id, asker.bearer_person_id)
+    return [
+        p.id
+        for p in roster.people.values()
+        if p.guardian_person_id == asker.id and p.bearer_person_id in payers
+    ]
 
 
 class GroupService:
@@ -182,8 +239,21 @@ class GroupService:
         )
         return {row.person_id: row for row in rows.all()}
 
+    async def _asked(self, s: AsyncSession, roster: Roster) -> dict[uuid.UUID, Any]:
+        """The caller's own pending requests, by the person they are about."""
+        rows = (await s.execute(_PENDING_REQUESTS, {"g": roster.group_id})).mappings().all()
+        return {
+            row["person_id"]: {k: row[k] for k in ("id", "kind", "to_person_id", "expires_at")}
+            for row in rows
+            if row["requested_by_person_id"] == roster.me.id
+        }
+
     def _person_payload(
-        self, person: Person, roster: Roster, profiles: dict[uuid.UUID, Any]
+        self,
+        person: Person,
+        roster: Roster,
+        profiles: dict[uuid.UUID, Any],
+        asked: dict[uuid.UUID, Any],
     ) -> dict[str, Any]:
         name, url = person.display_name, None
         if person.is_member:
@@ -205,13 +275,19 @@ class GroupService:
             "guardian_person_id": person.guardian_person_id,
             "is_me": person.id == roster.me.id,
             "joined_at": person.joined_at,
+            "bearer_request": asked.get(person.id),
         }
 
     async def _one_person(
         self, s: AsyncSession, member: Membership, person_id: uuid.UUID
     ) -> dict[str, Any]:
         roster = await read_roster(s, member.group_id, member.user_id)
-        return self._person_payload(roster.people[person_id], roster, await self._profiles(s))
+        return self._person_payload(
+            roster.people[person_id],
+            roster,
+            await self._profiles(s),
+            await self._asked(s, roster),
+        )
 
     # ------------------------------------------------------------------ groups
     async def list_groups(self, ctx: AuthContext) -> list[dict[str, Any]]:
@@ -282,8 +358,10 @@ class GroupService:
     # ------------------------------------------------------------------ people
     async def list_people(self, member: Membership) -> list[dict[str, Any]]:
         async with self._group(member) as (s, roster):
-            profiles = await self._profiles(s)
-            return [self._person_payload(p, roster, profiles) for p in roster.people.values()]
+            profiles, asked = await self._profiles(s), await self._asked(s, roster)
+            return [
+                self._person_payload(p, roster, profiles, asked) for p in roster.people.values()
+            ]
 
     async def create_dependent(self, member: Membership, body: DependentCreateIn) -> dict[str, Any]:
         async with self._group(member, lock=True) as (s, roster):
@@ -301,6 +379,8 @@ class GroupService:
             if len(roster.people) >= MAX_PEOPLE_PER_GROUP:
                 raise limit_reached()
             person_id = uuid.uuid4()
+            # A dependent for another member waits under the admin until that member accepts.
+            owner = guardian if guardian.id == roster.me.id else roster.me
             await s.execute(
                 text(
                     "INSERT INTO group_people (id, group_id, kind, display_name, "
@@ -313,11 +393,35 @@ class GroupService:
                     "n": name,
                     "w": body.weight_permille,
                     # The guardian, or whoever pays for the guardian: never a chain.
-                    "b": guardian.bearer_person_id,
-                    "guardian": guardian.id,
+                    "b": owner.bearer_person_id,
+                    "guardian": owner.id,
                 },
             )
+            if owner.id != guardian.id:
+                await self._ask(s, member, "guardian", person_id, guardian.id)
             return await self._one_person(s, member, person_id)
+
+    async def _ask(
+        self,
+        s: AsyncSession,
+        member: Membership,
+        kind: str,
+        person_id: uuid.UUID,
+        to_person_id: uuid.UUID,
+    ) -> uuid.UUID | None:
+        """Ask ``to_person_id`` for their consent, in the open transaction. ``None`` when nothing
+        new was asked: the same request is pending, or what it asks for already holds."""
+        params = {"k": kind, "p": person_id, "t": to_person_id}
+        if not (await s.execute(_SAME_REQUEST, params)).scalar_one():
+            await self.auth.limiter.hit(
+                "bearer-request:usr", str(member.user_id), *BEARER_REQUESTS_PER_USER
+            )
+        row = (await s.execute(_REQUEST, params)).one()
+        if row.outcome == "created":
+            return row.request_id
+        if row.outcome in ("exists", "holds"):
+            return None
+        raise _request_error(row.outcome)
 
     async def update_person(
         self, member: Membership, person_id: uuid.UUID, body: PersonUpdateIn
@@ -331,8 +435,13 @@ class GroupService:
             if target.is_member:
                 if sent & {"display_name", "guardian_person_id"}:
                     raise ApiError(400, "invalid_field")
-                # The one change a member who is not an admin makes: the own bearer.
-                if not (target.id == roster.me.id and sent == {"bearer_person_id"}):
+                # What a member who is not an admin changes: the own bearer, and the bearer of
+                # someone they pay for, back to that member (they stop paying).
+                stops_paying = (
+                    target.bearer_person_id == roster.me.id and body.bearer_person_id == target.id
+                )
+                allowed = target.id == roster.me.id or stops_paying
+                if not (allowed and sent == {"bearer_person_id"}):
                     _require_admin(roster)
             else:
                 if "role" in sent:
@@ -360,15 +469,25 @@ class GroupService:
                 self._check_bearer(roster, target, bearer_id, moved)
             if body.role == "member" and roster.is_last_admin(target):
                 raise ApiError(409, "last_admin")
+            # What needs consent is asked for and not written; the other fields apply at once.
+            ask: tuple[str, uuid.UUID] | None = None
+            withdraw, written = False, None
+            if target.is_member:
+                if bearer_id == target.id:
+                    withdraw = True
+                elif bearer_id is not None:
+                    ask = ("bearer", bearer_id)
+            elif guardian_id is not None and guardian_id != target.guardian_person_id:
+                ask = ("guardian", guardian_id)
+            else:
+                written = bearer_id
             await s.execute(
                 text(
                     "UPDATE group_people SET "
                     "display_name = COALESCE(CAST(:name AS text), display_name), "
                     "weight_permille = COALESCE(CAST(:weight AS integer), weight_permille), "
                     "bearer_person_id = COALESCE(CAST(:bearer AS uuid), bearer_person_id), "
-                    "role = COALESCE(CAST(:role AS text), role), "
-                    "guardian_person_id = "
-                    "COALESCE(CAST(:guardian AS uuid), guardian_person_id) "
+                    "role = COALESCE(CAST(:role AS text), role) "
                     "WHERE group_id = :g AND id = :p AND left_at IS NULL"
                 ),
                 {
@@ -376,20 +495,16 @@ class GroupService:
                     "p": target.id,
                     "name": name,
                     "weight": body.weight_permille,
-                    "bearer": bearer_id,
+                    "bearer": written,
                     "role": body.role,
-                    "guardian": guardian_id,
                 },
             )
-            if moved:
-                await s.execute(
-                    text(
-                        "UPDATE group_people SET bearer_person_id = :bearer "
-                        "WHERE group_id = :g AND left_at IS NULL "
-                        "AND id = ANY(CAST(:people AS uuid[]))"
-                    ),
-                    {"g": member.group_id, "bearer": bearer_id, "people": list(moved)},
-                )
+            if withdraw:
+                outcome = (await s.execute(_WITHDRAW, {"p": target.id})).scalar_one()
+                if outcome not in ("withdrawn", "unchanged"):
+                    raise _request_error(outcome)
+            if ask is not None:
+                await self._ask(s, member, ask[0], target.id, ask[1])
             if body.role == "member" and target.role == "admin":
                 await revoke_invites_of(s, roster.group_id, target.id)  # only admins invite
             return await self._one_person(s, member, target.id)
@@ -433,6 +548,27 @@ class GroupService:
                 {"g": member.group_id, "p": target.id},
             )
             await release_events(s)
+
+    # ------------------------------------------------------------------ requests (ADR-0017)
+    async def list_bearer_requests(self, member: Membership) -> dict[str, Any]:
+        async with self._group(member) as (s, roster):
+            rows = (await s.execute(_PENDING_REQUESTS, {"g": member.group_id})).mappings().all()
+            found: dict[str, list[dict[str, Any]]] = {"incoming": [], "outgoing": []}
+            for row in rows:
+                if row["requested_by_person_id"] == roster.me.id:
+                    found["outgoing"].append({**row, "dependent_ids": []})
+                elif row["to_person_id"] == roster.me.id:
+                    found["incoming"].append({**row, "dependent_ids": _comes_along(roster, row)})
+            return found
+
+    async def answer_bearer_request(
+        self, member: Membership, request_id: uuid.UUID, action: str
+    ) -> None:
+        async with tenant_session(member.user_id, member.group_id, sessionmaker=self.auth.sm) as s:
+            outcome = (await s.execute(_ANSWERS[action], {"i": request_id})).scalar_one()
+        # Raised after the commit: a request that can no longer be accepted stays closed.
+        if outcome not in ("accepted", "declined", "cancelled"):
+            raise _request_error(outcome)
 
     # ------------------------------------------------------------------ invites (admins)
     async def list_invites(self, member: Membership) -> list[dict[str, Any]]:

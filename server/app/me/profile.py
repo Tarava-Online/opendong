@@ -19,7 +19,7 @@ from app.chat.export import export_chat_messages
 from app.errors import ApiError, unauthenticated
 from app.events.files import export_files
 from app.expenses.export import export_expenses
-from app.groups.membership import export_groups, leave_all_groups
+from app.groups.membership import export_bearer_requests, export_groups, leave_all_groups
 from app.ledger.export import export_ledger
 from app.me.balance import BalanceGuard
 from app.me.images import ImageDecoder, process_avatar
@@ -164,6 +164,7 @@ class ProfileService:
                 .all()
             )
             groups = await export_groups(s)
+            bearer_requests = await export_bearer_requests(s)
             expenses = await export_expenses(s)
             ledger = await export_ledger(s)
             chat_messages = await export_chat_messages(s)
@@ -173,6 +174,7 @@ class ProfileService:
             "user": dict(user),
             "sessions": [dict(r) for r in sessions],
             "groups": groups,
+            "bearer_requests": bearer_requests,
             **expenses,
             **ledger,
             "chat_messages": chat_messages,

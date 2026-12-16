@@ -161,8 +161,11 @@ async def test_ninety_days_are_allowed(world: World) -> None:
 
 # ---------------------------------------------------------------- attendees
 async def test_replace_and_patch_attendees(world: World) -> None:
+    # Carol, an admin, names herself: a third person cannot be named (ADR-0017).
+    r = await world.alice.person(world.group, world.pid["carol"], role="admin")
+    assert r.status_code == 200, r.text
     event = await world.event(world.alice, ("alice", "carol"))
-    r = await world.alice.call(
+    r = await world.carol.call(
         "PUT",
         world.url(event, "/attendees"),
         {
@@ -198,10 +201,9 @@ async def test_attendee_rules(world: World) -> None:
     twice = {"attendees": world.attendees("alice", "alice")}
     assert error(await world.alice.call("PUT", url, twice)) == (400, "invalid_person")
     # A dependent bears nothing; neither does a member who is borne by someone else.
-    r = await world.carol.person(
-        world.group, world.pid["carol"], bearer_person_id=world.pid["alice"]
+    await world.carol.ask(
+        world.group, world.pid["carol"], world.alice, bearer_person_id=world.pid["alice"]
     )
-    assert r.status_code == 200, r.text
     for bearer in ("child", "carol"):
         body = {
             "attendees": [{"person_id": world.pid["alice"], "bearer_person_id": world.pid[bearer]}]
@@ -218,24 +220,16 @@ async def test_an_admin_cannot_remove_the_own_access(world: World) -> None:
 
 
 async def test_access_through_a_dependent_can_move_but_not_vanish(world: World) -> None:
-    kid = (await world.dan.dependent(world.group, "Dan kid"))["id"]
-    second = (await world.dan.dependent(world.group, "Dan kid 2"))["id"]
-    r = await world.alice.post(
-        world.base,
-        {"name": "n", "start_date": day(), "attendees": [{"person_id": kid}]},
-    )
-    event = r.json()
-    assert (await world.alice.post(world.url(event, "/publish"))).status_code == 200
-    r = await world.dan.patch(
-        world.url(event, f"/attendees/{kid}"), {"bearer_person_id": world.pid["alice"]}
-    )
+    kid = (await world.alice.dependent(world.group, "Alice kid"))["id"]
+    second = (await world.dan.dependent(world.group, "Dan kid"))["id"]
+    event = await world.event(world.alice, ("dan",))
+    # Dan stops attending and sees the event as the bearer of Alice's child only.
+    held = {"person_id": kid, "bearer_person_id": world.pid["dan"]}
+    r = await world.dan.call("PUT", world.url(event, "/attendees"), {"attendees": [held]})
+    assert r.status_code == 200, r.text
+    r = await world.dan.patch(world.url(event, f"/attendees/{kid}"), {"bearer_person_id": None})
     assert error(r) == (409, "would_lose_access")
-    body = {
-        "attendees": [
-            {"person_id": kid, "bearer_person_id": world.pid["alice"]},
-            {"person_id": second},
-        ]
-    }
+    body = {"attendees": [{"person_id": kid}, {"person_id": second}]}
     r = await world.dan.call("PUT", world.url(event, "/attendees"), body)
     assert r.status_code == 200, r.text
     assert set(by_person(r.json())) == {kid, second}
@@ -404,15 +398,12 @@ async def test_finalize_checks(world: World, clock: FixedClock) -> None:
 async def test_finalize_rechecks_bearers_and_sponsors(world: World, code: str) -> None:
     event = await world.event(world.alice, ("alice", "carol"))
     if code == "invalid_bearer":
-        r = await world.alice.patch(
-            world.url(event, f"/attendees/{world.pid['alice']}"),
-            {"bearer_person_id": world.pid["carol"]},
-        )
-        assert r.status_code == 200, r.text
+        await world.stored_override(event, "alice", "carol")
     else:
         await world.guest(world.alice, event, mode="sponsor", sponsor_person_id=world.pid["carol"])
-    r = await world.carol.person(world.group, world.pid["carol"], bearer_person_id=world.pid["bob"])
-    assert r.status_code == 200, r.text
+    await world.carol.ask(
+        world.group, world.pid["carol"], world.bob, bearer_person_id=world.pid["bob"]
+    )
     assert error(await world.alice.post(world.url(event, "/finalize"))) == (409, code)
     after = (await world.alice.get(world.url(event))).json()
     assert after["status"] == "scheduled"

@@ -205,6 +205,18 @@ async def leave_all_groups(
     return found_open
 
 
+async def export_bearer_requests(s: AsyncSession) -> list[dict[str, Any]]:
+    """The ``bearer_requests`` key of the data export: the user's own side, without any other
+    person (ADR-0017)."""
+    rows = await s.execute(
+        text(
+            "SELECT id, group_id, kind, direction, status, basis, created_at, expires_at, "
+            "decided_at, ended_at FROM my_bearer_request_export()"
+        )
+    )
+    return [dict(row) for row in rows.mappings().all()]
+
+
 async def export_groups(s: AsyncSession) -> list[dict[str, Any]]:
     """The ``groups`` key of the data export: own memberships (also left ones) and the
     dependents the user guards. No other member appears."""

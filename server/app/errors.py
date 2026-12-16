@@ -83,6 +83,10 @@ CHECK_VIOLATIONS: dict[str, tuple[int, str]] = {
     "opendong_custodian_has_cash": (409, "custodian_has_cash"),
     "opendong_custodian_pending": (409, "pending_fund_transfers"),
     # 0014_people_hardening has no API error: opendong_left_is_final.
+    # 0027_bearer_consent.
+    "opendong_bearer_consent": (403, "bearer_not_allowed"),
+    "opendong_guardian_consent": (403, "guardian_not_allowed"),
+    "opendong_override_bearer": (403, "bearer_not_allowed"),
     # 0013_settlement_access. Leaving and removal; an admin learns only that something is open.
     "opendong_member_open_state": (409, "open_balance"),
     # 0018_chat (ADR-0010). The messages carry no content.
