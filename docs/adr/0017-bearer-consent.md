@@ -95,6 +95,8 @@ A decline sends nothing.
 - A payer sees the member's open events, with costs and chat history, from the accept on.
 - App versions from before this change can ask (and show the old payer without explanation) but
   cannot answer. It fails closed. The server is released before the app.
+- Any change of a member's bearer, also a reset by an admin or the payer stopping, cancels that
+  member's own pending bearer request without a notice; they ask again if they still want it.
 - "A third person pays for this attendee tonight" is no longer possible unless that person sets
   it themself. An event-scoped request can be added later.
 - Consent to pay is not consent to show one's balance or card: household transfers stay a label
