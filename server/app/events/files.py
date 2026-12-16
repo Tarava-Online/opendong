@@ -38,6 +38,7 @@ from app.groups.membership import not_found
 from app.groups.service import Membership, limit_reached
 from app.me.images import ImageDecoder
 from app.me.upload import MAX_OVERHEAD_BYTES, read_part
+from app.push.notices import PushNotices
 from app.storage.outbox import ObjectDeleteQueue, own_key
 from app.storage.upload import stored_object
 
@@ -197,9 +198,11 @@ class EventFileService:
         deletes: ObjectDeleteQueue,
         decoder: ImageDecoder,
         server_quota: int,
+        notices: PushNotices | None = None,
     ) -> None:
         self.auth = auth
         self.events = events
+        self.notices = notices or PushNotices()
         self.store = auth.store
         self.deletes = deletes
         self.decoder = decoder
@@ -407,6 +410,8 @@ class EventFileService:
                         raise
                     # A refusal by name rolled back: the object is certainly unused.
                     raise ApiError(*known) from None
+                if stored == file_id:  # not for a replay
+                    await self.notices.event_file(s, file_id)
         created = stored == file_id
         if not created:  # the same upload was committed meanwhile
             await self.deletes.abandon(key, certainly_unused=True)

@@ -14,6 +14,8 @@ logger = logging.getLogger("opendong.push")
 
 _EVENT_FINALIZED = text("SELECT push_enqueue_event_finalized(:id)")
 _TRANSFER = text("SELECT push_enqueue_transfer(:id)")
+_CHAT_MESSAGE = text("SELECT push_enqueue_chat_message(:id)")
+_EVENT_FILE = text("SELECT push_enqueue_event_file(:id)")
 
 
 class PushNotices:
@@ -28,6 +30,14 @@ class PushNotices:
     async def transfer(self, s: AsyncSession, transfer_id: uuid.UUID) -> None:
         """For a transfer that was just created, confirmed or rejected."""
         await self._queue(s, _TRANSFER, transfer_id)
+
+    async def chat_message(self, s: AsyncSession, message_id: uuid.UUID) -> None:
+        """For a message that was just stored."""
+        await self._queue(s, _CHAT_MESSAGE, message_id)
+
+    async def event_file(self, s: AsyncSession, file_id: uuid.UUID) -> None:
+        """For a shared file that was just stored."""
+        await self._queue(s, _EVENT_FILE, file_id)
 
     async def _queue(self, s: AsyncSession, query: TextClause, object_id: uuid.UUID) -> None:
         if not self.enabled:
