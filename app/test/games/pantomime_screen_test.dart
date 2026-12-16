@@ -221,6 +221,24 @@ void main() {
     expect(rig.lastAction.type, 'foul');
   });
 
+  testWidgets('acting: one phone with both teams has the word and the judge', (
+    tester,
+  ) async {
+    final rig = await _pump(
+      tester,
+      _room(
+        _view('acting', withSecret: true),
+        mine: ['p1', 'p2', 'p3', 'p4'],
+        deadline: fixtureNow + 30000,
+      ),
+    );
+    expect(find.byKey(const Key('pt-skip')), findsOneWidget);
+    expect(find.byKey(const Key('pt-guess')), findsNothing);
+    await tapKey(tester, const Key('pt-correct'));
+    expect(rig.lastAction.type, 'correct');
+    expect(rig.lastAction.playerId, 'p2');
+  });
+
   testWidgets('acting: a team mate only guesses', (tester) async {
     await _pump(tester, _room(_view('acting'), mine: ['p3']));
     expect(find.byKey(const Key('pt-guess')), findsOneWidget);

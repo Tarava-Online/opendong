@@ -142,27 +142,29 @@ class PantomimeScreen extends StatelessWidget {
               textAlign: TextAlign.center,
               style: AppTypography.titleMd,
             ),
-          )
-        else ...[
-          SizedBox(height: tokens.spaceMd),
-          Text(
-            l10n.gamesPtJudgeTitle,
-            textAlign: TextAlign.center,
-            style: AppTypography.labelLg,
           ),
-          BigButton(
-            key: const Key('pt-correct'),
-            label: l10n.gamesPtCorrect,
-            onPressed: () =>
-                sendAction(context, controller, judge.id, 'correct'),
-          ),
-          BigButton(
-            key: const Key('pt-foul'),
-            label: l10n.gamesPtFoul,
-            kind: BigButtonKind.tonal,
-            onPressed: () => sendAction(context, controller, judge.id, 'foul'),
-          ),
-        ],
+      ],
+      // Also on the phone of the actor when it plays for the other team too
+      // (guests on one phone): nobody else could end the turn.
+      if (judge != null) ...[
+        SizedBox(height: tokens.spaceMd),
+        Text(
+          l10n.gamesPtJudgeTitle,
+          textAlign: TextAlign.center,
+          style: AppTypography.labelLg,
+        ),
+        BigButton(
+          key: const Key('pt-correct'),
+          label: l10n.gamesPtCorrect,
+          onPressed: () =>
+              sendAction(context, controller, judge.id, 'correct'),
+        ),
+        BigButton(
+          key: const Key('pt-foul'),
+          label: l10n.gamesPtFoul,
+          kind: BigButtonKind.tonal,
+          onPressed: () => sendAction(context, controller, judge.id, 'foul'),
+        ),
       ],
     ];
   }
