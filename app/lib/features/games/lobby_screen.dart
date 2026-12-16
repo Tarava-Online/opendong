@@ -69,6 +69,15 @@ class _LobbyViewState extends ConsumerState<LobbyView> {
     );
   }
 
+  Future<void> _addGuest() async {
+    final guest = await showDialog<({String name, String band})>(
+      context: context,
+      builder: (_) => const _GuestDialog(),
+    );
+    if (guest == null) return;
+    _report(await widget.controller.addGuest(guest.name, guest.band));
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
@@ -102,6 +111,16 @@ class _LobbyViewState extends ConsumerState<LobbyView> {
             room: _room,
             player: player,
             onPatch: (changes) => _patch(player.id, changes),
+            onRemove: () async =>
+                _report(await widget.controller.removePlayer(player.id)),
+          ),
+        // A guest comes with a member who plays here.
+        if (_room.mine.any((p) => !p.dependent && !p.left))
+          OutlinedButton.icon(
+            key: const Key('lobby-guest'),
+            onPressed: busy ? null : _addGuest,
+            icon: const Icon(Icons.person_add_alt),
+            label: Text(l10n.gamesGuestAdd),
           ),
         SizedBox(height: tokens.spaceLg),
         if (_room.isHost)
@@ -157,17 +176,99 @@ class _LobbyViewState extends ConsumerState<LobbyView> {
   }
 }
 
+/// The name and the level of a guest.
+class _GuestDialog extends StatefulWidget {
+  const _GuestDialog();
+
+  @override
+  State<_GuestDialog> createState() => _GuestDialogState();
+}
+
+class _GuestDialogState extends State<_GuestDialog> {
+  final _form = GlobalKey<FormState>();
+  final _name = TextEditingController();
+  String _band = Bands.adult;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    if (!_form.currentState!.validate()) return;
+    Navigator.of(context).pop((name: _name.text.trim(), band: _band));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final tokens = Theme.of(context).extension<AppTokens>()!;
+    return AlertDialog(
+      title: Text(l10n.gamesGuestAdd),
+      scrollable: true,
+      content: Form(
+        key: _form,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(l10n.gamesGuestHint, style: AppTypography.bodyMd),
+            SizedBox(height: tokens.spaceMd),
+            TextFormField(
+              key: const Key('guest-name'),
+              controller: _name,
+              autofocus: true,
+              maxLength: 64,
+              decoration: InputDecoration(labelText: l10n.gamesGuestName),
+              validator: (v) =>
+                  (v ?? '').trim().isEmpty ? l10n.fieldRequired : null,
+              onFieldSubmitted: (_) => _save(),
+            ),
+            Text(l10n.gamesBandLabel, style: AppTypography.labelLg),
+            Wrap(
+              spacing: 8,
+              children: [
+                for (final band in Bands.choices)
+                  ChoiceChip(
+                    key: Key('guest-band-$band'),
+                    label: Text(bandName(l10n, band)),
+                    selected: _band == band,
+                    onSelected: (_) => setState(() => _band = band),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(l10n.cancelButton),
+        ),
+        FilledButton(
+          key: const Key('guest-save'),
+          onPressed: _save,
+          child: Text(l10n.gamesGuestSave),
+        ),
+      ],
+    );
+  }
+}
+
 class _PlayerTile extends StatelessWidget {
   const _PlayerTile({
     required this.room,
     required this.player,
     required this.onPatch,
+    required this.onRemove,
     super.key,
   });
 
   final Room room;
   final RoomPlayer player;
   final void Function(Map<String, Object?> changes) onPatch;
+  final VoidCallback onRemove;
 
   @override
   Widget build(BuildContext context) {
@@ -177,6 +278,8 @@ class _PlayerTile extends StatelessWidget {
     final mine = room.controls(player.id);
     final editable = !player.left && (room.isHost || mine);
     final teams = room.game == GameIds.pantomime;
+    final dice =
+        room.game == GameIds.chance && room.options['mode'] == ChanceView.dice;
     return Card(
       margin: EdgeInsets.only(bottom: tokens.spaceSm),
       child: Padding(
@@ -197,14 +300,40 @@ class _PlayerTile extends StatelessWidget {
                       : AppTypography.titleMd,
                 ),
                 if (player.id == room.hostId) Pill(label: l10n.gamesHostBadge),
-                if (mine) Pill(label: l10n.youBadge),
-                if (player.dependent) Pill(label: l10n.dependentBadge),
+                if (mine && !player.guest) Pill(label: l10n.youBadge),
+                if (player.guest)
+                  Pill(label: l10n.gamesGuestBadge)
+                else if (player.dependent)
+                  Pill(label: l10n.dependentBadge),
                 if (player.left) Pill(label: l10n.gamesLeft),
               ],
             ),
             if (teams && !player.left) _teams(context, editable),
             if (player.dependent && !player.left) _bands(context, mine),
-            if (!player.left) _nokhodi(context, editable),
+            if (!player.left)
+              _switch(
+                context,
+                key: Key('nokhodi-${player.id}'),
+                title: l10n.gamesNokhodi,
+                hint: l10n.gamesNokhodiHint,
+                value: player.nokhodi,
+                onChanged: editable ? (v) => onPatch({'nokhodi': v}) : null,
+              ),
+            if (dice && !player.left)
+              _switch(
+                context,
+                key: Key('driver-${player.id}'),
+                title: l10n.gamesDriver,
+                hint: l10n.gamesDriverHint,
+                value: player.driver,
+                onChanged: editable ? (v) => onPatch({'driver': v}) : null,
+              ),
+            if (player.guest && mine && !player.left)
+              TextButton(
+                key: Key('guest-remove-${player.id}'),
+                onPressed: onRemove,
+                child: Text(l10n.gamesGuestRemove),
+              ),
           ],
         ),
       ),
@@ -262,8 +391,14 @@ class _PlayerTile extends StatelessWidget {
     );
   }
 
-  Widget _nokhodi(BuildContext context, bool editable) {
-    final l10n = AppLocalizations.of(context);
+  Widget _switch(
+    BuildContext context, {
+    required Key key,
+    required String title,
+    required String hint,
+    required bool value,
+    required ValueChanged<bool>? onChanged,
+  }) {
     final scheme = Theme.of(context).colorScheme;
     return MergeSemantics(
       child: ConstrainedBox(
@@ -274,9 +409,9 @@ class _PlayerTile extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(l10n.gamesNokhodi, style: AppTypography.labelLg),
+                  Text(title, style: AppTypography.labelLg),
                   Text(
-                    l10n.gamesNokhodiHint,
+                    hint,
                     style: AppTypography.bodySm.copyWith(
                       color: scheme.onSurfaceVariant,
                     ),
@@ -284,11 +419,7 @@ class _PlayerTile extends StatelessWidget {
                 ],
               ),
             ),
-            Switch(
-              key: Key('nokhodi-${player.id}'),
-              value: player.nokhodi,
-              onChanged: editable ? (v) => onPatch({'nokhodi': v}) : null,
-            ),
+            Switch(key: key, value: value, onChanged: onChanged),
           ],
         ),
       ),

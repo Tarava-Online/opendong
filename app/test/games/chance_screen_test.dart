@@ -13,6 +13,7 @@ Map<String, Object?> _view(
   String? picked,
   int? face,
   List<int>? faceWeights,
+  String? next,
   int? sips,
   Map<String, Object?>? ratings,
   List<Map<String, Object?>> history = const [],
@@ -28,6 +29,7 @@ Map<String, Object?> _view(
   'picked_id': picked,
   'face': face,
   'face_weights': faceWeights,
+  'next_id': next,
   'sips': sips,
   'ratings': ratings ?? {'yes': 0, 'no': 0, 'mine': <String, Object?>{}},
   'history': history,
@@ -37,6 +39,7 @@ Room _room(
   Map<String, Object?> view, {
   List<String> mine = const ['p1'],
   bool host = true,
+  bool driver = false,
 }) =>
     parseRoom(
       roomJson(
@@ -46,7 +49,7 @@ Room _room(
         view: view,
         players: [
           playerJson('p1', name: 'علی'),
-          playerJson('p2', name: 'رضا'),
+          playerJson('p2', name: 'رضا', driver: driver),
           playerJson('p3', name: 'نیکا', dependent: true, band: 'child'),
         ],
       ),
@@ -99,6 +102,36 @@ void main() {
     final odds = textOf(tester, const Key('ch-dice-odds'));
     expect(odds, contains('۱=۴۰٪'));
     expect(odds, contains('۶=۴٪'));
+  });
+
+  testWidgets('ready: the chances name the player whose dice come next', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      _room(
+        _view(
+          'ready',
+          mode: 'dice',
+          next: 'p2',
+          faceWeights: [28, 23, 17, 10, 38, 9],
+        ),
+      ),
+    );
+    final odds = textOf(tester, const Key('ch-dice-odds'));
+    expect(odds, contains('رضا'));
+    expect(odds, contains('۵=۳۰٪'));
+  });
+
+  testWidgets('the sips of a driver are juice or soda', (tester) async {
+    await _pump(
+      tester,
+      _room(
+        _view('shown', mode: 'dice', picked: 'p2', face: 2, sips: 2),
+        driver: true,
+      ),
+    );
+    expect(textOf(tester, const Key('ch-sips')), contains('نوشابه'));
   });
 
   testWidgets('ready: no chances of the faces without face_weights', (

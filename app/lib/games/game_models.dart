@@ -133,8 +133,10 @@ class RoomPlayer {
     required this.id,
     required this.name,
     required this.dependent,
+    required this.guest,
     required this.band,
     required this.nokhodi,
+    required this.driver,
     required this.team,
     required this.score,
     required this.left,
@@ -146,6 +148,8 @@ class RoomPlayer {
     dependent: _bool(json['dependent']),
     band: _str(json['band']) ?? Bands.adult,
     nokhodi: _bool(json['nokhodi']),
+    guest: _bool(json['guest']),
+    driver: _bool(json['driver']),
     team: json['team'] is num ? (json['team']! as num).toInt() : null,
     score: _int(json['score']),
     left: _bool(json['left']),
@@ -155,9 +159,15 @@ class RoomPlayer {
   final String name;
   final bool dependent;
 
+  /// A name in this room only, played for by the phone that added it.
+  final bool guest;
+
   /// One of [Bands]; an unknown value is kept as it came.
   final String band;
   final bool nokhodi;
+
+  /// Drives home: the dice let them choose someone more often.
+  final bool driver;
 
   /// 0, 1 or null.
   final int? team;
@@ -165,6 +175,9 @@ class RoomPlayer {
   final bool left;
 
   bool get isAdult => band == Bands.adult;
+
+  /// Their sips are juice or soda.
+  bool get softDrinks => driver || !isAdult;
 }
 
 /// `view.vote`, also `chance` `ratings` use the same names.
@@ -514,6 +527,7 @@ class ChanceView extends GameView {
     required this.pickedId,
     required this.face,
     required this.faceWeights,
+    required this.nextId,
     required this.sips,
     required this.ratings,
     required this.history,
@@ -538,6 +552,7 @@ class ChanceView extends GameView {
             ),
       ],
       pickedId: _str(json['picked_id']),
+      nextId: _str(json['next_id']),
       face: json['face'] is num ? (json['face']! as num).toInt() : null,
       sips: json['sips'] is num ? (json['sips']! as num).toInt() : null,
       ratings: VoteInfo.fromJson(json['ratings']),
@@ -569,6 +584,9 @@ class ChanceView extends GameView {
 
   /// The weights of the six dice faces; null in the other modes.
   final List<int>? faceWeights;
+
+  /// Whose dice come next; null in the other modes.
+  final String? nextId;
 
   /// 1 to 4 for the dice faces of the same number, else null.
   final int? sips;

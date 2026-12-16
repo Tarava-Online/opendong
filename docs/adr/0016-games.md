@@ -24,7 +24,9 @@ data.
 4. **Deadlines without a worker.** A deadline is stored in the state and judged when the next request
    arrives. Each phone asks again when its own countdown ends.
 5. **Who may open a room.** A member who has the chat right in this group, also through a gift. Every
-   active member of the group may join. Guests of one event may not, in this version.
+   active member of the group may join. A guest has
+   no account: a player adds them by name and plays for them on the same phone. The name is kept in
+   the room only, so no door into the group opens and nothing depends on ADR-0012.
 6. **Children.** A dependent gets a difficulty band from the share weight. Only the phone of
    the guardian changes it, not the host. Below the adult band a player only gets content of the
    family level, whatever the level of the room. The phone of the guardian plays for the

@@ -42,9 +42,11 @@ Room _lobby({
   List<String> mine = const [],
   bool host = true,
   String game = 'pantomime',
+  Map<String, Object?> options = const {},
   List<Map<String, Object?>>? players,
 }) => parseRoom(
   roomJson(
+    options: options,
     game: game,
     status: 'lobby',
     mine: mine,
@@ -172,6 +174,58 @@ void main() {
     final rig = await _pumpLobby(tester, _lobby(mine: ['p1', 'p4']));
     await tapKey(tester, const Key('nokhodi-p4'));
     expect(rig.repo.calls, ['patch p4 {nokhodi: true}']);
+  });
+
+  testWidgets('guest: a name and a level are sent', (tester) async {
+    final rig = await _pumpLobby(tester, _lobby(mine: ['p1']));
+    await tapKey(tester, const Key('lobby-guest'));
+    await tester.pumpAndSettle();
+    await tapKey(tester, const Key('guest-save')); // a name is needed
+    expect(rig.repo.calls, isEmpty);
+    await tester.enterText(find.byKey(const Key('guest-name')), ' مینا ');
+    await tapKey(tester, const Key('guest-band-teen'));
+    await tapKey(tester, const Key('guest-save'));
+    await tester.pumpAndSettle();
+    expect(rig.repo.calls, ['guest مینا teen']);
+  });
+
+  testWidgets('guest: only a phone that plays here can add one', (
+    tester,
+  ) async {
+    await _pumpLobby(tester, _lobby());
+    expect(find.byKey(const Key('lobby-guest')), findsNothing);
+  });
+
+  testWidgets('guest: the phone that brought them can take them out', (
+    tester,
+  ) async {
+    List<Map<String, Object?>> players() => [
+      playerJson('p1', name: 'علی'),
+      playerJson('x1', name: 'مینا', dependent: true, guest: true),
+    ];
+    final rig = await _pumpLobby(
+      tester,
+      _lobby(mine: ['p1', 'x1'], players: players()),
+    );
+    expect(find.text('مهمان'), findsOneWidget);
+    await tapKey(tester, const Key('guest-remove-x1'));
+    expect(rig.repo.calls, ['leave x1']);
+    await _pumpLobby(tester, _lobby(mine: ['p1'], players: players()));
+    expect(find.byKey(const Key('guest-remove-x1')), findsNothing);
+  });
+
+  testWidgets('driver: the switch is there for the dice only', (tester) async {
+    final rig = await _pumpLobby(
+      tester,
+      _lobby(mine: ['p1'], game: 'chance', options: {'mode': 'dice'}),
+    );
+    await tapKey(tester, const Key('driver-p1'));
+    expect(rig.repo.calls, ['patch p1 {driver: true}']);
+    await _pumpLobby(
+      tester,
+      _lobby(mine: ['p1'], game: 'chance', options: {'mode': 'wheel'}),
+    );
+    expect(find.byKey(const Key('driver-p1')), findsNothing);
   });
 
   testWidgets('another phone cannot change my player; the host can', (

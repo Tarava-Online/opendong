@@ -80,6 +80,14 @@ abstract class GamesRepository {
 
   Future<Room> join(String groupId, String roomId, {List<String>? playerIds});
 
+  /// Adds a guest without an account; this phone plays for them.
+  Future<Room> addGuest(
+    String groupId,
+    String roomId, {
+    required String name,
+    required String band,
+  });
+
   Future<void> leave(String groupId, String roomId, {List<String>? playerIds});
 
   Future<Room> patchPlayer(
@@ -181,6 +189,19 @@ class GamesApi implements GamesRepository {
           data: {'player_ids': ?playerIds},
         ),
       );
+
+  @override
+  Future<Room> addGuest(
+    String groupId,
+    String roomId, {
+    required String name,
+    required String band,
+  }) => _room$(
+    () => _dio.post<Object?>(
+      '${_room(groupId, roomId)}/guests',
+      data: {'name': name, 'band': band},
+    ),
+  );
 
   @override
   Future<void> leave(

@@ -13,6 +13,8 @@ Map<String, Object?> playerJson(
   bool dependent = false,
   String band = 'adult',
   bool nokhodi = false,
+  bool guest = false,
+  bool driver = false,
   int? team,
   int score = 0,
   bool left = false,
@@ -22,6 +24,8 @@ Map<String, Object?> playerJson(
   'dependent': dependent,
   'band': band,
   'nokhodi': nokhodi,
+  'guest': guest,
+  'driver': driver,
   'team': team,
   'score': score,
   'left': left,
@@ -173,12 +177,23 @@ class FakeGamesRepository implements GamesRepository {
   }
 
   @override
+  Future<Room> addGuest(
+    String groupId,
+    String roomId, {
+    required String name,
+    required String band,
+  }) async {
+    calls.add('guest $name $band');
+    return answer;
+  }
+
+  @override
   Future<void> leave(
     String groupId,
     String roomId, {
     List<String>? playerIds,
   }) async {
-    calls.add('leave');
+    calls.add(playerIds == null ? 'leave' : 'leave ${playerIds.join(',')}');
   }
 
   @override

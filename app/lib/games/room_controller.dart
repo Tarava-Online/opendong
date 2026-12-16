@@ -289,6 +289,20 @@ class RoomController extends ChangeNotifier {
   Future<GamesException?> join(List<String> playerIds) =>
       run(() => _repo.join(groupId, roomId, playerIds: playerIds));
 
+  Future<GamesException?> addGuest(String name, String band) => run(
+    () => _repo.addGuest(groupId, roomId, name: name, band: band),
+  );
+
+  /// Takes one player of this phone out; the poll brings the new room.
+  Future<GamesException?> removePlayer(String playerId) async {
+    try {
+      await _repo.leave(groupId, roomId, playerIds: [playerId]);
+      return null;
+    } on GamesException catch (e) {
+      return e;
+    }
+  }
+
   Future<GamesException?> patchPlayer(
     String playerId,
     Map<String, Object?> changes,

@@ -77,6 +77,7 @@ class ChanceScreen extends StatelessWidget {
     final l10n = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     final roller = _adult;
+    final next = room.player(view.nextId);
     final faces = view.faceWeights ?? const <int>[];
     final total = faces.fold<int>(0, (sum, w) => sum + w);
     final odds = [
@@ -91,7 +92,9 @@ class ChanceScreen extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: Text(
-              '${l10n.gamesChDiceOdds}: $odds',
+              next == null
+                  ? '${l10n.gamesChDiceOdds}: $odds'
+                  : '${l10n.gamesChDiceOddsFor(next.name)}: $odds',
               key: const Key('ch-dice-odds'),
               textAlign: TextAlign.center,
               style: AppTypography.bodySm.copyWith(
@@ -149,7 +152,7 @@ class ChanceScreen extends StatelessWidget {
             5 => l10n.gamesChChoose,
             6 => l10n.gamesChEveryone,
             _ when view.sips == null => '',
-            _ when picked != null && !picked.isAdult => l10n.gamesChSipsYoung(
+            _ when picked != null && picked.softDrinks => l10n.gamesChSipsYoung(
               view.sips!,
             ),
             _ => l10n.gamesChSips(view.sips!),
@@ -160,7 +163,7 @@ class ChanceScreen extends StatelessWidget {
         ),
         // Faces 5 and 6 can reach anybody, so the room is told once for all.
         if ((view.face == 5 || view.face == 6) &&
-            room.players.any((p) => !p.left && !p.isAdult))
+            room.players.any((p) => !p.left && p.softDrinks))
           Text(
             l10n.gamesChYoungNote,
             key: const Key('ch-young-note'),
