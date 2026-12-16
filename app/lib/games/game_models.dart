@@ -264,6 +264,29 @@ class UnknownGameView extends GameView {
   const UnknownGameView(super.phase);
 }
 
+/// One category the actor may pick, with the levels that are left in it.
+class PantomimeChoice {
+  const PantomimeChoice({required this.category, required this.levels});
+
+  static PantomimeChoice? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final json = Map<String, Object?>.from(raw);
+    final category = _str(json['category']);
+    final levels = [
+      for (final l in _list(json['levels']))
+        if (levelPoints.containsKey(l)) l! as String,
+    ];
+    if (category == null || levels.isEmpty) return null;
+    return PantomimeChoice(category: category, levels: levels);
+  }
+
+  /// The points of each level (contract section 4.1).
+  static const levelPoints = {'easy': 10, 'medium': 20, 'hard': 30};
+
+  final String category;
+  final List<String> levels;
+}
+
 /// `last` of the pantomime view.
 class PantomimeLast {
   const PantomimeLast({
@@ -271,6 +294,7 @@ class PantomimeLast {
     required this.actorId,
     required this.word,
     required this.outcome,
+    this.points = 0,
   });
 
   static PantomimeLast? fromJson(Object? raw) {
@@ -281,12 +305,16 @@ class PantomimeLast {
       actorId: _str(json['actor_id']),
       word: _str(json['word']),
       outcome: _str(json['outcome']) ?? '',
+      points: _int(json['points']),
     );
   }
 
   final int? team;
   final String? actorId;
   final String? word;
+
+  /// What the word was worth, whatever the outcome.
+  final int points;
 
   /// `correct`, `foul`, `timeout` or `cancelled`; others are kept.
   final String outcome;
@@ -307,6 +335,9 @@ class PantomimeView extends GameView {
     required this.objectionsLeft,
     required this.vote,
     required this.last,
+    this.choices = const [],
+    this.category,
+    this.points,
   }) : super(phase);
 
   factory PantomimeView.fromJson(Map<String, Object?> json) {
@@ -330,6 +361,11 @@ class PantomimeView extends GameView {
       objectionsLeft: [left(lefts, 0), left(lefts, 1)],
       vote: VoteInfo.fromJson(json['vote']),
       last: PantomimeLast.fromJson(json['last']),
+      choices: [
+        for (final c in _list(json['choices'])) ?PantomimeChoice.fromJson(c),
+      ],
+      category: _str(json['category']),
+      points: json['points'] is num ? (json['points']! as num).toInt() : null,
     );
   }
 
@@ -357,6 +393,13 @@ class PantomimeView extends GameView {
   final List<int> objectionsLeft;
   final VoteInfo vote;
   final PantomimeLast? last;
+
+  /// What the actor may pick; empty on every other phone.
+  final List<PantomimeChoice> choices;
+
+  /// The category and the points of the word that is played now.
+  final String? category;
+  final int? points;
 }
 
 class TruthCard {

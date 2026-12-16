@@ -18,7 +18,13 @@ Map<String, Object?> _view(
   bool objection = false,
   Map<String, Object?>? vote,
   Map<String, Object?>? last,
+  List<Object?>? choices,
+  String? category,
+  int? points,
 }) => {
+  'choices': choices,
+  'category': category,
+  'points': points,
   'phase': phase,
   'round': 1,
   'rounds': 2,
@@ -84,6 +90,55 @@ void main() {
     await tapKey(tester, const Key('pt-begin'));
     expect(rig.lastAction.type, 'begin');
     expect(rig.lastAction.playerId, 'p1');
+  });
+
+  const choices = [
+    {
+      'category': 'حیوان',
+      'levels': ['easy', 'medium', 'hard'],
+    },
+    {
+      'category': 'فیلم و سریال',
+      'levels': ['medium', 'nope'],
+    },
+  ];
+
+  testWidgets('ready: the actor picks a category, then a level', (
+    tester,
+  ) async {
+    final rig = await _pump(tester, _room(_view('ready', choices: choices)));
+    expect(find.byKey(const Key('pt-begin')), findsNothing);
+    await tapKey(tester, const Key('pt-category-1'));
+    // Only the levels that are left, and no level this build does not know.
+    expect(find.byKey(const Key('pt-level-medium')), findsOneWidget);
+    expect(find.byKey(const Key('pt-level-easy')), findsNothing);
+    await tapKey(tester, const Key('pt-other-category'));
+    await tapKey(tester, const Key('pt-category-0'));
+    expect(textOf(tester, const Key('pt-picked')), contains('حیوان'));
+    expect(find.textContaining('۳۰'), findsOneWidget);
+    await tapKey(tester, const Key('pt-level-hard'));
+    expect(rig.lastAction.type, 'begin');
+    expect(rig.lastAction.data, {'category': 'حیوان', 'level': 'hard'});
+  });
+
+  testWidgets('ready: a random word', (tester) async {
+    final rig = await _pump(tester, _room(_view('ready', choices: choices)));
+    await tapKey(tester, const Key('pt-random'));
+    expect(rig.lastAction.type, 'begin');
+    expect(rig.lastAction.data, isEmpty);
+  });
+
+  testWidgets('acting: everybody sees the category and the points', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      _room(
+        _view('acting', category: 'حیوان', points: 30),
+        mine: ['p3'],
+      ),
+    );
+    expect(textOf(tester, const Key('pt-worth')), 'حیوان · ۳۰ امتیاز');
   });
 
   testWidgets('ready: another phone only waits', (tester) async {

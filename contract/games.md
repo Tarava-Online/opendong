@@ -162,23 +162,27 @@ Options: `rounds` 1 to 5 (default 2), `seconds` 30 to 180 (default 60), `balance
 (default `random`). `keep` uses the teams of the lobby; players without a team are spread. A team needs 2
 players. One round is one turn per team; actors of a team take turns.
 
-View: `{phase, round, rounds, team, actor_id, secret, team_scores: [0, 0], words_done, word, objection,
+View: `{phase, round, rounds, team, actor_id, choices, category, points, secret, team_scores: [0, 0], words_done, word, objection,
 objections_left: [1, 1], vote: {yes, no, voters, mine}, last}`. `word` is null until the turn result
-shows it.
+shows it. `choices` is for the phone of the actor in `ready`, null for everybody else: `[{category, levels:
+["easy", "medium", "hard"]}]`. `category` and `points` are public from `begin` to the end of the turn.
 
 | Phase | Deadline | Actions |
 | --- | --- | --- |
-| `ready` | none | actor `begin` |
+| `ready` | none | actor `begin` `{"category": "...", "level": "hard"}`, or `{}` for a random word |
 | `acting` | seconds x time factor | actor `skip` (once a turn, new word); a player of the OTHER team `correct`, `foul` |
 | `result` | 10 s | a player of the team that lost the point: `object`, once a round per team |
 | `vote` | 15 s | everyone but the actor `vote` `{"agree": true}` |
 | `finished` | | |
 
-One turn is one word. Its difficulty is drawn: adults 2, 3 or 4, teens 2 or 3, children the easy ones.
-`correct` gives the acting team 1 point, `foul` or the deadline gives 0. `last` is
-`{team, actor_id, word, outcome}` with `outcome` `correct`, `foul`, `timeout` or `cancelled`. `object` asks to turn
+One turn is one word. The actor picks a category and a level; `easy` is worth 10 points, `medium` 20, `hard` 30.
+A level is an easier word for a child than for an adult (and `small` has no `hard`). A team cannot pick the same
+category and level twice in a row. A random word has the points of the level it falls in: its difficulty is
+drawn, adults 2, 3 or 4, teens 2 or 3, children the easy ones. `skip` keeps the pick.
+`correct` gives the acting team the points, `foul` or the deadline gives 0. `last` is
+`{team, actor_id, word, points, outcome}` with `outcome` `correct`, `foul`, `timeout` or `cancelled`. `object` asks to turn
 `correct` into `foul` or `foul` into `correct`. A majority of `agree` turns it. A tie cancels the word: 0
-points. A lost objection costs the objecting team 1 point, but not if a nokhodi player objected. A score
+points. A lost objection costs the objecting team 10 points, but not if a nokhodi player objected. A score
 does not go below 0. The player score is the score of the team.
 
 ### 4.2 truth_dare (cards, 2 to 20 players, family and friends)

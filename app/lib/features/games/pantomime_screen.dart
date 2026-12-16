@@ -73,11 +73,20 @@ class PantomimeScreen extends StatelessWidget {
         ),
       ),
       if (mine && actor != null)
-        BigButton(
-          key: const Key('pt-begin'),
-          label: l10n.gamesPtBegin,
-          onPressed: () => sendAction(context, controller, actor, 'begin'),
-        ),
+        if (view.choices.isEmpty)
+          BigButton(
+            key: const Key('pt-begin'),
+            label: l10n.gamesPtBegin,
+            onPressed: () => sendAction(context, controller, actor, 'begin'),
+          )
+        else
+          WordPicker(
+            // A new turn starts without a pick.
+            key: ValueKey('pick-${view.round}-$actor'),
+            choices: view.choices,
+            onBegin: (data) =>
+                sendAction(context, controller, actor, 'begin', data: data),
+          ),
     ];
   }
 
@@ -93,6 +102,16 @@ class PantomimeScreen extends StatelessWidget {
     return [
       Countdown(controller: controller, deadline: room.deadline),
       SizedBox(height: tokens.spaceMd),
+      if (view.points != null)
+        Text(
+          [
+            ?view.category,
+            l10n.gamesPoints(view.points!),
+          ].join(' · '),
+          key: const Key('pt-worth'),
+          textAlign: TextAlign.center,
+          style: AppTypography.titleMd,
+        ),
       if (room.controls(actor) && actor != null) ...[
         if (secret != null)
           HoldToReveal(
@@ -159,9 +178,9 @@ class PantomimeScreen extends StatelessWidget {
     };
   }
 
-  String _outcomeText(AppLocalizations l10n, String outcome) =>
-      switch (outcome) {
-        'correct' => l10n.gamesPtOutcomeCorrect,
+  String _outcomeText(AppLocalizations l10n, PantomimeLast last) =>
+      switch (last.outcome) {
+        'correct' => l10n.gamesPtOutcomeCorrect(last.points),
         'foul' => l10n.gamesPtOutcomeFoul,
         'timeout' => l10n.gamesPtOutcomeTimeout,
         'cancelled' => l10n.gamesPtOutcomeCancelled,
@@ -177,7 +196,7 @@ class PantomimeScreen extends StatelessWidget {
         children: [
           if (last != null)
             Text(
-              _outcomeText(l10n, last.outcome),
+              _outcomeText(l10n, last),
               key: const Key('pt-outcome'),
               textAlign: TextAlign.center,
               style: AppTypography.headlineMd,
@@ -256,6 +275,97 @@ class PantomimeScreen extends StatelessWidget {
         ),
       ),
     ];
+  }
+}
+
+/// The actor picks a category and a level, or takes a random word.
+class WordPicker extends StatefulWidget {
+  const WordPicker({required this.choices, required this.onBegin, super.key});
+
+  final List<PantomimeChoice> choices;
+
+  /// The data of the `begin` action: empty for a random word.
+  final void Function(Map<String, Object?> data) onBegin;
+
+  @override
+  State<WordPicker> createState() => _WordPickerState();
+}
+
+class _WordPickerState extends State<WordPicker> {
+  String? _category;
+
+  String _levelName(AppLocalizations l10n, String level) => switch (level) {
+    'easy' => l10n.gamesPtEasy,
+    'medium' => l10n.gamesPtMedium,
+    _ => l10n.gamesPtHard,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final tokens = Theme.of(context).extension<AppTokens>()!;
+    final picked = widget.choices
+        .where((c) => c.category == _category)
+        .firstOrNull;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (picked == null) ...[
+          Text(
+            l10n.gamesPtPickCategory,
+            textAlign: TextAlign.center,
+            style: AppTypography.titleMd,
+          ),
+          SizedBox(height: tokens.spaceSm),
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: tokens.spaceSm,
+            runSpacing: tokens.spaceSm,
+            children: [
+              for (final (i, c) in widget.choices.indexed)
+                ActionChip(
+                  key: Key('pt-category-$i'),
+                  label: Text(c.category),
+                  onPressed: () => setState(() => _category = c.category),
+                ),
+            ],
+          ),
+          SizedBox(height: tokens.spaceSm),
+          BigButton(
+            key: const Key('pt-random'),
+            label: l10n.gamesPtRandom,
+            kind: BigButtonKind.outlined,
+            onPressed: () => widget.onBegin(const {}),
+          ),
+        ] else ...[
+          Text(
+            l10n.gamesPtPickLevel(picked.category),
+            key: const Key('pt-picked'),
+            textAlign: TextAlign.center,
+            style: AppTypography.titleMd,
+          ),
+          // The clock starts with this button.
+          for (final level in picked.levels)
+            BigButton(
+              key: Key('pt-level-$level'),
+              label: l10n.gamesPtLevelWorth(
+                _levelName(l10n, level),
+                PantomimeChoice.levelPoints[level]!,
+              ),
+              onPressed: () => widget.onBegin({
+                'category': picked.category,
+                'level': level,
+              }),
+            ),
+          BigButton(
+            key: const Key('pt-other-category'),
+            label: l10n.gamesPtOtherCategory,
+            kind: BigButtonKind.outlined,
+            onPressed: () => setState(() => _category = null),
+          ),
+        ],
+      ],
+    );
   }
 }
 
