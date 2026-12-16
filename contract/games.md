@@ -174,7 +174,8 @@ shows it.
 | `vote` | 15 s | everyone but the actor `vote` `{"agree": true}` |
 | `finished` | | |
 
-One turn is one word. `correct` gives the acting team 1 point, `foul` or the deadline gives 0. `last` is
+One turn is one word. Its difficulty is drawn: adults 2, 3 or 4, teens 2 or 3, children the easy ones.
+`correct` gives the acting team 1 point, `foul` or the deadline gives 0. `last` is
 `{team, actor_id, word, outcome}` with `outcome` `correct`, `foul`, `timeout` or `cancelled`. `object` asks to turn
 `correct` into `foul` or `foul` into `correct`. A majority of `agree` turns it. A tie cancels the word: 0
 points. A lost objection costs the objecting team 1 point, but not if a nokhodi player objected. A score
