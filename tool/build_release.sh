@@ -12,15 +12,18 @@
 #   --out             output directory (default: <repo>/dist)
 #
 # Writes <out>/dongino-<version>-<flavor>.apk and <out>/SHA256SUMS. Fails when a signing
-# input is missing or when an APK turns out to be signed with the Android debug key.
-# Needs: flutter (PATH or FLUTTER_ROOT), jq, and the Android SDK (ANDROID_HOME) for apksigner.
+# input is missing, when an APK turns out to be signed with the Android debug key, when it
+# does not hold exactly the two ARM ABIs, or when it is larger than MAX_APK_MB.
+# Needs: flutter (PATH or FLUTTER_ROOT), jq, unzip, and the Android SDK (ANDROID_HOME) for apksigner.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CALLER_DIR="$PWD"
+# People download the APK over mobile data. Raise this only on purpose.
+MAX_APK_MB=35
 
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
-usage() { sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 abs_path() {
   case "$1" in
@@ -55,6 +58,7 @@ case "$FLAVOR" in
 esac
 
 command -v jq >/dev/null 2>&1 || die "jq not found on PATH"
+command -v unzip >/dev/null 2>&1 || die "unzip not found on PATH"
 
 # --- validate inputs -----------------------------------------------------------------------
 api_url="$(jq -r 'if (.API_BASE_URL | type) == "string" then .API_BASE_URL else empty end' "$ENV_FILE" 2>/dev/null)" \
@@ -122,7 +126,7 @@ for flavor in "${FLAVORS[@]}"; do
   else
     [ -z "$env_billing" ] || die "BILLING is set in the env file but the $flavor flavor never sells"
   fi
-  (cd "$ROOT/app" && flutter build apk --release --flavor "$flavor" ${billing[@]+"${billing[@]}"} --dart-define-from-file="$ENV_FILE")
+  (cd "$ROOT/app" && flutter build apk --release --target-platform android-arm,android-arm64 --flavor "$flavor" ${billing[@]+"${billing[@]}"} --dart-define-from-file="$ENV_FILE")
   built="$ROOT/app/build/app/outputs/flutter-apk/app-$flavor-release.apk"
   [ -f "$built" ] || die "expected APK not found: $built"
   name="dongino-$version-$flavor.apk"
@@ -134,6 +138,12 @@ for flavor in "${FLAVORS[@]}"; do
     die "$name is signed with the Android debug certificate; refusing to keep it (delete $apk)"
   fi
   printf '%s\n' "$certs" | grep -E 'certificate (DN|SHA-256 digest)' | sed "s/^/$name: /"
+
+  abis="$(unzip -Z1 "$apk" 'lib/*' | cut -d/ -f2 | sort -u | paste -sd' ')"
+  [ "$abis" = "arm64-v8a armeabi-v7a" ] || die "$name has native code for '$abis', expected 'arm64-v8a armeabi-v7a'"
+  bytes="$(stat -c %s "$apk")"
+  [ "$bytes" -le $((MAX_APK_MB * 1000000)) ] || die "$name is $bytes bytes, over the limit of $MAX_APK_MB MB"
+  printf '%s: %s bytes, %s\n' "$name" "$bytes" "$abis"
   APKS+=("$name")
 done
 
