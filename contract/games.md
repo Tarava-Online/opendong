@@ -42,7 +42,7 @@ group gets 404 `not_found`. Every answer that has a room is a `Room` for the cal
 | `DELETE /rooms/{room_id}` | | 204; host only |
 
 - `action_id` is a UUID made by the phone. A repeated one changes nothing and answers the current room.
-- Joining is possible in `lobby`, and in `playing` for `cards` and `chance` only.
+- Joining is possible in `lobby`, and in `playing` for `truth_dare` and `chance` only.
 - `PATCH` is for the host, and for the phone that controls the player. Only a dependent can get another
   band than `adult`. A phone that does not control the player never sets a band above the default of
   the share weight (403 `not_allowed`): the host may lower the band or put it back, only the phone of
