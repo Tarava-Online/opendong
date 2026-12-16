@@ -189,8 +189,6 @@ def test_begin_starts_the_clock_and_gives_the_actor_a_secret():
     }
     assert E.view(state, frozenset({"p1"}), ctx)["secret"] is None
     assert E.view(state, frozenset(), ctx)["secret"] is None
-    # Adult: difficulty 3 first.
-    assert "-3-" in state["word"]["id"]
 
 
 def test_begin_refusals():
@@ -640,10 +638,14 @@ def test_the_level_follows_the_actor_not_the_room():
 
 
 def test_the_difficulty_follows_the_band_of_the_actor():
-    for band, expected in (("adult", 3), ("teen", 2), ("child", 1), ("small", 1)):
-        state, ctx = new(bands={0: band}, items=make_items(family=1, friends=0))
-        state = go(state, ctx, "p0", "begin")
-        assert state["word"]["id"].split("-")[-2] == str(expected), band
+    bands = {"adult": {"2", "3", "4"}, "teen": {"2", "3"}, "child": {"1"}, "small": {"1"}}
+    for band, expected in bands.items():
+        seen = set()
+        for seed in range(60):
+            state, ctx = new(bands={0: band}, items=make_items(family=1, friends=0), seed=seed)
+            state = go(state, ctx, "p0", "begin")
+            seen.add(state["word"]["id"].split("-")[-2])
+        assert seen == expected, band
 
 
 def test_words_do_not_repeat_until_the_pool_runs_empty():

@@ -247,3 +247,13 @@ def test_truth_dare_has_enough_cards_without_a_name_for_every_band():
         for difficulty in (1, 2, 3):
             same = [c for c in cards if c.kind == kind and c.difficulty == difficulty]
             assert len([c for c in same if "{b}" not in c.text]) >= 15
+
+
+def test_pantomime_has_thousands_of_different_words():
+    words = Packs(PACK_DIR).items("pantomime", "friends")
+    assert len(words) >= 3000
+    assert len({w.text.replace("\u200c", "").replace(" ", "") for w in words}) == len(words)
+    assert all(w.category and len(w.text) <= 80 for w in words)
+    family = Packs(PACK_DIR).items("pantomime", "family")
+    for difficulty, least in ((1, 200), (2, 800), (3, 1400), (4, 450)):
+        assert sum(w.difficulty == difficulty for w in family) >= least

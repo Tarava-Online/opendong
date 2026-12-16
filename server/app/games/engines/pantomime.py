@@ -3,7 +3,7 @@
 import copy
 from collections.abc import Sequence
 
-from app.games.engine import Ctx, GameError, Player
+from app.games.engine import DIFFICULTIES, Ctx, GameError, Player
 from app.games.engines.common import (
     active,
     check_keys,
@@ -24,7 +24,18 @@ from app.games.engines.common import (
 RESULT_MS = 10_000
 VOTE_MS = 15_000
 BALANCES = ("random", "keep")
+# How often a turn gets a word of each difficulty. Children keep the fixed order of their band.
+MIX = {"adult": {2: 35, 3: 40, 4: 25}, "teen": {2: 60, 3: 40}}
 ACTIONS = ("begin", "skip", "correct", "foul", "object", "vote")
+
+
+def _order(band: str, rng) -> tuple[int, ...] | None:
+    """The difficulties to try for one word, a mix for adults and teens."""
+    if band not in MIX:
+        return None
+    mix = MIX[band]
+    first = rng.choices(list(mix), weights=list(mix.values()))[0]
+    return (first, *(d for d in DIFFICULTIES[band] if d != first))
 
 
 def _alive(s: dict) -> bool:
@@ -234,7 +245,14 @@ class Pantomime:
                 raise GameError("wrong_phase")
             if player_id != s["actor_id"]:
                 raise GameError("not_allowed")
-            item, s["used"] = draw(ctx.items, s["used"], actor["band"], family, ctx.rng)
+            item, s["used"] = draw(
+                ctx.items,
+                s["used"],
+                actor["band"],
+                family,
+                ctx.rng,
+                order=_order(actor["band"], ctx.rng),
+            )
             s["word"] = snap(item)
             s["phase"] = "acting"
             s["deadline"] = ctx.now + time_ms(s["seconds"], [actor])
@@ -246,7 +264,13 @@ class Pantomime:
             if s["skipped"]:
                 raise GameError("wrong_phase")
             item, s["used"] = draw(
-                ctx.items, s["used"], actor["band"], family, ctx.rng, avoid=s["word"]["id"]
+                ctx.items,
+                s["used"],
+                actor["band"],
+                family,
+                ctx.rng,
+                avoid=s["word"]["id"],
+                order=_order(actor["band"], ctx.rng),
             )
             s["word"] = snap(item)
             s["skipped"] = True
