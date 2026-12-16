@@ -3769,6 +3769,39 @@ paths:
         "404": { $ref: "#/components/responses/GameNotFound" }
         "409": { $ref: "#/components/responses/GameConflict" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/groups/{group_id}/games/rooms/{room_id}/guests:
+    post:
+      operationId: gamesRoomGuest
+      tags: [games]
+      summary: Add a guest without an account to the room
+      description: |
+        For a phone that has its own player in the room. The guest is a name in this room only,
+        not a person of the group; the phone that added them plays for them. Possible when
+        joining is. At most 30 guests per room.
+
+        Errors: 403 `not_allowed`; 409 `wrong_phase`, `room_full`; 422 `invalid_action` (a name
+        without a letter or with a control character).
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: group_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: "#/components/parameters/GameRoomId" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GameGuest" }
+      responses:
+        "200":
+          description: The room.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GameRoom" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/GameForbidden" }
+        "404": { $ref: "#/components/responses/GameNotFound" }
+        "409": { $ref: "#/components/responses/GameConflict" }
+        "422": { $ref: "#/components/responses/GameInvalid" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /v1/groups/{group_id}/games/rooms/{room_id}/leave:
     post:
       operationId: gamesRoomLeave
@@ -4068,6 +4101,13 @@ components:
           maxItems: 30
           items: { type: string, format: uuid }
           description: Left out or null, joining means the caller itself and leaving means all players of the phone.
+    GameGuest:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 64 }
+        band: { type: string, enum: [adult, teen, child, small], default: adult }
     GamePlayerPatch:
       type: object
       additionalProperties: false
@@ -4075,6 +4115,7 @@ components:
         band: { type: [string, "null"], enum: [adult, teen, child, small, null] }
         nokhodi: { type: [boolean, "null"] }
         team: { type: [integer, "null"], enum: [0, 1, null] }
+        driver: { type: [boolean, "null"], description: Only the dice of the game `chance` look at it. }
     GameAction:
       type: object
       additionalProperties: false
@@ -4086,13 +4127,15 @@ components:
         data: { type: object, additionalProperties: true, description: At most 8 KiB and 2 levels deep. }
     GamePlayer:
       type: object
-      required: [id, name, dependent, band, nokhodi, team, score, left]
+      required: [id, name, dependent, guest, band, nokhodi, driver, team, score, left]
       properties:
-        id: { type: string, format: uuid, description: The person id in the group. }
+        id: { type: string, format: uuid, description: The person id in the group; for a guest an id of this room. }
         name: { type: string, description: Read from the group at request time; empty for a person who is no longer in the group. }
-        dependent: { type: boolean }
+        dependent: { type: boolean, description: A phone plays for them; also true for a guest. }
+        guest: { type: boolean }
         band: { type: string, enum: [adult, teen, child, small] }
         nokhodi: { type: boolean }
+        driver: { type: boolean }
         team: { type: [integer, "null"], enum: [0, 1, null] }
         score: { type: integer }
         left: { type: boolean }

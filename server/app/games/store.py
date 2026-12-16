@@ -27,7 +27,8 @@ def state_fits(state: dict[str, Any]) -> bool:
 
 @dataclass
 class Room:
-    """One row. ``players`` hold ``{id, band, nokhodi, team, left}`` in the order of joining,
+    """One row. ``players`` hold ``{id, band, nokhodi, team, driver, left}`` in the order of
+    joining, a guest also ``guest: {name, phone}`` (``phone`` is the member who plays for them),
     ``state`` is the raw state of the engine and never leaves the server."""
 
     id: uuid.UUID

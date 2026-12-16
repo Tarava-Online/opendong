@@ -8,8 +8,10 @@ person and the dependents whose guardian it is, and that is checked on every act
 taken from the request. The raw state never leaves this module: an answer is built by the
 engine's ``view`` for the people the phone controls.
 
-Names are read from the group at request time and never stored. Nothing here logs a state, a
-secret or an answer.
+Names are read from the group at request time and never stored, except that of a guest: a guest has
+no account and no row in the group, lives only in the ``players`` of one room, and is gone with it.
+``with_guests`` adds them to the people of a request as dependents of the phone that brought them.
+Nothing here logs a state, a name, a secret or an answer.
 """
 
 import copy
@@ -19,20 +21,20 @@ import random
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.service import AuthService
+from app.auth.service import AuthService, clean_display_name
 from app.db import tenant_session
 from app.errors import ApiError
 from app.games import store
 from app.games.engine import Ctx, Engine, GameError, PackItem, Player
 from app.games.poll import RoomHub
-from app.games.schemas import ActionIn, PlayerPatchIn, RoomCreateIn
+from app.games.schemas import ActionIn, GuestIn, PlayerPatchIn, RoomCreateIn
 from app.games.store import Room, RoomHead
 from app.groups.membership import Person, Roster, locked_roster, not_found, read_roster
 from app.groups.service import Membership
@@ -46,6 +48,8 @@ READS_PER_USER = (300, 60)
 # How often a poll without a waiter reads its room again.
 NO_WAITER_POLL_SECONDS = 2.0
 MAX_OPEN_ROOMS = 5
+MAX_GUESTS = 30
+MAX_GUEST_NAME = 64
 RECENT_ACTIONS = 50
 MAX_DATA_BYTES = 8 * 1024
 MAX_DATA_LEVELS = 2
@@ -136,18 +140,44 @@ def phone_of(person: Person | None) -> uuid.UUID | None:
     return person.guardian_person_id if person.kind == "dependent" else person.id
 
 
+def with_guests(roster: Roster, room: Room | RoomHead) -> Roster:
+    """The people of the group and the guests of this room. A guest whose phone is not in the group
+    any more is left out, so such a guest counts as gone. Only for questions about this room."""
+    people = dict(roster.people)
+    for entry in room.players:
+        guest = entry.get("guest")
+        if guest is None:
+            continue
+        pid, phone = uuid.UUID(entry["id"]), roster.people.get(uuid.UUID(guest["phone"]))
+        if phone is None or not phone.is_member:
+            continue
+        people[pid] = Person(
+            id=pid,
+            kind="dependent",
+            user_id=None,
+            display_name=guest["name"],
+            role=None,
+            weight_permille=1000,
+            bearer_person_id=phone.id,
+            guardian_person_id=phone.id,
+            joined_at=phone.joined_at,
+        )
+    return replace(roster, people=people)
+
+
 def new_player(person: Person) -> dict[str, Any]:
     return {
         "id": str(person.id),
         "band": default_band(person),
         "nokhodi": False,
         "team": None,
+        "driver": False,
         "left": False,
     }
 
 
 def engine_player(entry: dict[str, Any]) -> Player:
-    return Player(entry["id"], entry["band"], entry["nokhodi"], entry["team"])
+    return Player(entry["id"], entry["band"], entry["nokhodi"], entry["team"], entry["driver"])
 
 
 def next_host(room: Room | RoomHead, roster: Roster) -> uuid.UUID | None:
@@ -168,6 +198,7 @@ def next_host(room: Room | RoomHead, roster: Roster) -> uuid.UUID | None:
 
 def effective_host(room: Room | RoomHead, roster: Roster) -> uuid.UUID:
     """The host as of now: a host who left, or is not in the group any more, is replaced."""
+    roster = with_guests(roster, room)
     host = str(room.host_id)
     if room.host_id in roster.people and any(
         p["id"] == host and not p["left"] for p in room.players
@@ -241,6 +272,7 @@ class GameService:
     ) -> dict[str, Any]:
         """The ``Room`` of the contract for the caller's phone. A player who is not in the group
         any more shows as left."""
+        roster = with_guests(roster, room)
         mine = controlled(roster)
         scores = engine.scores(room.state) if room.status != "lobby" else {}
         players: list[dict[str, Any]] = []
@@ -252,10 +284,12 @@ class GameService:
             players.append(
                 {
                     "id": pid,
-                    "name": names.get(pid, ""),
+                    "name": entry["guest"]["name"] if "guest" in entry else names.get(pid, ""),
                     "dependent": person is not None and not person.is_member,
+                    "guest": "guest" in entry,
                     "band": entry["band"],
                     "nokhodi": entry["nokhodi"],
+                    "driver": entry["driver"],
                     "team": entry["team"],
                     "score": int(scores.get(entry["id"], 0)),
                     "left": gone,
@@ -304,7 +338,7 @@ class GameService:
     def _settle(self, room: Room, engine: Engine | None, ctx: Ctx | None, roster: Roster) -> bool:
         """After every change: players who left the group are skipped, a host who left is
         replaced, a game below ``min_players`` or over finishes. True when nobody is left."""
-        known = set(roster.people)
+        known = set(with_guests(roster, room).people)
         gone = {p["id"] for p in room.players if not p["left"] and uuid.UUID(p["id"]) not in known}
         self._remove(room, engine, ctx, gone)
         active = [p for p in room.players if not p["left"]]
@@ -353,8 +387,8 @@ class GameService:
     ) -> None:
         """A phone is in one room of a group: its players leave every other open room. The caller
         holds the lock of the group, so two such requests cannot run together."""
-        mine = {str(i) for i in controlled(roster)}
         for other in await store.lock_open_rooms(s, roster.group_id):
+            mine = {str(i) for i in controlled(with_guests(roster, other))}
             ids = {p["id"] for p in other.players if not p["left"] and p["id"] in mine}
             if other.id == keep or not ids:
                 continue
@@ -389,6 +423,7 @@ class GameService:
                 raise not_found()
             if not lock_group:
                 roster = await read_roster(s, member.group_id, member.user_id)
+            roster = with_guests(roster, room)
             engine = self._engine(room.game)
             ctx = self._ctx(room)
             loaded = copy.deepcopy(room)
@@ -450,10 +485,11 @@ class GameService:
         async with self._session(member) as s:
             roster = await read_roster(s, member.group_id, member.user_id)
             rooms = await store.open_rooms(s, member.group_id)
-        mine = {str(i) for i in controlled(roster)}
-        known = {str(i) for i in roster.people}
         summaries = []
         for room in rooms:
+            here = with_guests(roster, room)
+            mine = {str(i) for i in controlled(here)}
+            known = {str(i) for i in here.people}
             active = [p for p in room.players if not p["left"] and p["id"] in known]
             summaries.append(
                 {
@@ -583,6 +619,20 @@ class GameService:
         await self._limit_write(member)
         return await self._changed(member, room_id, op, lock_group=True)
 
+    async def add_guest(
+        self, member: Membership, room_id: uuid.UUID, body: GuestIn
+    ) -> dict[str, Any]:
+        try:
+            name = clean_display_name(body.name, max_length=MAX_GUEST_NAME)
+        except ApiError:
+            raise ApiError(422, "invalid_action") from None
+
+        async def op(t: Txn) -> None:
+            self._op_guest(t, name, body.band)
+
+        await self._limit_write(member)
+        return await self._changed(member, room_id, op)
+
     async def leave(
         self, member: Membership, room_id: uuid.UUID, player_ids: list[uuid.UUID] | None
     ) -> None:
@@ -675,6 +725,31 @@ class GameService:
         # Last, so that a refusal above leaves the other rooms alone.
         await self._leave_elsewhere(t.s, roster, room.id, t.touched)
 
+    def _op_guest(self, t: Txn, name: str, band: str) -> None:
+        room, me = t.room, str(t.roster.me.id)
+        # Only a phone that plays here brings a guest: the guest goes where that phone goes.
+        if not any(p["id"] == me and not p["left"] for p in room.players):
+            raise ApiError(403, "not_allowed")
+        if room.status == "finished" or (room.status == "playing" and not t.engine.late_join):
+            raise ApiError(409, "wrong_phase")
+        if sum(1 for p in room.players if not p["left"]) >= t.engine.max_players:
+            raise ApiError(409, "room_full")
+        # Who comes and goes in a game that runs stays in the row, so that is bounded too.
+        if sum(1 for p in room.players if "guest" in p) >= MAX_GUESTS:
+            raise ApiError(409, "room_full")
+        entry = {
+            "id": str(uuid.uuid4()),
+            "band": band,
+            "nokhodi": False,
+            "team": None,
+            "driver": False,
+            "left": False,
+            "guest": {"name": name, "phone": me},
+        }
+        room.players.append(entry)
+        if room.status == "playing":
+            room.state = t.engine.join(room.state, engine_player(entry), t.ctx)
+
     def _op_leave(self, t: Txn, player_ids: list[uuid.UUID] | None) -> None:
         room = t.room
         if player_ids is None:
@@ -699,7 +774,7 @@ class GameService:
         if room.host_id != t.roster.me.id and player_id not in t.mine:
             raise ApiError(403, "not_allowed")
         fields = body.model_fields_set
-        changes = {"band", "nokhodi", "team"} & fields
+        changes = {"band", "nokhodi", "team", "driver"} & fields
         if changes and room.status != "lobby":
             raise ApiError(409, "wrong_phase")
         if body.band is not None:
@@ -712,6 +787,8 @@ class GameService:
             entry["band"] = body.band
         if body.nokhodi is not None:
             entry["nokhodi"] = body.nokhodi
+        if body.driver is not None:
+            entry["driver"] = body.driver
         if "team" in fields:
             if body.team is not None and not t.engine.teams:
                 raise ApiError(422, "invalid_action")
@@ -743,7 +820,7 @@ class GameService:
         # asked for this one, so the phone of the host leaves the others.
         people = t.roster.people
         busy = {
-            phone_of(people.get(uuid.UUID(p["id"])))
+            phone_of(with_guests(t.roster, other).people.get(uuid.UUID(p["id"])))
             for other in await store.open_rooms(t.s, room.group_id)
             for p in other.players
             if not p["left"]

@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from app.games.schemas import (
     ActionIn,
     GamesOut,
+    GuestIn,
     PlayerPatchIn,
     PlayersIn,
     RoomCreateIn,
@@ -73,6 +74,11 @@ async def room_join(
     room_id: uuid.UUID, svc: Service, member: Member, body: PlayersIn | None = None
 ) -> dict:
     return await svc.join(member, room_id, body.player_ids if body else None)
+
+
+@router.post("/rooms/{room_id}/guests", operation_id="gamesRoomGuest", response_model=RoomOut)
+async def room_guest(room_id: uuid.UUID, body: GuestIn, svc: Service, member: Member) -> dict:
+    return await svc.add_guest(member, room_id, body)
 
 
 @router.post("/rooms/{room_id}/leave", operation_id="gamesRoomLeave", status_code=204)

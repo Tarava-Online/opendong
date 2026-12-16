@@ -7,6 +7,9 @@ JSON of each game. `openapi.yaml` describes the same HTTP operations.
 
 - **player**: a person of the group in a room, a member or a dependent. `player_id` is the person id.
 - **phone**: one signed-in member. It controls its own player and the dependents whose guardian it is.
+- **guest**: a player without an account, such as the guest of an event. They are a name in one room,
+  never a person of the group, and are gone with the room. The phone that added them plays for them and
+  sets their band, as for a dependent.
 - **host**: the member who opened the room. When the host leaves, the player who joined first takes over.
 - **band**: `adult`, `teen`, `child` or `small`.
 - All times are integer milliseconds since the epoch, UTC.
@@ -34,8 +37,9 @@ group gets 404 `not_found`. Every answer that has a room is a `Room` for the cal
 | `POST /rooms` | `{game, level, options}` | 201 `Room`; the caller has joined |
 | `GET /rooms/{room_id}?after_rev=N&wait=S` | | 200 `Room`, or 204 when `rev` is still N after S seconds (0 to 20) |
 | `POST /rooms/{room_id}/join` | `{player_ids?}` | `Room`; default the caller alone |
+| `POST /rooms/{room_id}/guests` | `{name, band?}` | `Room`; the phone must have its own player in it |
 | `POST /rooms/{room_id}/leave` | `{player_ids?}` | 204; default all players of the phone |
-| `PATCH /rooms/{room_id}/players/{player_id}` | `{band?, nokhodi?, team?}` | `Room` |
+| `PATCH /rooms/{room_id}/players/{player_id}` | `{band?, nokhodi?, team?, driver?}` | `Room` |
 | `POST /rooms/{room_id}/start` | `{}` | `Room`; host only |
 | `POST /rooms/{room_id}/actions` | `{action_id, player_id, type, data}` | `Room` |
 | `POST /rooms/{room_id}/again` | `{}` | `Room` back in `lobby` with the same players; host only |
@@ -45,7 +49,7 @@ group gets 404 `not_found`. Every answer that has a room is a `Room` for the cal
 - Joining is possible in `lobby`, and in `playing` for `truth_dare` and `chance` only.
 - `PATCH` is for the host, and for the phone that controls the player. Only a dependent can get another
   band than `adult`, and only the phone of the guardian sets it: the host gets 403 `not_allowed`.
-  `band` and `nokhodi` change only in `lobby`.
+  `band`, `nokhodi` and `driver` change only in `lobby`.
 - A player who leaves during a game is skipped. Below `min_players` the game finishes.
 - One group has at most 5 open rooms. A phone is in at most one room of a group; joining another one
   leaves the first.
@@ -80,7 +84,7 @@ Error body as everywhere. Codes of this module:
   "status": "lobby", "rev": 7, "now": 1765800000000, "deadline": null,
   "host_id": "person uuid", "is_host": true, "my_player_ids": ["person uuid"],
   "players": [{"id": "person uuid", "name": "text", "dependent": false, "band": "adult",
-    "nokhodi": false, "team": 0, "score": 0, "left": false}],
+    "nokhodi": false, "guest": false, "driver": false, "team": 0, "score": 0, "left": false}],
   "options": {}, "view": null
 }
 ```
@@ -100,6 +104,7 @@ class Player:
     band: str            # adult, teen, child, small
     nokhodi: bool
     team: int | None
+    driver: bool = False
 
 @dataclass(frozen=True)
 class Ctx:
@@ -221,7 +226,7 @@ same answer as someone else gives 5. `confirm` adds the points and starts the ne
 
 Options: `mode`: `chore`, `qahvechi`, `dice` or `wheel`. The weights are always shown.
 
-View: `{phase, mode, card: {id, text} | null, weights: [{player_id, weight}], picked_id, face, face_weights, sips, ratings: {yes, no,
+View: `{phase, mode, card: {id, text} | null, weights: [{player_id, weight}], picked_id, face, face_weights, next_id, sips, ratings: {yes, no,
 mine}, history: [{player_id, text, face}]}`. `history` has the last 10.
 
 | Phase | Actions |
@@ -235,9 +240,12 @@ mine}, history: [{player_id, text, face}]}`. `history` has the last 10.
 - `qahvechi`: picks who serves this round among the adults, same weights. The others rate with `rate`; one point per
   `agree`. The last one picked is never picked again at once, unless they are the only one who can be picked.
 - `dice`: the picked player is the next one in order, of any band, never a nokhodi player.
-  Faces 1 to 6 have the weights 34, 27, 19, 12, 5, 3. Faces 1 to 4 show
+  Faces 1 to 6 have the weights 28, 23, 17, 10, 13, 9. The weight of 5 grows by 25 for a `driver` and by 4
+  for every sip that the player had above the average of those who roll, to 50 at most. Counted sips: the
+  number of the faces 1 to 4, and one for everyone on a 6. Faces 1 to 4 show
   `sips` with that number; 5 means "you choose someone" and 6 means "everyone", both with `sips` null. `face_weights` is the
-  list of the six weights, null in the other modes. For a player below `adult` the app says that the sips are juice or soda, and it says so on
+  list of the six weights of the player `next_id` (in `shown`: of the one who rolled); both are missing in
+  the other modes. For a driver and for a player below `adult` the app says that the sips are juice or soda, and it says so on
   the faces 5 and 6 too when such a player is in the room. For adults the app never names a drink.
 - `wheel`: one fair pick among all players.
 

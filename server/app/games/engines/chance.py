@@ -23,7 +23,12 @@ MODES = ("chore", "qahvechi", "dice", "wheel")
 START_WEIGHT = 100
 MAX_WEIGHT = 300
 GROW = 20
-FACE_WEIGHTS = (34, 27, 19, 12, 5, 3)  # faces 1 to 6
+FACE_WEIGHTS = (28, 23, 17, 10, 13, 9)  # faces 1 to 6
+# Face 5 ("you choose someone") gets likelier for a driver, and by this much for every sip that a
+# player has above the average of the players who roll.
+FIVE_PER_SIP = 4
+FIVE_FOR_DRIVER = 25
+MAX_FIVE = 50
 HISTORY = 10
 ACTIONS = ("roll", "swap", "rate", "next", "finish")
 
@@ -40,6 +45,27 @@ def _eligible(s: dict) -> list[dict]:
     if mode == "qahvechi":
         return [p for p in rows if p["band"] == "adult"]
     return rows
+
+
+def _next_roller(s: dict) -> int | None:
+    """The index of the player whose dice come next, or None when nobody can roll."""
+    rows = s["players"]
+    ok = {p["id"] for p in _eligible(s)}
+    for k in range(1, len(rows) + 1):
+        idx = (s["dice_at"] + k) % len(rows)
+        if rows[idx]["id"] in ok:
+            return idx
+    return None
+
+
+def _face_weights(s: dict, player: dict) -> list[int]:
+    """The six weights for this player."""
+    had = [s["had"].get(p["id"], 0) for p in _eligible(s)]
+    above = max(0, s["had"].get(player["id"], 0) * len(had) - sum(had))
+    five = FACE_WEIGHTS[4] + FIVE_PER_SIP * above // max(1, len(had))
+    if player["driver"]:
+        five += FIVE_FOR_DRIVER
+    return [*FACE_WEIGHTS[:4], min(MAX_FIVE, five), FACE_WEIGHTS[5]]
 
 
 def _pick_weighted(s: dict, ctx: Ctx, exclude: set[str]) -> str:
@@ -83,6 +109,8 @@ class Chance:
         rows = start_rows(players, self.min_players, self.max_players)
         if opts["mode"] == "chore":
             ensure_pool(ctx.items, any(r["band"] != "adult" for r in rows))
+        for row, player in zip(rows, players, strict=True):
+            row["driver"] = bool(player.driver)
         return {
             "game": self.game,
             "phase": "ready",
@@ -99,6 +127,8 @@ class Chance:
             "swapped": [],
             "before": None,
             "dice_at": -1,
+            "had": {r["id"]: 0 for r in rows},  # sips so far, for the chance of face 5
+            "faces": None,
             "history": [],
             "used": [],
         }
@@ -119,7 +149,7 @@ class Chance:
         s = copy.deepcopy(state)
         if s["phase"] == "finished":
             raise GameError("wrong_phase")
-        row = player_row(player)
+        row = {**player_row(player), "driver": bool(player.driver)}
         old = find(s, player.id)
         if old is not None and not old["left"]:
             return s
@@ -133,8 +163,9 @@ class Chance:
             s["players"].append(row)
             s["scores"][row["id"]] = 0
         else:
-            old.update(band=row["band"], nokhodi=row["nokhodi"], team=row["team"], left=False)
+            old.update(row)
         s["weights"][row["id"]] = START_WEIGHT
+        s["had"].setdefault(row["id"], 0)
         return s
 
     def leave(self, state: dict, player_id: str, ctx: Ctx) -> dict:
@@ -200,20 +231,21 @@ class Chance:
                 item, s["used"] = draw(ctx.items, s["used"], band, band != "adult", ctx.rng)
                 s["card"] = snap(item)
         elif mode == "dice":
-            rows = s["players"]
-            ok = {p["id"] for p in _eligible(s)}
-            if not ok:
+            idx = _next_roller(s)
+            if idx is None:
                 raise GameError("not_enough_players")
-            at = s["dice_at"]
-            for k in range(1, len(rows) + 1):
-                idx = (at + k) % len(rows)
-                if rows[idx]["id"] in ok:
-                    break
             s["dice_at"] = idx
-            picked = rows[idx]["id"]
-            face = ctx.rng.choices(range(1, 7), weights=FACE_WEIGHTS)[0]
+            roller = s["players"][idx]
+            picked = roller["id"]
+            s["faces"] = _face_weights(s, roller)
+            face = ctx.rng.choices(range(1, 7), weights=s["faces"])[0]
             s["face"] = face
             s["sips"] = face if face <= 4 else None
+            if face <= 4:
+                s["had"][picked] += face
+            elif face == 6:
+                for p in _eligible(s):
+                    s["had"][p["id"]] += 1
         else:
             picked = ctx.rng.choice([p["id"] for p in active(s)])
         s.update(phase="shown", picked=picked, last_picked=picked, ratings={})
@@ -266,5 +298,12 @@ class Chance:
             "history": copy.deepcopy(s["history"]),
         }
         if s["mode"] == "dice":
-            view["face_weights"] = list(FACE_WEIGHTS)
+            idx = _next_roller(s)
+            view["next_id"] = None if idx is None else s["players"][idx]["id"]
+            if s["phase"] == "shown":
+                view["face_weights"] = list(s["faces"])
+            elif idx is not None:
+                view["face_weights"] = _face_weights(s, s["players"][idx])
+            else:
+                view["face_weights"] = list(FACE_WEIGHTS)
         return view

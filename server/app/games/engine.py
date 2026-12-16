@@ -26,6 +26,7 @@ class Player:
     band: str  # adult, teen, child, small
     nokhodi: bool
     team: int | None
+    driver: bool = False  # only the dice of chance looks at it
 
 
 @dataclass(frozen=True)

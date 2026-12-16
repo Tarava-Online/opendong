@@ -398,7 +398,7 @@ def test_dice_faces_follow_the_weights_in_a_large_sample():
     counts = dict.fromkeys(range(1, 7), 0)
     for _ in range(n):
         counts[E.apply(state, "p0", "roll", {}, ctx)["face"]] += 1
-    for face, pct in zip(range(1, 7), (34, 27, 19, 12, 5, 3), strict=True):
+    for face, pct in zip(range(1, 7), (28, 23, 17, 10, 13, 9), strict=True):
         assert abs(counts[face] / n - pct / 100) < 0.012, counts
 
 
@@ -412,11 +412,53 @@ def test_dice_sips():
         seen[view["face"]] = view["sips"]
         assert view["history"][-1]["face"] == view["face"]
     assert seen == {1: 1, 2: 2, 3: 3, 4: 4, 5: None, 6: None}
-    assert E.view(out, frozenset(), ctx)["face_weights"] == [34, 27, 19, 12, 5, 3]
+    assert E.view(out, frozenset(), ctx)["face_weights"] == [28, 23, 17, 10, 13, 9]
     assert "face_weights" not in E.view(new(2, "wheel")[0], frozenset(), ctx)
     # The weights of the people are all the same and the card is empty.
     assert {w["weight"] for w in E.view(out, frozenset(), ctx)["weights"]} == {100}
     assert E.view(out, frozenset(), ctx)["card"] is None
+
+
+def faces(state, ctx):
+    return E.view(state, frozenset(), ctx)["face_weights"]
+
+
+def test_face_five_is_likelier_for_a_driver():
+    players = make_players(2)
+    ctx = make_ctx(ITEMS, T0, 1)
+    drives = Player("p0", "adult", False, None, True)
+    state = E.start([drives, players[1]], E.options({"mode": "dice"}), ctx)
+    view = E.view(state, frozenset(), ctx)
+    assert view["next_id"] == "p0" and view["face_weights"] == [28, 23, 17, 10, 38, 9]
+    state = go(state, ctx, "p0", "roll")
+    view = E.view(state, frozenset(), ctx)  # the result shows the chances it was rolled with
+    assert view["picked_id"] == "p0" and view["face_weights"][4] == 38
+    assert view["next_id"] == "p1"
+
+
+def test_face_five_is_likelier_for_who_had_more_sips():
+    state, ctx = new(3, "dice")
+    assert faces(state, ctx)[4] == 13
+    state["had"] = {"p0": 6, "p1": 0, "p2": 0}  # p0 is 4 above the average of 2
+    assert faces(state, ctx) == [28, 23, 17, 10, 29, 9]
+    state["dice_at"] = 0  # p1 is below the average: nothing changes
+    assert faces(state, ctx)[4] == 13
+    state["dice_at"], state["had"] = -1, {"p0": 90, "p1": 0, "p2": 0}
+    assert faces(state, ctx)[4] == 50  # never more than this
+
+
+def test_the_sips_of_the_dice_are_counted():
+    state, ctx = new(3, "dice", nokhodi=(2,), seed=3)
+    want = {"p0": 0, "p1": 0, "p2": 0}
+    for _ in range(60):
+        state = go(state, ctx, "p0", "roll")
+        if state["face"] <= 4:
+            want[state["picked"]] += state["face"]
+        elif state["face"] == 6:
+            want = {k: v + (k != "p2") for k, v in want.items()}
+        assert state["had"] == want
+        state = go(state, ctx, "p0", "next")
+    assert want["p0"] and want["p1"]
 
 
 # --- wheel --------------------------------------------------------------------------------

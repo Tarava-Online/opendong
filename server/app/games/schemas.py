@@ -22,11 +22,19 @@ class PlayersIn(Strict):
     player_ids: list[uuid.UUID] | None = Field(default=None, max_length=30)
 
 
+class GuestIn(Strict):
+    """A guest without an account. The phone that adds them plays for them."""
+
+    name: str = Field(min_length=1, max_length=64)
+    band: Literal["adult", "teen", "child", "small"] = "adult"
+
+
 class PlayerPatchIn(Strict):
     band: Literal["adult", "teen", "child", "small"] | None = None
     nokhodi: bool | None = None
     # null puts the player in no team; a key that is left out changes nothing.
     team: Literal[0, 1] | None = None
+    driver: bool | None = None
 
 
 class ActionIn(Strict):
@@ -53,8 +61,10 @@ class RoomPlayerOut(BaseModel):
     id: uuid.UUID
     name: str
     dependent: bool
+    guest: bool
     band: str
     nokhodi: bool
+    driver: bool
     team: int | None
     score: int
     left: bool

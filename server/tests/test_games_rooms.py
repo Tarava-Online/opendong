@@ -59,7 +59,18 @@ ROOM_KEYS = {
     "options",
     "view",
 }
-PLAYER_KEYS = {"id", "name", "dependent", "band", "nokhodi", "team", "score", "left"}
+PLAYER_KEYS = {
+    "id",
+    "name",
+    "dependent",
+    "guest",
+    "band",
+    "nokhodi",
+    "driver",
+    "team",
+    "score",
+    "left",
+}
 FAKE = {"game": "fake", "levels": ["family", "friends"], "min_players": 2, "max_players": 4}
 
 
@@ -132,8 +143,10 @@ async def test_opening_a_room(w: World) -> None:
             "id": w.a,
             "name": "alice",
             "dependent": False,
+            "guest": False,
             "band": "adult",
             "nokhodi": False,
+            "driver": False,
             "team": None,
             "score": 0,
             "left": False,
@@ -421,6 +434,81 @@ async def test_only_the_phone_of_the_guardian_sets_the_band_of_a_dependent(w: Wo
     for band in ("adult", "small", "teen"):
         r = await patch(w, w.alice, room, w.kid, band=band)
         assert r.status_code == 200 and player(r.json(), w.kid)["band"] == band
+
+
+# ---------------------------------------------------------------- guests
+async def guest(w: World, user: User, room: dict, name: str = "Mina", **body: object):
+    return await user.post(f"{w.base()}/rooms/{room['id']}/guests", {"name": name, **body})
+
+
+async def test_the_phone_that_brings_a_guest_plays_for_them(w: World) -> None:
+    room = await open_room(w, w.alice)
+    await join(w, w.bob, room)
+    r = await guest(w, w.bob, room, "  Mina J ", band="child")
+    assert r.status_code == 200, r.text
+    mina = next(p for p in r.json()["players"] if p["guest"])
+    assert (mina["name"], mina["band"], mina["dependent"]) == ("Mina J", "child", True)
+    assert r.json()["my_player_ids"] == [w.b, mina["id"]]
+    seen = (await get_room(w, w.alice, room)).json()
+    assert player(seen, mina["id"])["name"] == "Mina J" and seen["my_player_ids"] == [w.a]
+    # The level belongs to the phone of the guest, the host cannot set it.
+    assert error(await patch(w, w.alice, room, mina["id"], band="teen")) == NOT_ALLOWED
+    assert (await patch(w, w.bob, room, mina["id"], band="teen")).status_code == 200
+    playing = (await start(w, w.alice, room)).json()
+    assert not leaked(playing, mina["id"])
+    mine = (await get_room(w, w.bob, room)).json()
+    assert secret_of(mine, mina["id"]) and secret_of(mine, w.a) is None
+    assert error(await act(w, w.alice, room, mina["id"])) == NOT_ALLOWED
+    assert (await act(w, w.bob, room, mina["id"])).status_code == 200
+    # A guest is nobody in the group and leaves with the phone.
+    people = (await w.alice.get(f"/v1/groups/{w.group['id']}/people")).text
+    assert "Mina" not in people
+    assert (await leave(w, w.bob, room)).status_code == 204
+    left = (await get_room(w, w.alice, room)).json()
+    assert player(left, mina["id"])["left"] and left["my_player_ids"] == [w.a]
+
+
+async def test_who_may_bring_a_guest(w: World) -> None:
+    room = await open_room(w, w.alice)
+    assert error(await guest(w, w.carol, room)) == NOT_ALLOWED  # not in the room
+    assert error(await guest(w, w.dave, room)) == NOT_FOUND  # not in the group
+    for bad in ("", "   ", "a\u0000b", "x" * 65):
+        assert (await guest(w, w.alice, room, bad)).status_code == 422, bad
+    assert (await guest(w, w.alice, room, band="giant")).status_code == 422
+    for name in ("g1", "علی\u200cرضا", "g3"):  # with the half-space of Persian
+        assert (await guest(w, w.alice, room, name)).status_code == 200
+    assert error(await guest(w, w.alice, room)) == (409, "room_full")
+    await start(w, w.alice, room)
+    assert error(await guest(w, w.alice, room)) == WRONG_PHASE
+
+
+async def test_a_guest_goes_with_the_phone_to_another_room(w: World) -> None:
+    first = await lobby_of_three(w)
+    mina = next(p for p in (await guest(w, w.bob, first)).json()["players"] if p["guest"])
+    second = await open_room(w, w.bob)
+    assert player_ids((await get_room(w, w.alice, first)).json()) == [w.a, w.c]
+    # An id of a guest is worth nothing in another room.
+    r = await w.bob.post(f"{w.base()}/rooms/{second['id']}/join", {"player_ids": [mina["id"]]})
+    assert error(r) == NOT_FOUND
+
+
+async def test_again_keeps_the_guest_with_the_name(w: World) -> None:
+    room = await open_room(w, w.alice)
+    mina = next(p for p in (await guest(w, w.alice, room)).json()["players"] if p["guest"])
+    await start(w, w.alice, room)
+    assert (await act(w, w.alice, room, w.a, "finish")).status_code == 200
+    back = (await again(w, w.alice, room)).json()
+    assert back["status"] == "lobby" and player(back, mina["id"])["name"] == "Mina"
+
+
+async def test_the_driver_flag(w: World) -> None:
+    room = await open_room(w, w.alice)
+    await join(w, w.bob, room)
+    r = await patch(w, w.alice, room, w.b, driver=True)
+    assert player(r.json(), w.b)["driver"] is True
+    assert error(await patch(w, w.bob, room, w.a, driver=True)) == NOT_ALLOWED
+    await start(w, w.alice, room)
+    assert error(await patch(w, w.alice, room, w.b, driver=False)) == WRONG_PHASE
 
 
 async def test_a_team_needs_a_game_with_teams_and_a_known_team(w: World) -> None:
