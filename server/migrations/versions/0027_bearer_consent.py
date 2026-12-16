@@ -216,8 +216,13 @@ BEGIN
   IF NOT (v_bearer_changed OR v_guardian_changed OR v_left) THEN
     RETURN NULL;
   END IF;
-  -- The service holds it already. A writer that does not waits for the others here.
-  PERFORM 1 FROM public.groups g WHERE g.id = NEW.group_id FOR NO KEY UPDATE;
+  -- The service holds it already. A writer that does not waits for the others here before a
+  -- consent is read. A plain departure only ends and closes rows and takes no lock: the guard
+  -- of 0013 locks the group for it at commit, and locking here would block that writer while
+  -- its statement runs.
+  IF v_bearer_changed OR v_guardian_changed THEN
+    PERFORM 1 FROM public.groups g WHERE g.id = NEW.group_id FOR NO KEY UPDATE;
+  END IF;
 
   IF NEW.kind = 'member' THEN
     IF v_bearer_changed AND NEW.bearer_person_id <> NEW.id AND NOT EXISTS (
