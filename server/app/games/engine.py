@@ -10,7 +10,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
-LEVELS = ("family", "friends")
+# From the mildest to the sharpest: a room plays the items of its level and of every level before.
+LEVELS = ("family", "friends", "ruthless", "adult")
+# Levels a pack file of the repository may hold; `adult` comes only from a directory outside git.
+REPO_LEVELS = ("family", "friends", "ruthless")
+# Levels where a skip is free (no pass is used up, no point is lost).
+FREE_SKIP_LEVELS = ("ruthless", "adult")
 # From the weakest band to the strongest.
 BANDS = ("small", "child", "teen", "adult")
 # Time factor per band in tenths (x 1.0 is 10), and the one of a nokhodi player.
@@ -33,7 +38,7 @@ class Player:
 class PackItem:
     id: str
     text: str
-    level: str  # family or friends
+    level: str  # one of LEVELS
     difficulty: int  # 1 to 4
     category: str | None
     kind: str | None  # truth or dare, only in the pack of truth_dare
@@ -44,6 +49,7 @@ class Ctx:
     now: int  # milliseconds since the epoch
     rng: random.Random
     items: Sequence[PackItem]  # the pack of the game, already cut to the level of the room
+    level: str = "family"  # the level of the room
 
 
 class GameError(Exception):
@@ -61,6 +67,7 @@ class Engine(Protocol):
     max_players: int
     teams: bool
     late_join: bool
+    # Optional: ``level_rules: dict[str, list[str]]``, shown by the app before a level starts.
 
     def options(self, raw: dict) -> dict: ...  # validated, with defaults
 

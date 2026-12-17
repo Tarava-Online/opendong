@@ -71,7 +71,14 @@ PLAYER_KEYS = {
     "score",
     "left",
 }
-FAKE = {"game": "fake", "levels": ["family", "friends"], "min_players": 2, "max_players": 4}
+FAKE = {
+    "game": "fake",
+    "levels": ["family", "friends"],
+    "locked_levels": [],
+    "level_rules": {},
+    "min_players": 2,
+    "max_players": 4,
+}
 
 
 @pytest.fixture(autouse=True)
@@ -126,6 +133,43 @@ async def test_the_catalog_lists_the_games(w: World) -> None:
     r = await w.bob.get(w.base())
     assert r.status_code == 200
     assert r.json() == {"can_open": True, "games": [FAKE]}
+
+
+async def test_the_catalog_shows_locked_and_open_levels_and_the_rules(w: World) -> None:
+    svc = w.api.app.state.games
+    w.engine.levels = ("family", "friends", "ruthless", "adult")
+    w.engine.level_rules = {"ruthless": ["one", "two", "three"]}
+    try:
+        game = (await w.bob.get(w.base())).json()["games"][0]
+        assert game["levels"] == ["family", "friends", "ruthless"]
+        assert game["locked_levels"] == ["adult"]
+        assert game["level_rules"] == {"ruthless": ["one", "two", "three"]}
+        # Adult refused without a pack; ruthless is a normal level; adult works with a pack.
+        r = await w.alice.post(f"{w.base()}/rooms", {"game": "fake", "level": "adult"})
+        assert error(r) == (403, "level_not_allowed")
+        room = await open_room(w, w.alice, level="ruthless")
+        assert room["level"] == "ruthless"
+        svc.adult = lambda game: game == "fake"
+        game = (await w.bob.get(w.base())).json()["games"][0]
+        assert game["levels"] == ["family", "friends", "ruthless", "adult"]
+        assert game["locked_levels"] == []
+        room = await open_room(w, w.alice, level="adult")
+        assert room["level"] == "adult"
+    finally:
+        svc.adult = lambda game: False
+        del w.engine.levels
+        del w.engine.level_rules
+
+
+async def test_a_level_the_game_does_not_have_is_refused(w: World) -> None:
+    r = await w.alice.post(f"{w.base()}/rooms", {"game": "fake", "level": "ruthless"})
+    assert error(r) == INVALID
+    w.api.app.state.games.adult = lambda game: True
+    try:  # an adult pack does not give the level to a game whose engine has no such level
+        r = await w.alice.post(f"{w.base()}/rooms", {"game": "fake", "level": "adult"})
+        assert error(r) == (403, "level_not_allowed")
+    finally:
+        w.api.app.state.games.adult = lambda game: False
 
 
 async def test_opening_a_room(w: World) -> None:

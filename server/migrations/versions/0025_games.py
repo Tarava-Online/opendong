@@ -55,7 +55,7 @@ def upgrade() -> None:
         "id uuid PRIMARY KEY DEFAULT gen_random_uuid(), "
         "group_id uuid NOT NULL REFERENCES groups (id) ON DELETE CASCADE, "
         "game text NOT NULL CHECK (char_length(game) BETWEEN 1 AND 32), "
-        "level text NOT NULL CHECK (level IN ('family', 'friends')), "
+        "level text NOT NULL CHECK (level IN ('family', 'friends', 'ruthless', 'adult')), "
         "status text NOT NULL DEFAULT 'lobby' CHECK (status IN ('lobby', 'playing', 'finished')), "
         "host_person_id uuid NOT NULL, "
         "players jsonb NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(players) = 'array'), "

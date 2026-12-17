@@ -141,7 +141,77 @@ def test_the_level_of_the_room_cuts_the_items():
     # `friends` includes the `family` items.
     assert [i.id for i in cut_level(items, "friends")] == ["i1", "i2", "i3", "i4"]
     with pytest.raises(PackError):
-        cut_level(items, "adult")
+        cut_level(items, "other")
+
+
+def test_every_level_includes_the_ones_before_it():
+    items = parse_pack(
+        "pantomime",
+        pack(
+            items=[
+                item(1),
+                item(2, level="friends"),
+                item(3, level="ruthless"),
+            ]
+        ),
+    )
+    extra = (*items, PackItem("a1", "adult text", "adult", 2, None, None))
+    ids = {
+        lv: [i.id for i in cut_level(extra, lv)]
+        for lv in ("family", "friends", "ruthless", "adult")
+    }
+    assert ids == {
+        "family": ["i1"],
+        "friends": ["i1", "i2"],
+        "ruthless": ["i1", "i2", "i3"],
+        "adult": ["i1", "i2", "i3", "a1"],
+    }
+
+
+def test_the_adult_pack_comes_from_its_own_directory(tmp_path):
+    repo, adult = tmp_path / "repo", tmp_path / "adult"
+    repo.mkdir()
+    adult.mkdir()
+    write(repo, "pantomime", pack(items=[item(1), item(2, level="ruthless")]))
+    write(adult, "pantomime", pack(items=[item(10, level="adult", text="fake adult text")]))
+    packs = Packs(repo, adult)
+    packs.validate()
+    assert packs.has_adult("pantomime") and not packs.has_adult("chance")
+    assert [i.id for i in packs.items("pantomime", "ruthless")] == ["i1", "i2"]
+    assert [i.id for i in packs.items("pantomime", "adult")] == ["i1", "i2", "i10"]
+    # No directory configured, or no file for the game: no adult level.
+    assert not Packs(repo).has_adult("pantomime")
+    packs.configure(tmp_path / "nowhere")
+    assert not packs.has_adult("pantomime")
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        pack(items=[item(10, level="family")]),  # an adult pack holds adult items only
+        pack(items=[item(10, level="ruthless")]),
+        pack(items=[item(1, level="adult"), item(2, level="friends")]),
+        pack(items=[item(1, level="adult")]),  # id of an item of the repository
+    ],
+)
+def test_a_bad_adult_pack_raises(tmp_path, bad):
+    repo, adult = tmp_path / "repo", tmp_path / "adult"
+    repo.mkdir()
+    adult.mkdir()
+    write(repo, "pantomime", pack(items=[item(1)]))
+    write(adult, "pantomime", bad)
+    with pytest.raises(PackError):
+        Packs(repo, adult).validate()
+
+
+def test_the_level_adult_is_never_allowed_in_a_pack_of_the_repository(tmp_path):
+    with pytest.raises(PackError):
+        parse_pack("pantomime", pack(items=[item(1, level="adult")]))
+    write(tmp_path, "pantomime", pack(items=[item(1, level="adult")]))
+    with pytest.raises(PackError):
+        Packs(tmp_path).validate()
+    # `ruthless` is fine there.
+    assert parse_pack("pantomime", pack(items=[item(1, level="ruthless")]))[0].level == "ruthless"
 
 
 # --- Packs --------------------------------------------------------------------------------
@@ -214,7 +284,7 @@ def test_an_unknown_game_and_a_bad_level_raise(tmp_path):
     with pytest.raises(PackError):
         packs.items("poker", "family")
     with pytest.raises(PackError):
-        packs.items("pantomime", "adult")
+        packs.items("pantomime", "other")
     # A name that could point out of the directory is not a game.
     with pytest.raises(PackError):
         packs.items("../pantomime", "family")
@@ -239,6 +309,24 @@ def test_only_the_cards_of_truth_dare_have_a_place_for_a_name():
         for i in packs.items(game, "friends"):
             rest = i.text.replace("{b}", "") if game == "truth_dare" else i.text
             assert "{" not in rest and "}" not in rest, i.id
+
+
+def test_the_ruthless_cards_of_truth_dare():
+    packs = Packs(PACK_DIR)
+    ruthless = [i for i in packs.items("truth_dare", "ruthless") if i.level == "ruthless"]
+    assert all(i.difficulty == 4 for i in ruthless)
+    # 27 new dares, td-1293 to td-1319, plus the old sharp cards of friends.
+    new = [i for i in ruthless if int(i.id.split("-")[1]) >= 1293]
+    assert len(new) == 27 and {i.kind for i in new} == {"dare"}
+    assert {i.category for i in new} == {"جرئت"}
+    assert len(ruthless) > 27
+    # Friends keeps difficulty 3 and lower; nothing sharp is left in it.
+    friends = [i for i in packs.items("truth_dare", "friends") if i.level == "friends"]
+    assert friends and max(i.difficulty for i in friends) == 3
+    # The repository holds no adult item.
+    assert all(i.level != "adult" for i in packs.items("truth_dare", "adult"))
+    for kind in ("truth", "dare"):
+        assert any(i.kind == kind for i in packs.items("truth_dare", "friends"))
 
 
 def test_truth_dare_has_enough_cards_without_a_name_for_every_band():

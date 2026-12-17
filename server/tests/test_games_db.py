@@ -312,8 +312,10 @@ async def test_the_checks_of_the_table(w: World, db_env: DbEnv) -> None:
     await admin_query(db_env.admin_url, sql, **good)
     big = '{"x": "' + "a" * 200_000 + '"}'
     await admin_query(db_env.admin_url, sql, **(good | {"state": big}))  # under 256 KiB
+    for level in ("family", "ruthless", "adult"):  # every level of the contract is stored
+        await admin_query(db_env.admin_url, sql, **(good | {"level": level}))
     bad = [
-        {"level": "adult"},
+        {"level": "other"},
         {"status": "paused"},
         {"players": "{}"},
         {"state": "[]"},
@@ -325,7 +327,7 @@ async def test_the_checks_of_the_table(w: World, db_env: DbEnv) -> None:
     for change in bad:
         with pytest.raises(DBAPIError):
             await admin_query(db_env.admin_url, sql, **(good | change))
-    assert (await admin_query(db_env.admin_url, SEE))[0][0] == 2
+    assert (await admin_query(db_env.admin_url, SEE))[0][0] == 5
 
 
 @pytest.mark.parametrize(

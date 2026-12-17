@@ -5,6 +5,7 @@ import logging
 from collections import Counter
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import httpx
 from argon2 import PasswordHasher
@@ -163,10 +164,14 @@ def create_app(
             app.state.chat_gateway = gateway
             await gateway.start()
             # Long poll of the games: one Redis subscriber per process (ADR-0016).
+            adult_dir = (settings.games_adult_pack_dir or "").strip()
+            PACKS.configure(Path(adult_dir) if adult_dir else None)
             PACKS.validate()  # a bad word pack stops the start, not a game
             games_hub = RoomHub(chat_redis)
             await games_hub.start()
-            app.state.games = GameService(app.state.auth, ENGINES, PACKS.items, games_hub)
+            app.state.games = GameService(
+                app.state.auth, ENGINES, PACKS.items, games_hub, adult=PACKS.has_adult
+            )
             sweeper = asyncio.create_task(
                 deletes.run(
                     settings.object_sweep_interval_seconds,

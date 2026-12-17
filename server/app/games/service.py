@@ -32,7 +32,7 @@ from app.auth.service import AuthService, clean_display_name
 from app.db import tenant_session
 from app.errors import ApiError
 from app.games import store
-from app.games.engine import Ctx, Engine, GameError, PackItem, Player
+from app.games.engine import LEVELS, Ctx, Engine, GameError, PackItem, Player
 from app.games.poll import RoomHub
 from app.games.schemas import ActionIn, GuestIn, PlayerPatchIn, RoomCreateIn
 from app.games.store import Room, RoomHead
@@ -53,7 +53,6 @@ MAX_GUEST_NAME = 64
 RECENT_ACTIONS = 50
 MAX_DATA_BYTES = 8 * 1024
 MAX_DATA_LEVELS = 2
-LEVELS = ("family", "friends")
 # Actions of the host only, per game ("" is every game). The engines do not know the host.
 HOST_ACTIONS = {"": frozenset({"confirm", "finish"}), "truth_dare": frozenset({"next"})}
 # The SQLSTATE of a row that the insert policy refused.
@@ -238,10 +237,13 @@ class GameService:
         *,
         clock: Clock = now_ms,
         rng: random.Random | None = None,
+        adult: Callable[[str], bool] | None = None,
     ) -> None:
         self.auth = auth
         self.engines = engines
         self.items = items
+        # Tells whether the adult pack of a game is loaded; without it no game has one.
+        self.adult = adult or (lambda game: False)
         self.hub = hub
         self.clock = clock
         self.rng = rng or random.SystemRandom()
@@ -257,7 +259,12 @@ class GameService:
         return engine
 
     def _ctx(self, room: Room) -> Ctx:
-        return Ctx(now=self.clock(), rng=self.rng, items=self.items(room.game, room.level))
+        return Ctx(
+            now=self.clock(),
+            rng=self.rng,
+            items=self.items(room.game, room.level),
+            level=room.level,
+        )
 
     async def _names(self, s: AsyncSession, roster: Roster) -> dict[uuid.UUID, str]:
         rows = (await s.execute(_PROFILES)).all()
@@ -463,15 +470,20 @@ class GameService:
     async def catalog(self, member: Membership) -> dict[str, Any]:
         async with self._session(member) as s:
             allowed = bool((await s.execute(_ALLOWED)).scalar_one())
-        games = [
-            {
-                "game": e.game,
-                "levels": list(e.levels),
-                "min_players": e.min_players,
-                "max_players": e.max_players,
-            }
-            for e in sorted(self.engines.values(), key=lambda e: e.game)
-        ]
+        games = []
+        for e in sorted(self.engines.values(), key=lambda e: e.game):
+            open_adult = self.adult(e.game)
+            games.append(
+                {
+                    "game": e.game,
+                    # `adult` is available only when the game has an adult pack; else it is locked.
+                    "levels": [lv for lv in e.levels if lv != "adult" or open_adult],
+                    "locked_levels": ["adult"] if "adult" in e.levels and not open_adult else [],
+                    "level_rules": {k: list(v) for k, v in getattr(e, "level_rules", {}).items()},
+                    "min_players": e.min_players,
+                    "max_players": e.max_players,
+                }
+            )
         return {"can_open": allowed, "games": games}
 
     async def purge_expired(self) -> int:
@@ -569,7 +581,7 @@ class GameService:
         engine = self.engines.get(body.game)
         if engine is None:
             raise ApiError(422, "invalid_action")
-        if body.level == "adult":
+        if body.level == "adult" and not (body.level in engine.levels and self.adult(body.game)):
             raise ApiError(403, "level_not_allowed")
         if body.level not in LEVELS or body.level not in engine.levels:
             raise ApiError(422, "invalid_action")

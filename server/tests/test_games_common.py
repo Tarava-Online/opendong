@@ -41,13 +41,13 @@ def make_players(
     return [Player(f"p{i}", bands.get(i, "adult"), i in nokhodi, teams.get(i)) for i in range(n)]
 
 
-def make_ctx(items, now: int = 1_000_000, seed: int = 1) -> Ctx:
-    return Ctx(now, make_rng(seed), items)
+def make_ctx(items, now: int = 1_000_000, seed: int = 1, level: str = "family") -> Ctx:
+    return Ctx(now, make_rng(seed), items, level)
 
 
 def at(ctx: Ctx, now: int) -> Ctx:
-    """The same random source and items, another time."""
-    return Ctx(now, ctx.rng, ctx.items)
+    """The same random source, items and level, another time."""
+    return Ctx(now, ctx.rng, ctx.items, ctx.level)
 
 
 def refused(code: str, fn, *args) -> None:

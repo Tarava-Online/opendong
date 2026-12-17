@@ -47,7 +47,9 @@ class ActionIn(Strict):
 # ---------------------------------------------------------------- responses
 class GameInfoOut(BaseModel):
     game: str
-    levels: list[str]
+    levels: list[str]  # the levels a room can be opened at
+    locked_levels: list[str]  # supported by the game but not available on this server
+    level_rules: dict[str, list[str]]  # rules to show before a level starts
     min_players: int
     max_players: int
 
