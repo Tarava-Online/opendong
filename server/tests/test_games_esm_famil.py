@@ -109,6 +109,15 @@ def test_start_and_the_first_view():
         "submitted": [],
         "my_answers": {"p1": {}},
         "sheet": None,
+        "progress": {
+            "round": 1,
+            "rounds": 2,
+            "turns_done": 0,
+            "turns_left": 2,
+            "deadline": T0 + 120_000,
+        },
+        "results": None,
+        "awards": None,
     }
 
 

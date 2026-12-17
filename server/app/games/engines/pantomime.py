@@ -7,6 +7,8 @@ from app.games.engine import DIFFICULTIES, Ctx, GameError, Player
 from app.games.engines.common import (
     active,
     allowed_items,
+    award,
+    build_results,
     check_keys,
     draw,
     ensure_pool,
@@ -14,12 +16,15 @@ from app.games.engines.common import (
     int_option,
     need_bool,
     need_data,
+    part,
+    progress,
     require_player,
     snap,
     start_rows,
     tally,
     time_ms,
     vote_view,
+    zero_stats,
 )
 
 RESULT_MS = 10_000
@@ -36,6 +41,7 @@ LEVELS = {
 }
 POINTS = {"easy": 10, "medium": 20, "hard": 30}
 OBJECTION_COST = 10
+COUNTERS = ("guessed", "failed", "swapped", "easy", "medium", "hard")
 ACTIONS = ("begin", "skip", "correct", "foul", "object", "vote")
 
 
@@ -152,8 +158,18 @@ def _give_word(s: dict, actor: dict, ctx: Ctx, avoid: str | None = None) -> None
         items, s["used"], band, band != "adult", ctx.rng, avoid=avoid, order=order
     )
     level = pick[1] if pick is not None else _level_of(band, item.difficulty)
-    s["word"] = {**snap(item), "points": POINTS[level]}
+    s["word"] = {**snap(item), "points": POINTS[level], "tier": level}
     s["picked"][s["team"]] = [item.category, level]
+
+
+def _book(s: dict, last: dict, outcome: str, sign: int) -> None:
+    """Counts (sign 1) or takes back (sign -1) a turn in the stats of its actor."""
+    stats = s["stats"][last["actor_id"]]
+    if outcome == "correct":
+        stats["guessed"] += sign
+        stats[s["last_tier"]] += sign
+    elif outcome in ("foul", "timeout"):
+        stats["failed"] += sign
 
 
 def _end_turn(s: dict, outcome: str, at: int) -> None:
@@ -164,6 +180,8 @@ def _end_turn(s: dict, outcome: str, at: int) -> None:
         "points": s["word"]["points"],
         "outcome": outcome,
     }
+    s["last_tier"] = s["word"]["tier"]  # easy, medium or hard; only for the stats
+    _book(s, s["last"], outcome, 1)
     if outcome == "correct":
         _add(s, s["team"], s["word"]["points"])
     s.update(phase="result", deadline=at + RESULT_MS, done=s["done"] + 1, objection=None, votes={})
@@ -176,6 +194,7 @@ def _voters(s: dict) -> list[str]:
 def _resolve_vote(s: dict) -> None:
     yes, no = tally(s["votes"], _voters(s))
     ob, last = s["objection"], s["last"]
+    before = last["outcome"]
     if yes > no:
         last["outcome"] = "foul" if ob["from"] == "correct" else "correct"
         _add(s, last["team"], -last["points"] if ob["from"] == "correct" else last["points"])
@@ -186,8 +205,32 @@ def _resolve_vote(s: dict) -> None:
         last["outcome"] = "cancelled"
         if ob["from"] == "correct":
             _add(s, last["team"], -last["points"])
+    _book(s, last, before, -1)  # the stats follow the final outcome of the turn
+    _book(s, last, last["outcome"], 1)
     s["turn"] += 1
     _begin_turn(s)
+
+
+def _deadline(s: dict) -> int | None:
+    return s["deadline"] if s["phase"] in ("acting", "result", "vote") else None
+
+
+def _progress(s: dict) -> dict:
+    total, finished = 2 * s["rounds"], s["phase"] == "finished"
+    return progress(
+        min(s["turn"] // 2 + 1, s["rounds"]),
+        s["rounds"],
+        s["done"],
+        0 if finished else max(0, total - s["done"]),
+        _deadline(s),
+    )
+
+
+def _results(s: dict, scores: dict[str, int]) -> list[dict]:
+    def parts(own: dict[str, int]) -> list[dict]:
+        return [part(level, own[level], own[level] * POINTS[level]) for level in POINTS]
+
+    return build_results(s["players"], scores, s["stats"], parts)
 
 
 class Pantomime:
@@ -235,18 +278,20 @@ class Pantomime:
             "skipped": False,
             "deadline": None,
             "scores": [0, 0],
+            "stats": {r["id"]: zero_stats(*COUNTERS) for r in rows},
             "done": 0,
             "objections_left": [1, 1],
             "objection": None,
             "votes": {},
             "last": None,
+            "last_tier": None,
             "used": [],
         }
         _begin_turn(s)
         return s
 
     def deadline(self, state: dict) -> int | None:
-        return state["deadline"] if state["phase"] in ("acting", "result", "vote") else None
+        return _deadline(state)
 
     def finished(self, state: dict) -> bool:
         return state["phase"] == "finished"
@@ -319,6 +364,7 @@ class Pantomime:
                 raise GameError("wrong_phase")
             _give_word(s, actor, ctx, avoid=s["word"]["id"])
             s["skipped"] = True
+            s["stats"][player_id]["swapped"] += 1
         elif type in ("correct", "foul"):
             if phase != "acting":
                 raise GameError("wrong_phase")
@@ -402,4 +448,7 @@ class Pantomime:
             "objections_left": list(s["objections_left"]),
             "vote": vote,
             "last": copy.deepcopy(s["last"]),
+            "progress": _progress(s),
+            "results": _results(s, self.scores(s)) if phase == "finished" else None,
+            "awards": award(s["stats"], "guessed", "best_actor") if phase == "finished" else None,
         }

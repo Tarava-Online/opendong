@@ -174,6 +174,9 @@ def test_start_state_and_view():
         "objections_left": [1, 1],
         "vote": None,
         "last": None,
+        "progress": {"round": 1, "rounds": 2, "turns_done": 0, "turns_left": 4, "deadline": None},
+        "results": None,
+        "awards": None,
     }
     assert E.scores(state) == {i: 0 for i in IDS}
 

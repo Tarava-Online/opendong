@@ -6,7 +6,7 @@ player leaves, so scores and the order of the room survive.
 
 import random
 import unicodedata
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 
 from app.games.engine import (
     BANDS,
@@ -210,6 +210,69 @@ def vote_view(votes: dict, voters: Sequence[str], mine: frozenset[str]) -> dict:
 
 def add_score(scores: dict, player_id: str, delta: int) -> None:
     scores[player_id] = max(0, scores.get(player_id, 0) + delta)
+
+
+def progress(
+    round_: int, rounds: int | None, done: int, left: int | None, deadline: int | None
+) -> dict:
+    """The data of the status header, the same shape in every game (contract/games.md)."""
+    return {
+        "round": round_,
+        "rounds": rounds,
+        "turns_done": done,
+        "turns_left": left,
+        "deadline": deadline,
+    }
+
+
+def zero_stats(*counters: str) -> dict[str, int]:
+    return dict.fromkeys(counters, 0)
+
+
+def build_results(
+    players: Sequence[dict],
+    scores: dict[str, int],
+    stats: dict[str, dict[str, int]],
+    parts_of: Callable[[dict[str, int]], list[dict]],
+) -> list[dict]:
+    """One entry per player of the state (also who left), best first. Players with the same score
+    share the rank (1, 1, 3)."""
+    ids = [p["id"] for p in players]
+    ordered = sorted(
+        ids, key=lambda i: -scores.get(i, 0)
+    )  # stable: ties keep the order of the room
+    out: list[dict] = []
+    rank, last = 0, None
+    for n, pid in enumerate(ordered, 1):
+        score = scores.get(pid, 0)
+        if score != last:
+            rank, last = n, score
+        own = dict(stats.get(pid, {}))
+        out.append(
+            {
+                "player_id": pid,
+                "score": score,
+                "rank": rank,
+                "stats": own,
+                "parts": parts_of(own),
+            }
+        )
+    return out
+
+
+def part(key: str, count: int, points: int) -> dict:
+    return {"key": key, "count": count, "points": points}
+
+
+def award(stats: dict[str, dict[str, int]], counter: str, key: str) -> list[dict]:
+    """The player with the most of a counter, as a list of 0 or 1 awards: nothing when the best
+    value is 0 or when two players share it."""
+    values = {pid: s.get(counter, 0) for pid, s in stats.items()}
+    best = max(values.values(), default=0)
+    if best <= 0:
+        return []
+    top = [pid for pid, v in values.items() if v == best]
+    return [{"key": key, "player_id": top[0], "value": best}] if len(top) == 1 else []
 
 
 # Persian folding for esm_famil -------------------------------------------------------------

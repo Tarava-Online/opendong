@@ -70,6 +70,15 @@ def test_start():
         "sips": None,
         "ratings": {"yes": 0, "no": 0, "mine": {}},
         "history": [],
+        "progress": {
+            "round": 1,
+            "rounds": None,
+            "turns_done": 0,
+            "turns_left": None,
+            "deadline": None,
+        },
+        "results": None,
+        "awards": None,
     }
     E.start(make_players(1), E.options({"mode": "wheel"}), make_ctx([]))
     refused("not_enough_players", E.start, [], E.options({}), make_ctx([]))
@@ -622,6 +631,7 @@ def test_a_player_who_left_can_join_again_with_the_score():
 def test_the_view_has_only_public_fields():
     state, ctx = rolled(3, "chore")
     keys = {"phase", "mode", "card", "weights", "picked_id", "face", "sips", "ratings", "history"}
+    keys |= {"progress", "results", "awards"}
     for mine in viewers(["p0", "p1", "p2"]):
         view = E.view(state, mine, ctx)
         assert set(view) == keys

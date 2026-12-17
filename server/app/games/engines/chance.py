@@ -7,16 +7,20 @@ from app.games.engine import Ctx, GameError, Player
 from app.games.engines.common import (
     active,
     add_score,
+    build_results,
     check_keys,
     draw,
     ensure_pool,
     find,
     need_bool,
     need_data,
+    part,
     player_row,
+    progress,
     require_player,
     snap,
     start_rows,
+    zero_stats,
 )
 
 MODES = ("chore", "qahvechi", "dice", "wheel")
@@ -81,6 +85,26 @@ def _update_weights(s: dict, picked: str) -> None:
         s["weights"][i] = max(1, w // 3) if i == picked else min(MAX_WEIGHT, w + GROW)
 
 
+def _counters(mode: str) -> tuple[str, ...]:
+    """The stats of a player in a room of this mode: picks per mode, and what only the mode has."""
+    extra = {"chore": ("swaps",), "qahvechi": ("agrees",), "dice": ("sips",)}.get(mode, ())
+    return ("rolls", f"picks_{mode}", *extra)
+
+
+def _results(s: dict) -> list[dict]:
+    mode = s["mode"]
+
+    def parts(own: dict[str, int]) -> list[dict]:
+        out = [part(f"picks_{mode}", own[f"picks_{mode}"], 0)]
+        if mode == "qahvechi":
+            out.append(part("agrees", own["agrees"], own["agrees"]))
+        if mode == "dice":
+            out.append(part("sips", own["sips"], 0))
+        return out
+
+    return build_results(s["players"], s["scores"], s["stats"], parts)
+
+
 def _remember(s: dict, player_id: str, face: int | None, replace: bool = False) -> None:
     entry = {"player_id": player_id, "text": s["card"]["text"] if s["card"] else None, "face": face}
     if replace:
@@ -118,6 +142,8 @@ class Chance:
             "players": rows,
             "weights": {r["id"]: START_WEIGHT for r in rows},
             "scores": {r["id"]: 0 for r in rows},
+            "stats": {r["id"]: zero_stats(*_counters(opts["mode"])) for r in rows},
+            "rolled": 0,
             "picked": None,
             "last_picked": None,
             "card": None,
@@ -162,6 +188,7 @@ class Chance:
         if old is None:
             s["players"].append(row)
             s["scores"][row["id"]] = 0
+            s["stats"][row["id"]] = zero_stats(*_counters(s["mode"]))
         else:
             old.update(row)
         s["weights"][row["id"]] = START_WEIGHT
@@ -194,6 +221,7 @@ class Chance:
                 raise GameError("wrong_phase")
             if p["band"] != "adult":
                 raise GameError("not_allowed")
+            s["stats"][player_id]["rolls"] += 1
             self._roll(s, ctx)
         elif type == "next":
             if phase != "shown":
@@ -212,6 +240,7 @@ class Chance:
             s["ratings"][player_id] = agree
             if agree and s["mode"] == "qahvechi":
                 add_score(s["scores"], s["picked"], 1)
+                s["stats"][s["picked"]]["agrees"] += 1
         else:
             self._swap(s, p, ctx)
         return s
@@ -243,11 +272,15 @@ class Chance:
             s["sips"] = face if face <= 4 else None
             if face <= 4:
                 s["had"][picked] += face
+                s["stats"][picked]["sips"] += face
             elif face == 6:
                 for p in _eligible(s):
                     s["had"][p["id"]] += 1
+                    s["stats"][p["id"]]["sips"] += 1
         else:
             picked = ctx.rng.choice([p["id"] for p in active(s)])
+        s["stats"][picked][f"picks_{mode}"] += 1
+        s["rolled"] += 1
         s.update(phase="shown", picked=picked, last_picked=picked, ratings={})
         _remember(s, picked, face)
 
@@ -268,8 +301,19 @@ class Chance:
             item, s["used"] = draw(ctx.items, s["used"], band, True, ctx.rng)
             s["card"] = snap(item)
         s["swapped"].append(p["id"])
+        s["stats"][p["id"]]["swaps"] += 1
+        s["stats"][p["id"]]["picks_chore"] -= 1
+        s["stats"][picked]["picks_chore"] += 1
         s.update(picked=picked, last_picked=picked, ratings={})
         _remember(s, picked, None, replace=True)
+
+    def _progress(self, s: dict) -> dict:
+        """No fixed end: a turn is one pick, and the game ends when the host says so."""
+        shown = 1 if s["phase"] == "shown" else 0
+        done = s["rolled"] - shown
+        if s["phase"] == "finished":
+            return progress(max(1, s["rolled"]), None, s["rolled"], None, None)
+        return progress(done + 1, None, done, None, None)
 
     def view(self, state: dict, mine: frozenset[str], ctx: Ctx) -> dict:
         s = state
@@ -296,6 +340,9 @@ class Chance:
                 "mine": {i: s["ratings"][i] for i in raters if i in mine and i in s["ratings"]},
             },
             "history": copy.deepcopy(s["history"]),
+            "progress": self._progress(s),
+            "results": _results(s) if s["phase"] == "finished" else None,
+            "awards": [] if s["phase"] == "finished" else None,
         }
         if s["mode"] == "dice":
             idx = _next_roller(s)

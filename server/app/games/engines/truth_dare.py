@@ -3,10 +3,12 @@
 import copy
 from collections.abc import Sequence
 
-from app.games.engine import Ctx, GameError, Player
+from app.games.engine import FREE_SKIP_LEVELS, Ctx, GameError, Player
 from app.games.engines.common import (
     active,
     add_score,
+    award,
+    build_results,
     check_keys,
     draw,
     ensure_pool,
@@ -14,22 +16,35 @@ from app.games.engines.common import (
     int_option,
     need_bool,
     need_data,
+    part,
     player_row,
+    progress,
     require_player,
     snap,
     start_rows,
     tally,
     vote_view,
+    zero_stats,
 )
 
 VOTE_MS = 20_000
 PASSES = 2
 KINDS = ("truth", "dare")
+TURN_SECONDS = (0, 30, 60, 90)
+COUNTERS = ("truths", "dares", "passes", "not_done", "timed_out", "votes_against")
 OTHER = "{b}"  # the app puts the name of another player here
 # Adults and teens skip the cards for children while there are others. The sharper cards (4) come in
 # the second half of the game.
 ORDERS = {"adult": ((3, 4, 2, 1), (4, 3, 2, 1)), "teen": ((3, 2, 1), (3, 2, 1))}
 ACTIONS = ("choose", "done", "pass", "vote", "next")
+# The rules the app shows before a room of the level starts.
+LEVEL_RULES = {
+    "ruthless": [
+        "استوری‌ها نباید زودتر از زمان تعیین‌شده پاک بشن.",
+        "نباید اعلام کنی که در حال بازی جرئت یا حقیقت هستی.",
+        "جرئت‌ها باید با رضایت بازیکن، بدون آسیب و متناسب با توان بدنی انجام بشن.",
+    ]
+}
 
 
 def _voters(s: dict) -> list[str]:
@@ -37,7 +52,7 @@ def _voters(s: dict) -> list[str]:
 
 
 def _others(s: dict, level: str) -> list[str]:
-    """Who can be named on a card of this level: only adults on a card for friends."""
+    """Who can be named on a card of this level: only adults on a card above `family`."""
     return [
         p["id"]
         for p in active(s)
@@ -60,7 +75,12 @@ def _finish(s: dict) -> None:
     s.update(phase="finished", deadline=None, votes={}, card=None, current=None)
 
 
-def _next_turn(s: dict) -> None:
+def _limit(s: dict, now: int) -> int | None:
+    """The deadline of a turn phase that starts now, or None without a timer."""
+    return now + s["turn_seconds"] * 1000 if s["turn_seconds"] else None
+
+
+def _next_turn(s: dict, now: int) -> None:
     """Hand over to the next player who is still here, or finish."""
     if s["cards_left"] <= 0 or len(active(s)) < TruthDare.min_players:
         _finish(s)
@@ -70,51 +90,128 @@ def _next_turn(s: dict) -> None:
     for k in range(1, len(ids) + 1):
         pid = ids[(start + k) % len(ids)]
         if not find(s, pid)["left"]:
-            s.update(current=pid, phase="choose", card=None, deadline=None, votes={})
+            s.update(current=pid, phase="choose", card=None, deadline=_limit(s, now), votes={})
             return
     _finish(s)
 
 
-def _resolve_vote(s: dict) -> None:
+def _resolve_vote(s: dict, now: int) -> None:
     yes, no = tally(s["votes"], _voters(s))
+    stats = s["stats"][s["current"]]
+    stats["votes_against"] += no
     if yes >= no:  # half or more agree, or nobody voted
-        add_score(s["scores"], s["current"], 1)
-    _next_turn(s)
+        kind = s["card"]["kind"]
+        add_score(s["scores"], s["current"], s[f"{kind}_points"])
+        stats["truths" if kind == "truth" else "dares"] += 1
+    else:
+        stats["not_done"] += 1
+    _next_turn(s, now)
+
+
+def _time_out(s: dict, now: int) -> None:
+    """The player did not choose or did not finish in time: the turn is lost, no pass is used."""
+    s["stats"][s["current"]]["timed_out"] += 1
+    if s["phase"] == "choose":  # no card was dealt, but the turn counts
+        s["cards_left"] -= 1
+    _next_turn(s, now)
+
+
+def _progress(s: dict) -> dict:
+    total, per_round = s["cards"], s["per_round"]
+    rounds = -(-total // per_round)
+    if s["phase"] == "finished":
+        return progress(rounds, rounds, total - s["cards_left"], 0, None)
+    busy = 1 if s["phase"] in ("card", "vote") else 0  # the turn of the card is not done yet
+    done = total - s["cards_left"] - busy
+    return progress(
+        min(rounds, done // per_round + 1), rounds, done, s["cards_left"] + busy, s["deadline"]
+    )
+
+
+def _results(s: dict) -> list[dict]:
+    def parts(own: dict[str, int]) -> list[dict]:
+        return [
+            part("truths", own["truths"], own["truths"] * s["truth_points"]),
+            part("dares", own["dares"], own["dares"] * s["dare_points"]),
+            part("passes", own["passes"], 0),
+            part("not_done", own["not_done"], 0),
+        ]
+
+    return build_results(s["players"], s["scores"], s["stats"], parts)
+
+
+def _awards(s: dict) -> list[dict]:
+    return [
+        *award(s["stats"], "dares", "bravest"),
+        *award(s["stats"], "truths", "most_honest"),
+        *award(s["stats"], "passes", "most_passes"),
+    ]
 
 
 class TruthDare:
     game = "truth_dare"
-    levels = ("family", "friends")
+    levels = ("family", "friends", "ruthless", "adult")
+    level_rules = LEVEL_RULES
     min_players = 2
     max_players = 20
     teams = False
     late_join = True
 
     def options(self, raw: dict) -> dict:
-        raw = check_keys(raw, ("cards",))
-        return {"cards": int_option(raw, "cards", 5, 60, 20)}
+        raw = check_keys(
+            raw, ("cards", "rounds", "turn_seconds", "passes", "truth_points", "dare_points")
+        )
+        raw = {k: v for k, v in raw.items() if v is not None}  # validated options come back here
+        # `rounds` is the new way to set the length; `cards` (a total number of turns) is only
+        # for old clients and counts when `rounds` is not given.
+        cards = int_option(raw, "cards", 5, 60, 20)
+        rounds = None
+        if "rounds" in raw or "cards" not in raw:
+            rounds, cards = int_option(raw, "rounds", 1, 10, 3), None
+        seconds = raw.get("turn_seconds", 0)
+        if isinstance(seconds, bool) or not isinstance(seconds, int) or seconds not in TURN_SECONDS:
+            raise GameError("invalid_action")
+        return {
+            "rounds": rounds,
+            "cards": cards,
+            "turn_seconds": seconds,
+            "passes": int_option(raw, "passes", 0, 5, PASSES),
+            "truth_points": int_option(raw, "truth_points", 1, 5, 1),
+            "dare_points": int_option(raw, "dare_points", 1, 5, 2),
+        }
 
     def start(self, players: Sequence[Player], options: dict, ctx: Ctx) -> dict:
         opts = self.options(options)
         rows = start_rows(players, self.min_players, self.max_players)
         ensure_pool(ctx.items, any(r["band"] != "adult" for r in rows), KINDS)
-        return {
+        total = opts["cards"] if opts["rounds"] is None else opts["rounds"] * len(rows)
+        s = {
             "game": self.game,
             "phase": "choose",
+            "level": ctx.level,
             "players": rows,
+            "per_round": len(rows),
             "current": rows[ctx.rng.randrange(len(rows))]["id"],
-            "cards": opts["cards"],
-            "cards_left": opts["cards"],
+            "cards": total,
+            "cards_left": total,
+            "turn_seconds": opts["turn_seconds"],
+            "truth_points": opts["truth_points"],
+            "dare_points": opts["dare_points"],
+            "passes_start": opts["passes"],
+            "free_skip": ctx.level in FREE_SKIP_LEVELS,
             "card": None,
             "deadline": None,
             "votes": {},
             "scores": {r["id"]: 0 for r in rows},
-            "passes": {r["id"]: PASSES for r in rows},
+            "passes": {r["id"]: opts["passes"] for r in rows},
+            "stats": {r["id"]: zero_stats(*COUNTERS) for r in rows},
             "used": [],
         }
+        s["deadline"] = _limit(s, ctx.now)
+        return s
 
     def deadline(self, state: dict) -> int | None:
-        return state["deadline"] if state["phase"] == "vote" else None
+        return state["deadline"] if state["phase"] in ("choose", "card", "vote") else None
 
     def finished(self, state: dict) -> bool:
         return state["phase"] == "finished"
@@ -124,8 +221,12 @@ class TruthDare:
 
     def tick(self, state: dict, ctx: Ctx) -> dict:
         s = copy.deepcopy(state)
-        if s["phase"] == "vote" and ctx.now >= s["deadline"]:
-            _resolve_vote(s)
+        dl = self.deadline(s)
+        if dl is not None and ctx.now >= dl:
+            if s["phase"] == "vote":
+                _resolve_vote(s, ctx.now)
+            else:
+                _time_out(s, ctx.now)
         return s
 
     def join(self, state: dict, player: Player, ctx: Ctx) -> dict:
@@ -144,7 +245,8 @@ class TruthDare:
         if old is None:
             s["players"].append(row)
             s["scores"][row["id"]] = 0
-            s["passes"][row["id"]] = PASSES
+            s["passes"][row["id"]] = s["passes_start"]
+            s["stats"][row["id"]] = zero_stats(*COUNTERS)
         else:
             old.update(band=row["band"], nokhodi=row["nokhodi"], team=row["team"], left=False)
         return s
@@ -160,9 +262,9 @@ class TruthDare:
         if len(active(s)) < self.min_players:
             _finish(s)
         elif player_id == s["current"]:
-            _next_turn(s)
+            _next_turn(s, ctx.now)
         elif s["phase"] == "vote" and all(v in s["votes"] for v in _voters(s)):
-            _resolve_vote(s)
+            _resolve_vote(s, ctx.now)
         return s
 
     def apply(self, state: dict, player_id: str, type: str, data: dict, ctx: Ctx) -> dict:
@@ -176,9 +278,9 @@ class TruthDare:
             raise GameError("wrong_phase")
         if type == "next":
             # The route lets the host send this; the engine cannot know who the host is.
-            _next_turn(s)
+            _next_turn(s, ctx.now)
         elif type == "vote":
-            self._vote(s, p, data)
+            self._vote(s, p, data, ctx)
         elif phase != ("choose" if type == "choose" else "card"):
             raise GameError("wrong_phase")
         elif player_id != s["current"]:
@@ -189,18 +291,20 @@ class TruthDare:
                 raise GameError("invalid_action")
             _deal(s, p, kind, ctx)
             s["cards_left"] -= 1
-            s["phase"] = "card"
+            s.update(phase="card", deadline=_limit(s, ctx.now))
         elif type == "done":
             s.update(phase="vote", deadline=ctx.now + VOTE_MS, votes={})
         else:  # pass
-            if s["passes"][player_id] > 0:
-                s["passes"][player_id] -= 1
-            elif not p["nokhodi"]:
-                add_score(s["scores"], player_id, -1)
-            _next_turn(s)
+            s["stats"][player_id]["passes"] += 1
+            if not s["free_skip"]:  # at the sharp levels a skip costs nothing
+                if s["passes"][player_id] > 0:
+                    s["passes"][player_id] -= 1
+                elif not p["nokhodi"]:
+                    add_score(s["scores"], player_id, -1)
+            _next_turn(s, ctx.now)
         return s
 
-    def _vote(self, s: dict, p: dict, data: dict) -> None:
+    def _vote(self, s: dict, p: dict, data: dict, ctx: Ctx) -> None:
         if s["phase"] != "vote":
             raise GameError("wrong_phase")
         if p["id"] not in _voters(s):
@@ -210,7 +314,7 @@ class TruthDare:
             raise GameError("wrong_phase")
         s["votes"][p["id"]] = agree
         if all(v in s["votes"] for v in _voters(s)):
-            _resolve_vote(s)
+            _resolve_vote(s, ctx.now)
 
     def view(self, state: dict, mine: frozenset[str], ctx: Ctx) -> dict:
         s = self.tick(state, ctx)
@@ -219,11 +323,17 @@ class TruthDare:
             card = {k: s["card"][k] for k in ("id", "kind", "text")}
             card["other_id"] = s["card"]["other"]
         cur = s["current"]
+        done = s["phase"] == "finished"
         return {
             "phase": s["phase"],
             "player_id": cur,
             "card": card,
             "cards_left": s["cards_left"],
             "passes_left": s["passes"].get(cur, 0) if cur else 0,
+            "passes_by_player": {p["id"]: s["passes"].get(p["id"], 0) for p in active(s)},
+            "free_skip": s["free_skip"],
             "vote": vote_view(s["votes"], _voters(s), mine) if s["phase"] == "vote" else None,
+            "progress": _progress(s),
+            "results": _results(s) if done else None,
+            "awards": _awards(s) if done else None,
         }

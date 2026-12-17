@@ -6,6 +6,8 @@ from collections.abc import Sequence
 from app.games.engine import Ctx, GameError, Player
 from app.games.engines.common import (
     active,
+    award,
+    build_results,
     check_keys,
     draw,
     ensure_pool,
@@ -15,11 +17,14 @@ from app.games.engines.common import (
     int_option,
     need_bool,
     need_data,
+    part,
+    progress,
     require_player,
     snap,
     start_rows,
     time_ms,
     weakest_band,
+    zero_stats,
 )
 
 COLUMNS = (
@@ -42,6 +47,43 @@ CUT_MS = 20_000  # after the first submit
 GRACE_MS = 40_000  # the same, for the bands child and small
 LOW_BANDS = ("child", "small")
 ACTIONS = ("save", "submit", "reject", "confirm")
+COUNTERS = ("unique", "unique_points", "shared", "shared_points", "rejected", "rounds_won")
+
+
+def _book_round(s: dict, cells: dict[str, dict[str, dict]]) -> None:
+    """Adds the points of the confirmed round to the scores and to the stats of every player."""
+    totals: dict[str, int] = {}
+    for pid, cols in cells.items():
+        stats, total = s["stats"][pid], 0
+        for cell in cols.values():
+            points = cell["points"]
+            total += points
+            if cell["rejected"]:
+                stats["rejected"] += 1
+            if points == 5:
+                stats["shared"] += 1
+                stats["shared_points"] += points
+            elif points > 0:
+                stats["unique"] += 1
+                stats["unique_points"] += points
+        s["scores"][pid] += total
+        totals[pid] = total
+    best = max(totals.values(), default=0)
+    for pid, total in totals.items():
+        if best > 0 and total == best:
+            s["stats"][pid]["rounds_won"] += 1
+    s["rounds_done"] += 1
+
+
+def _results(s: dict) -> list[dict]:
+    def parts(own: dict[str, int]) -> list[dict]:
+        return [
+            part("unique", own["unique"], own["unique_points"]),
+            part("shared", own["shared"], own["shared_points"]),
+            part("rejected", own["rejected"], 0),
+        ]
+
+    return build_results(s["players"], s["scores"], s["stats"], parts)
 
 
 def _clean(s: dict, data: dict) -> dict[str, str]:
@@ -180,6 +222,8 @@ class EsmFamil:
             "seconds": opts["seconds"],
             "columns": opts["columns"],
             "scores": {r["id"]: 0 for r in rows},
+            "stats": {r["id"]: zero_stats(*COUNTERS) for r in rows},
+            "rounds_done": 0,
             "used": [],
         }
         _begin_round(s, ctx, ctx.now)
@@ -249,8 +293,7 @@ class EsmFamil:
         else:  # confirm; the route lets the host send it
             if phase != "check":
                 raise GameError("wrong_phase")
-            for pid, cols in _sheet(s).items():
-                s["scores"][pid] += sum(c["points"] for c in cols.values())
+            _book_round(s, _sheet(s))
             if s["round"] >= s["rounds"]:
                 _finish(s)
             else:
@@ -292,4 +335,15 @@ class EsmFamil:
             "submitted": [i for i in roster if i in s["submitted"]],
             "my_answers": {i: dict(s["answers"].get(i, {})) for i in roster if i in mine},
             "sheet": sheet,
+            "progress": progress(
+                s["round"],
+                s["rounds"],
+                s["rounds_done"],
+                0 if s["phase"] == "finished" else s["rounds"] - s["rounds_done"],
+                self.deadline(s),
+            ),
+            "results": _results(s) if s["phase"] == "finished" else None,
+            "awards": award(s["stats"], "unique", "most_unique")
+            if s["phase"] == "finished"
+            else None,
         }
