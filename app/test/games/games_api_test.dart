@@ -9,7 +9,7 @@ const _base = '/v1/groups/g1/games';
 void main() {
   test('home and rooms are read', () async {
     final adapter = FakeAdapter((r) {
-      if (r.path == '$_base/') {
+      if (r.path == _base) {
         return jsonBody(200, {
           'can_open': true,
           'games': [

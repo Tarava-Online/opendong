@@ -339,13 +339,26 @@ void main() {
       expect(second.dx, closeTo(180, 1));
     });
 
-    testWidgets('two columns on a wide phone, the first on the right', (
+    testWidgets('stacked on a wide phone held upright (412x732)', (
       tester,
     ) async {
       await pumpFal(
         tester,
         FalHarness(poems: samplePoems(1)),
         size: const Size(412, 732),
+      );
+      await tapDraw(tester);
+      expect(find.byKey(const Key('fal-stacked')), findsOneWidget);
+      expect(find.byKey(const Key('fal-two-columns')), findsNothing);
+    });
+
+    testWidgets('two columns on a landscape page, the first on the right', (
+      tester,
+    ) async {
+      await pumpFal(
+        tester,
+        FalHarness(poems: samplePoems(1)),
+        size: const Size(800, 1000),
       );
       await tapDraw(tester);
       expect(find.byKey(const Key('fal-two-columns')), findsOneWidget);

@@ -129,7 +129,7 @@ class GamesApi implements GamesRepository {
 
   @override
   Future<GamesHome> home(String groupId) => _guard(() async {
-    final response = await _dio.get<Object?>('${_base(groupId)}/');
+    final response = await _dio.get<Object?>(_base(groupId));
     return GamesHome.fromJson(_object(response.data));
   });
 
