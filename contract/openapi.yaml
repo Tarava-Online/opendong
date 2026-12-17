@@ -3666,7 +3666,7 @@ paths:
         group has at most 5 open rooms. 10 rooms per hour per account. `options` is judged by the
         engine of the game (defaults added); it is at most 8 KiB and 2 levels deep.
 
-        Errors: 403 `games_locked`, `level_not_allowed` (level `adult`); 409 `too_many_rooms`;
+        Errors: 403 `games_locked`, `level_not_allowed` (level `adult` without an adult pack for the game); 409 `too_many_rooms`;
         422 `invalid_action` (unknown game, level or option); 429 `rate_limited`.
       security: [{ bearerAuth: [] }]
       parameters:
@@ -4078,10 +4078,12 @@ components:
           type: array
           items:
             type: object
-            required: [game, levels, min_players, max_players]
+            required: [game, levels, locked_levels, level_rules, min_players, max_players]
             properties:
               game: { type: string }
-              levels: { type: array, items: { type: string, enum: [family, friends] } }
+              levels: { type: array, items: { type: string, enum: [family, friends, ruthless, adult] }, description: "Levels a room can be opened at on this server." }
+              locked_levels: { type: array, items: { type: string, enum: [adult] }, description: "Levels the game supports but this server does not offer (`adult` without an adult pack)." }
+              level_rules: { type: object, additionalProperties: { type: array, items: { type: string } }, description: "Rules the app shows before a room of that level starts, by level." }
               min_players: { type: integer }
               max_players: { type: integer }
     GameRoomOpen:
@@ -4090,7 +4092,7 @@ components:
       required: [game, level]
       properties:
         game: { type: string, minLength: 1, maxLength: 32 }
-        level: { type: string, minLength: 1, maxLength: 16, description: "`family` or `friends`; `adult` is refused with 403." }
+        level: { type: string, minLength: 1, maxLength: 16, description: "`family`, `friends`, `ruthless` or `adult`; `adult` is refused with 403 when the game has no adult pack loaded." }
         options: { type: object, additionalProperties: true, description: "Options of the game, validated by its engine." }
     GamePlayers:
       type: object
@@ -4150,7 +4152,7 @@ components:
         id: { type: string, format: uuid }
         group_id: { type: string, format: uuid }
         game: { type: string }
-        level: { type: string, enum: [family, friends] }
+        level: { type: string, enum: [family, friends, ruthless, adult] }
         status: { type: string, enum: [lobby, playing, finished] }
         rev: { type: integer, format: int64, description: Goes up by one with every change. }
         now: { type: integer, format: int64, description: "Server time in milliseconds since the epoch, so that a phone can correct its clock." }

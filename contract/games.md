@@ -32,7 +32,7 @@ group gets 404 `not_found`. Every answer that has a room is a `Room` for the cal
 
 | Operation | Body | Answer |
 | --- | --- | --- |
-| `GET /` | | `{can_open, games: [{game, levels, min_players, max_players}]}` |
+| `GET /` | | `{can_open, games: [{game, levels, locked_levels, level_rules, min_players, max_players}]}` |
 | `GET /rooms` | | `{rooms: [RoomSummary]}`, open rooms, newest first |
 | `POST /rooms` | `{game, level, options}` | 201 `Room`; the caller has joined |
 | `GET /rooms/{room_id}?after_rev=N&wait=S` | | 200 `Room`, or 204 when `rev` is still N after S seconds (0 to 20) |
@@ -45,6 +45,16 @@ group gets 404 `not_found`. Every answer that has a room is a `Room` for the cal
 | `POST /rooms/{room_id}/again` | `{}` | `Room` back in `lobby` with the same players; host only |
 | `DELETE /rooms/{room_id}` | | 204; host only |
 
+- **Levels**, from the mildest: `family` < `friends` < `ruthless` < `adult`. A room plays the items of
+  its level and of every level before it. `friends`, `ruthless` and `adult` are for adults: a child or
+  teen whose turn it is gets the items of `family` only (see section 3). In the catalog, `levels` are the
+  levels a room can be opened at on this server and `locked_levels` are the ones the game supports but
+  that are not available (today only `adult`, while the server has no adult pack for the game).
+  `level_rules` maps a level to the rules (strings) that the app shows before a room of that level
+  starts; it is `{}` when the game has none. The app must not offer a locked level.
+- The level `adult` comes from packs outside the repository (setting `OPENDONG_GAMES_ADULT_PACK_DIR`,
+  section 3). Without a loaded adult pack for the game, opening a room at `adult` is 403
+  `level_not_allowed`; with one it works like `ruthless`.
 - `action_id` is a UUID made by the phone. A repeated one changes nothing and answers the current room.
 - Joining is possible in `lobby`, and in `playing` for `truth_dare` and `chance` only.
 - `PATCH` is for the host, and for the phone that controls the player. Only a dependent can get another
@@ -68,7 +78,7 @@ Error body as everywhere. Codes of this module:
 | Status | Code | When |
 | --- | --- | --- |
 | 403 | `games_locked` | the caller has no chat right and opens a room |
-| 403 | `level_not_allowed` | level `adult` |
+| 403 | `level_not_allowed` | level `adult` and the game has no adult pack loaded (or no `adult` level) |
 | 403 | `not_allowed` | not the host, or the phone does not control the player |
 | 404 | `not_found` | no such group, room or player for the caller |
 | 409 | `wrong_phase` | the action or the operation does not fit now |
@@ -138,7 +148,14 @@ No function changes its input. `tick` is called before every `apply` and `view`;
 state when nothing is over. Actions are not allowed to depend on anything outside the arguments.
 `view` must never hold a secret of a player outside `mine`, also not indirectly (ids, lengths, order).
 
-`PackItem` is `{id, text, level, difficulty, category, kind}`. `kind` is a string or null. A player below
+`PackItem` is `{id, text, level, difficulty, category, kind}`. `kind` is a string or null. `level` is one of
+`family`, `friends`, `ruthless`, `adult`. Pack files of the repository may hold `family`, `friends` and
+`ruthless` items; an `adult` item in one is a `PackError` and stops the server at startup. Adult items come
+from the directory `OPENDONG_GAMES_ADULT_PACK_DIR` (empty or unset: none): if `<dir>/<game>.json` exists,
+it has the same format and every item has the level `adult`, ids must not collide with the ids of the
+repository pack, and its items are added to that game's pack (a bad file is a `PackError` at startup). The
+level of a room cuts the pack as in section 2. Engines declare their `levels`: `truth_dare` has all four,
+the others `family` and `friends`. `Ctx.level` is the level of the room. A player below
 the band `adult` only gets items of the level `family`. Items do not repeat in a room until the pool is
 empty. When no item of a preferred difficulty is left, the next one in the list counts; after that any
 item that the level rule allows. The level rule looks at the player whose turn it is: a child in the
@@ -156,6 +173,19 @@ service checks that, the engine does not know the host.
 `secret` in a view is `{"player_id", "text", "category"}` and is only sent to the phone that controls that
 player. The phone covers it until the player taps.
 
+**Every view** of every game also has these three fields:
+
+- `progress`: `{round, rounds, turns_done, turns_left, deadline}`, for the status header. `rounds` and
+  `turns_left` are null where the game has no fixed end (`chance`). `deadline` is the time (ms) the phone
+  counts down to now, or null. `turns_left` counts the turn in progress, and is 0 when the game is
+  finished.
+- `results`: null until the game is finished, then one entry per player of the game (also who left), best
+  score first: `{player_id, score, rank, stats: {counter: int}, parts: [{key, count, points}]}`. Equal
+  scores share a rank (1, 1, 3). `parts` split the score by source; keys are stable English words that
+  the app translates. Counters that do not add points have `points` 0.
+- `awards`: null until the game is finished, then `[{key, player_id, value}]`. An award is only given
+  when the value is above 0 and one player has it alone (a tie gives none).
+
 ### 4.1 pantomime (2 teams, 4 to 20 players, family and friends)
 
 Options: `rounds` 1 to 5 (default 2), `seconds` 30 to 180 (default 60), `balance` `random` or `keep`
@@ -164,7 +194,7 @@ Options: `rounds` 1 to 5 (default 2), `seconds` 30 to 180 (default 60), `balance
 players. One round is one turn per team; actors of a team take turns.
 
 View: `{phase, round, rounds, team, actor_id, choices, category, points, secret, team_scores: [0, 0], words_done, word, objection,
-objections_left: [1, 1], vote: {yes, no, voters, mine}, last}`. `word` is null until the turn result
+objections_left: [1, 1], vote: {yes, no, voters, mine}, last, progress, results, awards}`. `word` is null until the turn result
 shows it. `choices` is for the phone of the actor in `ready`, null for everybody else: `[{category, levels:
 ["easy", "medium", "hard"]}]`. `category` and `points` are public from `begin` to the end of the turn.
 
@@ -186,25 +216,60 @@ drawn, adults 2, 3 or 4, teens 2 or 3, children the easy ones. `skip` keeps the 
 points. A lost objection costs the objecting team 10 points, but not if a nokhodi player objected. A score
 does not go below 0. The player score is the score of the team.
 
-### 4.2 truth_dare (cards, 2 to 20 players, family and friends)
+`progress`: `round` as above, `turns_done` the turns that ended, `turns_left` `2 x rounds - turns_done`,
+`deadline` that of the phase. Stats per player, as the actor: `guessed`, `failed` (a `foul` or the deadline),
+`swapped` (`skip`), and `easy`, `medium`, `hard` (words guessed, by level). They follow the final outcome of
+a turn: an objection that turns `correct` into `foul` moves the count. `parts` are `easy`, `medium`, `hard`
+with count and 10, 20, 30 points each. Award: `best_actor` (most `guessed`).
 
-Options: `cards` 5 to 60 (default 20). Pack `kind` is `truth` or `dare`.
+### 4.2 truth_dare (cards, 2 to 20 players, levels family, friends, ruthless, adult)
 
-View: `{phase, player_id, card: {id, kind, text, other_id} | null, cards_left, passes_left, vote: {yes, no, voters,
-mine}}`. The card is public. When `text` holds `{b}`, the app
-puts the name of the player `other_id` there (null otherwise). A card of the level `friends` names only adults.
-Adults get cards of difficulty 3 first and of 4 in the second half of the game, teens 3. `passes_left` is that of the current player (2 at the start).
+Options (all optional; `options` is stored as validated, with every key):
+
+| Option | Values | Default | Meaning |
+| --- | --- | --- | --- |
+| `rounds` | 1 to 10 | 3 | one round is one turn of every player who plays at the start; turns = `rounds x players` |
+| `cards` | 5 to 60 | | old clients: a total number of turns; counts only when `rounds` is not sent; stored as `null` otherwise |
+| `turn_seconds` | 0, 30, 60, 90 | 0 | time of the phases `choose` and `card`; 0 is no timer |
+| `passes` | 0 to 5 | 2 | free passes per player |
+| `truth_points` | 1 to 5 | 1 | points of a done truth |
+| `dare_points` | 1 to 5 | 2 | points of a done dare |
+
+Anything else is 422 `invalid_action`. Pack `kind` is `truth` or `dare`.
+
+Levels: `ruthless` and `adult` use the rules of `friends` (adults only; a child or teen in the turn gets
+`family` cards, and a card of any level above `family` names only adults). The pack has no `friends`
+card above difficulty 3: the difficulty 4 cards are `ruthless`. `level_rules` of this game has
+`ruthless`: three strings that the app shows before the room starts. A skip (`pass`) is free at
+`ruthless` and `adult`: no pass is used and no point is lost (the `passes` counter still counts it).
+
+View: `{phase, player_id, card: {id, kind, text, other_id} | null, cards_left, passes_left, passes_by_player:
+{player_id: n}, free_skip, vote: {yes, no, voters, mine}, progress, results, awards}`. The card is public. When
+`text` holds `{b}`, the app puts the name of the player `other_id` there (null otherwise). Adults get cards
+of difficulty 3 first and of 4 in the second half of the game (where the level has them), teens 3.
+`player_id` is the current player and `passes_left` is that of the current player (`passes` at the start).
+`cards_left` is the number of turns that did not start yet (the turn of a card in `card` or `vote` is
+already taken off). `free_skip` is true at `ruthless` and `adult`.
 
 | Phase | Deadline | Actions |
 | --- | --- | --- |
-| `choose` | none | current `choose` `{"kind": "truth"}` |
-| `card` | none | current `done`; current `pass` |
+| `choose` | `turn_seconds` (if not 0) | current `choose` `{"kind": "truth"}` |
+| `card` | `turn_seconds` (if not 0), from the choice | current `done`; current `pass` |
 | `vote` | 20 s | everyone else `vote` `{"agree": true}` |
 | `finished` | | |
 
-`done` starts the vote; half or more `agree`, or no vote at all, gives 1 point. `pass` costs one pass; with
-none left it costs 1 point (not below 0, never for nokhodi). It ends the turn. With 2 players the other one votes alone. The
-host may send `next` in any phase when the current player is gone or sleeps.
+`done` starts the vote; half or more `agree`, or no vote at all, gives the points of the kind of the card
+(`truth_points` or `dare_points`). `pass` costs one pass; with none left it costs 1 point (not below 0, never
+for nokhodi). It ends the turn. When the time of `choose` or `card` is over, the player loses the turn:
+no points, no pass is used, `timed_out` counts, and the next player starts with a full time. A turn lost in
+`choose` is also counted as a turn of the game. With 2 players the other one votes alone. The host may
+send `next` in any phase when the current player is gone or sleeps (no turn is counted).
+
+`progress`: `rounds` is `ceil(turns / players at the start)`, `round` the round of the current turn.
+`results`: stats `truths`, `dares` (done and accepted), `passes`, `not_done` (vote failed), `timed_out`,
+`votes_against` (all the "no" votes the player received). `parts`: `truths` (count, count x `truth_points`),
+`dares` (count, count x `dare_points`), `passes` and `not_done` (0 points). Awards: `bravest` (most
+dares), `most_honest` (most truths), `most_passes`.
 
 ### 4.3 esm_famil (forms, 2 to 20 players, family)
 
@@ -214,8 +279,14 @@ city, food, animal, fruit, color, thing`). Pack items are the letters; `difficul
 per round for all. When a `child` or `small` player plays, only difficulty 1 and 2.
 
 View: `{phase, round, rounds, letter, columns, submitted: [player_id], my_answers: {player_id: {column:
-text}}, sheet: [{player_id, answers: {column: {text, points, rejected, votes_against}}}] | null}`. `sheet` is null
-in `write`.
+text}}, sheet: [{player_id, answers: {column: {text, points, rejected, votes_against}}}] | null, progress,
+results, awards}`. `sheet` is null in `write`.
+
+`progress`: `turns_done` is the number of rounds confirmed, `turns_left` `rounds - turns_done`, `deadline` that of
+`write`. Stats per player (summed over the confirmed rounds): `unique` (answers with 10 or 20 points) and
+`unique_points`, `shared` (answers with 5 points) and `shared_points`, `rejected` (answers dropped by the others'
+vote), `rounds_won` (the best score of a round, above 0; a tie counts for each). `parts`: `unique`, `shared`,
+`rejected` (0 points). Award: `most_unique`.
 
 | Phase | Deadline | Actions |
 | --- | --- | --- |
@@ -235,7 +306,13 @@ same answer as someone else gives 5. `confirm` adds the points and starts the ne
 Options: `mode`: `chore`, `qahvechi`, `dice` or `wheel`. The weights are always shown.
 
 View: `{phase, mode, card: {id, text} | null, weights: [{player_id, weight}], picked_id, face, face_weights, next_id, sips, ratings: {yes, no,
-mine}, history: [{player_id, text, face}]}`. `history` has the last 10.
+mine}, history: [{player_id, text, face}], progress, results, awards}`. `history` has the last 10.
+`progress` has no fixed end: `rounds` and `turns_left` are null, `turns_done` is the number of picks that
+were shown and passed on (`next`), `round` is `turns_done + 1`, `deadline` null. Stats per player: `rolls`
+(the player sent `roll`), `picks_<mode>` (times picked in the mode of the room: `picks_chore`,
+`picks_qahvechi`, `picks_dice`, `picks_wheel`), and by mode `swaps` (chore), `agrees` (qahvechi, the points),
+`sips` (dice). `parts`: the picks (0 points), `agrees` with its points in `qahvechi`, `sips` in `dice`. `awards`
+is `[]` when finished.
 
 | Phase | Actions |
 | --- | --- |
