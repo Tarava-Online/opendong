@@ -8,7 +8,7 @@ before the commit) and then the event row. Nothing here logs names or places.
 
 import logging
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -263,7 +263,26 @@ def _keep_access(event: OpenEvent, after: Iterable[tuple[uuid.UUID, uuid.UUID | 
     raise ApiError(409, "would_lose_access")
 
 
-def _check_attendees(roster: Roster, attendees: list[AttendeeIn]) -> None:
+def _check_override(
+    roster: Roster, person_id: uuid.UUID, bearer: uuid.UUID | None, stored: uuid.UUID | None
+) -> None:
+    """A bearer override that changes names the attendee themself, their guardian, their live
+    bearer or the caller (ADR-0017). One that stays as it is is not judged."""
+    if bearer is None or bearer == stored:
+        return
+    person = roster.people.get(person_id)
+    allowed = {person_id, roster.me.id}
+    if person is not None:
+        allowed |= {person.bearer_person_id, person.guardian_person_id}
+    if bearer not in allowed:
+        raise ApiError(403, "bearer_not_allowed")
+
+
+def _check_attendees(
+    roster: Roster,
+    attendees: list[AttendeeIn],
+    stored: Mapping[uuid.UUID, uuid.UUID | None],
+) -> None:
     ids = [a.person_id for a in attendees]
     if len(set(ids)) != len(ids) or any(i not in roster.people for i in ids):
         raise invalid_person()
@@ -271,6 +290,9 @@ def _check_attendees(roster: Roster, attendees: list[AttendeeIn]) -> None:
         bearer = attendee.bearer_person_id
         if bearer is not None and not _eligible_bearer(roster, bearer):
             raise invalid_bearer()
+    for attendee in attendees:
+        previous = stored.get(attendee.person_id)
+        _check_override(roster, attendee.person_id, attendee.bearer_person_id, previous)
 
 
 async def _write_attendees(
@@ -476,7 +498,7 @@ class EventService:
             if attendees is None:
                 attendees = [AttendeeIn(person_id=p) for p in roster.people]
             else:
-                _check_attendees(roster, attendees)
+                _check_attendees(roster, attendees, {})
             open_events = await s.execute(
                 text("SELECT open_events FROM groups WHERE id = :g"), {"g": member.group_id}
             )
@@ -689,7 +711,11 @@ class EventService:
     ) -> dict[str, Any]:
         async with self._event(member, event_id) as event:
             event.require_editable()
-            _check_attendees(event.roster, attendees)
+            stored = {
+                a["person_id"]: a["bearer_override_person_id"]
+                for a in await self._attendees(event.s, event.id)
+            }
+            _check_attendees(event.roster, attendees, stored)
             keep = {a.person_id for a in attendees}
             if any(
                 g["sponsor_person_id"] is not None and g["sponsor_person_id"] not in keep
@@ -733,6 +759,7 @@ class EventService:
                 bearer = body.bearer_person_id
                 if bearer is not None and not _eligible_bearer(event.roster, bearer):
                     raise invalid_bearer()
+                _check_override(event.roster, person_id, bearer, old["bearer_override_person_id"])
             current[person_id] = {**old, "bearer_override_person_id": bearer}
             _keep_access(
                 event,

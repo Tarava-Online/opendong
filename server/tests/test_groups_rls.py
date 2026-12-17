@@ -341,6 +341,7 @@ async def test_security_definer_functions(db_env: DbEnv) -> None:
     # (the 4 file functions for the app) are in FUNCTIONS. 0024 adds 5 (gift_redeem, gift_state
     # and media_gift_room for the app, media_unlimited and media_gift_grant as helpers). 0026
     # adds 3 (push_enqueue_chat_message and push_enqueue_event_file for the app,
-    # push_event_visible as a helper).
+    # push_event_visible as a helper). 0027 adds 11 (5 request and withdraw functions, the
+    # export and 3 push functions for the app, and 2 trigger functions).
     earlier = 4 + 3 + 2 + 3 + 8 + 6 + 12 + 4 + 7 + 2 + 9 + 28 + 13 + 8 + 2
-    assert total == len(FUNCTIONS) + earlier + 5 + 3
+    assert total == len(FUNCTIONS) + earlier + 5 + 3 + 11

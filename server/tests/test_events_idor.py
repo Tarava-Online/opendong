@@ -141,6 +141,9 @@ async def test_c_the_bearer_of_an_attending_dependent_sees_the_event(
 async def test_c_the_bearer_of_an_attending_member_reads_but_does_not_manage(
     world: World, operation: str
 ) -> None:
+    await world.carol.ask(
+        world.group, world.pid["carol"], world.bob, bearer_person_id=world.pid["bob"]
+    )
     event = await world.event(world.alice, ("alice",))
     r = await world.alice.call(
         "PUT",
@@ -205,14 +208,12 @@ async def test_f_a_finalized_event_ignores_later_group_changes(world: World) -> 
     event = await world.event(world.alice, ("alice", "carol", "child"), status="finalized")
     # The child gets a new guardian and with it a new bearer; Carol then hands the household to
     # Alice.
-    for user, name, changes in (
-        (world.alice, "child", {"guardian_person_id": world.pid["carol"]}),
-        (world.alice, "child", {"weight_permille": 100}),
-        (world.alice, "carol", {"weight_permille": 200}),
-        (world.carol, "carol", {"bearer_person_id": world.pid["alice"]}),
-    ):
-        r = await user.person(world.group, world.pid[name], **changes)
+    pid = world.pid
+    await world.alice.ask(world.group, pid["child"], world.carol, guardian_person_id=pid["carol"])
+    for name, weight in (("child", 100), ("carol", 200)):
+        r = await world.alice.person(world.group, pid[name], weight_permille=weight)
         assert r.status_code == 200, r.text
+    await world.carol.ask(world.group, pid["carol"], world.alice, bearer_person_id=pid["alice"])
     after = (await world.alice.get(world.url(event))).json()
     assert after["attendees"] == event["attendees"]
     assert all(a["frozen"] for a in after["attendees"])

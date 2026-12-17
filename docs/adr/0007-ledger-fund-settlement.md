@@ -314,6 +314,8 @@ ordinary confirmation; nothing is posted by itself.
   other's consent (ADR-0004, R1). A first version set households off before everyone else; its
   security review showed that a debtor could name any creditor as bearer, be paired with them,
   and read their exact balance and card. Pairing by household needs a consent step first.
+  Amended 2026-12-16 (DONG-135, [ADR-0017](0017-bearer-consent.md)): a bearer now accepts, but
+  that is consent to pay, not to show a balance or a card. The mark stays a label.
 - Rejected: one merged balance per household, paid to the bearer. The journal, the pending
   adjustment, the payee check and the open-state guard are all per person, so a payment to a
   bearer who is in debt would leave both people open and neither could leave the group.
@@ -628,6 +630,9 @@ rules, limits and object key rules of ADR-0006.
   happens outside the app, and the offer is visible to members.
 - Naming a member as payer or bearer still needs no consent; now it also moves balances at
   finalize. Reopen is the remedy.
+  Amended 2026-12-16 (DONG-135, [ADR-0017](0017-bearer-consent.md)): a member's live bearer and a
+  dependent's guardian now change only when the named person accepts. Finalize itself still asks
+  nobody, and a guest's sponsor needs no consent.
 - Leaving a group now needs a zero balance, so one member's open item can delay another's
   leaving until it is confirmed, rejected or cancelled.
 

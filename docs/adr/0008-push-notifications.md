@@ -9,6 +9,8 @@
   `push_gone` matching the endpoint.
 - Amended 2026-12-16 with migration `0026_activity_push`: notices about new chat messages and new
   shared files of an event (see [Activity notices](#activity-notices-migration-0026)).
+- Amended 2026-12-16 (DONG-135) with migration `0027_bearer_consent`: four kinds for payer and
+  guardian requests (see [ADR-0017](0017-bearer-consent.md)).
 
 ## Context
 
@@ -45,6 +47,15 @@ The server sends this JSON, encrypted with Web Push (RFC 8291, `aes128gcm`):
 | `transfer_pending`, `transfer_confirmed`, `transfer_rejected` | the transfer | `0016` |
 | `chat_message` | the event of the conversation | `0026` |
 | `event_files` | the event of the shared files | `0026` |
+| `bearer_request`, `bearer_accepted`, `bearer_ended` | the request | `0027` |
+| `bearer_added` | the dependent | `0027` |
+
+Amended 2026-12-16 (DONG-135): the four kinds of `0027` go to the person asked
+(`bearer_request`), to the asker (`bearer_accepted`), to the sides of an ended household that did
+not end it (`bearer_ended`) and to the payer of a household a dependent joined (`bearer_added`,
+not when the payer did it). Their enqueue functions take only an id, read the recipients from the
+stored rows and queue only for a row changed in the current transaction. `push_claim` drops an
+unsent `bearer_request` whose request is no longer pending.
 
 No name, amount, title, note, message text or file name is ever in a payload.
 Before encryption the JSON is padded with trailing spaces to 256 bytes, so the length of a message

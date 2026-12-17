@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import bind_group
 from app.errors import ApiError
+from app.push.notices import PushNotices
 
 MY_MEMBERSHIPS = text("SELECT group_id, person_id, role FROM my_group_memberships()")
 # NO KEY UPDATE: inserting a person or invite (foreign key) is not blocked by it.
@@ -109,7 +110,9 @@ async def release_events(s: AsyncSession) -> None:
     await s.execute(text("SELECT events_release_left_people()"))
 
 
-async def remove_member(s: AsyncSession, roster: Roster, leaver: Person) -> None:
+async def remove_member(
+    s: AsyncSession, roster: Roster, leaver: Person, notices: PushNotices
+) -> None:
     """The cascade of leaving and removal. The caller has locked the group and checked the
     last-admin rule.
 
@@ -164,12 +167,14 @@ async def remove_member(s: AsyncSession, roster: Roster, leaver: Person) -> None
         params,
     )
     await release_events(s)
+    await notices.bearer_ended(s, leaver.id)
 
 
 async def leave_all_groups(
     s: AsyncSession,
     user_id: uuid.UUID,
     is_open: Callable[[AsyncSession, uuid.UUID], Awaitable[bool]],
+    notices: PushNotices,
 ) -> bool:
     """Account deletion: leave every group inside the deletion transaction.
 
@@ -200,9 +205,21 @@ async def leave_all_groups(
         # While the caller is still a member: after left_at they can call nothing. It takes
         # effect only because this transaction also deletes the account (ADR-0007).
         await s.execute(text("SELECT ledger_release_deleted_member()"))
-        await remove_member(s, roster, roster.me)
+        await remove_member(s, roster, roster.me, notices)
     await bind_group(s, None)
     return found_open
+
+
+async def export_bearer_requests(s: AsyncSession) -> list[dict[str, Any]]:
+    """The ``bearer_requests`` key of the data export: the user's own side, without any other
+    person (ADR-0017)."""
+    rows = await s.execute(
+        text(
+            "SELECT id, group_id, kind, direction, status, basis, created_at, expires_at, "
+            "decided_at, ended_at FROM my_bearer_request_export()"
+        )
+    )
+    return [dict(row) for row in rows.mappings().all()]
 
 
 async def export_groups(s: AsyncSession) -> list[dict[str, Any]]:

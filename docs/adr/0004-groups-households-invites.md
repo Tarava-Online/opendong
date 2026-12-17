@@ -99,6 +99,20 @@ outside these rules answers 403 `bearer_not_allowed` and writes nothing:
 The chain rule applies after these, judged on the result including the dependents that move
 (409 `bearer_chain`). Stored values are not migrated.
 
+Amended 2026-12-16 (DONG-135, [ADR-0017](0017-bearer-consent.md)): the named person consents.
+
+- **R1.** A member still asks alone, but their bearer becomes another member only when that member
+  accepts the request. Back to themself stays immediate.
+- **R2.** The reset to the member is also allowed to the member's current bearer, for that single
+  field: a payer can stop paying.
+- **R6.** The dependents move at the accept, in the same transaction, and back at any reset.
+- **R7.** Unchanged for the value; it takes effect when the new guardian accepts.
+- **R8.** A change of guardian is a request to the new guardian. R8 is judged at the request and
+  again at the accept.
+- **R9.** Judged at the request and again at the accept, against the person who asked. A dependent
+  an admin creates for another guardian is created under the admin, with a pending request to that
+  guardian.
+
 ### Isolation
 
 - The `opendong_app` policy on each of the three tables is
