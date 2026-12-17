@@ -290,12 +290,9 @@ class GamesHomeScreen extends ConsumerWidget {
       );
       ref.invalidate(openRoomsProvider(groupId));
       try {
+        // Owner 2026-12-17: the room always opens in the lobby, so other phones can join
+        // before the host starts.
         room = await _fillRoom(repo, groupId, room, request);
-        if (room.status == RoomStatus.lobby &&
-            room.isHost &&
-            room.players.where((p) => !p.left).length >= info.minPlayers) {
-          room = await repo.start(groupId, room.id);
-        }
       } on GamesException catch (e) {
         // The room exists: its lobby is where the rest is settled.
         if (context.mounted) showMessage(context, gamesErrorText(l10n, e));

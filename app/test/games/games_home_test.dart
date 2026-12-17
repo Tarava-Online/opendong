@@ -277,6 +277,23 @@ void main() {
     ]);
   });
 
+  testWidgets('the setup opens the lobby and never starts the game', (
+    tester,
+  ) async {
+    final (repo, opened) = await _pump(tester);
+    // A lobby with enough players: the old flow started the game here.
+    repo.answer = parseRoom(roomJson(game: 'chance', status: 'lobby'));
+    await tapKey(tester, const Key('game-chance-dice'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.ensureVisible(find.byKey(const Key('open-room-submit')));
+    await tester.tap(find.byKey(const Key('open-room-submit')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(repo.calls, contains('open'));
+    expect(repo.calls, isNot(contains('start')));
+    expect(opened.rooms, isNotEmpty);
+  });
+
   testWidgets('a refusal of the server is shown and nothing opens', (
     tester,
   ) async {
