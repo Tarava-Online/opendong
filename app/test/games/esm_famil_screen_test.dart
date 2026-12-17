@@ -152,6 +152,8 @@ void main() {
   ) async {
     final rig = await _pump(tester, _room(_write()));
     await tester.enterText(find.byKey(const Key('ef-field-p1-name')), ' سارا ');
+    // The focused field scrolls into view first.
+    await tester.pump(const Duration(milliseconds: 400));
     await tapKey(tester, const Key('ef-submit-p1'));
     expect(rig.repo.actions, hasLength(1));
     expect(rig.lastAction.type, 'submit');

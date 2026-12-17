@@ -13,10 +13,11 @@ import '../../router/app_router.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
-import '../groups/group_widgets.dart';
+import '../../theme/skin_widgets.dart';
 import '../profile/profile_widgets.dart';
+import 'game_setup_screen.dart';
+import 'game_style.dart';
 import 'games_text.dart';
-import 'open_room_sheet.dart';
 
 /// Extra cards shown below the list of games, each built from the context.
 /// Another feature adds its card here (the Hafez fal card goes in this list),
@@ -127,6 +128,8 @@ class GamesHomeScreen extends ConsumerWidget {
     final l10n = AppLocalizations.of(context);
     final tokens = Theme.of(context).extension<AppTokens>()!;
     return [
+      SkinBanner(onFal: () => context.push(AppRoutes.groupFal)),
+      SizedBox(height: tokens.spaceSm),
       if (!home.canOpen) ...[
         _LockedCard(
           groupId: groupId,
@@ -136,35 +139,117 @@ class GamesHomeScreen extends ConsumerWidget {
         ),
         SizedBox(height: tokens.spaceMd),
       ],
-      Text(l10n.gamesOpenRooms, style: AppTypography.titleMd),
-      SizedBox(height: tokens.spaceSm),
+      _grid(context, ref, groupId, home),
+      SizedBox(height: tokens.spaceLg),
       if (rooms.isEmpty)
         Text(
           l10n.gamesNoRooms,
           key: const Key('games-no-rooms'),
           style: AppTypography.bodyMd,
-        ),
-      for (final room in rooms)
-        _RoomCard(
-          room: room,
-          onTap: () async {
-            if (!room.known) {
-              showMessage(context, l10n.gamesUpdateApp);
-              return;
-            }
-            _openRoom(context, ref, room.id);
-          },
-        ),
-      SizedBox(height: tokens.spaceLg),
-      Text(l10n.gamesChooseGame, style: AppTypography.titleMd),
-      SizedBox(height: tokens.spaceSm),
-      for (final info in home.games)
-        _GameCard(
-          info: info,
-          onTap: () => _open(context, ref, groupId, home, info),
-        ),
+        )
+      else ...[
+        Text(l10n.gamesRunningTitle, style: AppTypography.titleMd),
+        SizedBox(height: tokens.spaceSm),
+        for (final room in rooms)
+          _RoomCard(
+            room: room,
+            onTap: () async {
+              if (!room.known) {
+                showMessage(context, l10n.gamesUpdateApp);
+                return;
+              }
+              _openRoom(context, ref, room.id);
+            },
+          ),
+      ],
       SizedBox(height: tokens.spaceMd),
     ];
+  }
+
+  /// The grid: the fal first, then the games and the chance modes.
+  Widget _grid(
+    BuildContext context,
+    WidgetRef ref,
+    String groupId,
+    GamesHome home,
+  ) {
+    final l10n = AppLocalizations.of(context);
+    GameInfo? find(String game) {
+      for (final g in home.games) {
+        if (g.game == game) return g;
+      }
+      return null;
+    }
+
+    final tiles = <Widget>[
+      _GameTile(
+        key: const Key('game-fal'),
+        label: l10n.falTitle,
+        tile: GameTiles.fal,
+        onTap: () => context.push(AppRoutes.groupFal),
+      ),
+    ];
+    for (final game in [
+      GameIds.truthDare,
+      GameIds.pantomime,
+      GameIds.esmFamil,
+    ]) {
+      final info = find(game);
+      if (info == null) continue;
+      tiles.add(
+        _GameTile(
+          key: Key('game-$game'),
+          label: gameName(l10n, game),
+          tile: GameTiles.of(game),
+          locked: info.adultLocked,
+          onTap: () => _open(context, ref, groupId, home, info),
+        ),
+      );
+    }
+    final chance = find(GameIds.chance);
+    if (chance != null) {
+      for (final mode in [
+        ChanceView.dice,
+        ChanceView.wheel,
+        ChanceView.qahvechi,
+        ChanceView.chore,
+      ]) {
+        tiles.add(
+          _GameTile(
+            key: Key('game-chance-$mode'),
+            label: switch (mode) {
+              ChanceView.dice => l10n.gamesModeDice,
+              ChanceView.wheel => l10n.gamesModeWheel,
+              ChanceView.qahvechi => l10n.gamesModeQahvechi,
+              _ => l10n.gamesModeChore,
+            },
+            tile: GameTiles.of(GameIds.chance, mode: mode),
+            locked: chance.adultLocked,
+            onTap: () => _open(context, ref, groupId, home, chance, mode: mode),
+          ),
+        );
+      }
+    }
+    for (final info in home.games) {
+      if (info.known) continue;
+      tiles.add(
+        _GameTile(
+          key: Key('game-${info.game}'),
+          label: l10n.gamesNameUnknown,
+          tile: info.game,
+          onTap: () => showMessage(context, l10n.gamesUpdateApp),
+        ),
+      );
+    }
+    return GridView.count(
+      key: const Key('games-grid'),
+      crossAxisCount: 2,
+      mainAxisSpacing: 12,
+      crossAxisSpacing: 12,
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      children: tiles,
+    );
   }
 
   Future<void> _open(
@@ -172,8 +257,9 @@ class GamesHomeScreen extends ConsumerWidget {
     WidgetRef ref,
     String groupId,
     GamesHome home,
-    GameInfo info,
-  ) async {
+    GameInfo info, {
+    String? mode,
+  }) async {
     final l10n = AppLocalizations.of(context);
     if (!info.known) {
       showMessage(context, l10n.gamesUpdateApp);
@@ -183,18 +269,37 @@ class GamesHomeScreen extends ConsumerWidget {
       showMessage(context, l10n.gamesLockedTitle);
       return;
     }
-    final request = await showOpenRoomSheet(context, info);
+    final request = await Navigator.of(context).push<OpenRoomRequest>(
+      MaterialPageRoute(
+        builder: (_) => GameSetupScreen(
+          info: info,
+          groupId: groupId,
+          homeRules: home.levelRules,
+          mode: mode,
+        ),
+      ),
+    );
     if (request == null || !context.mounted) return;
+    final repo = ref.read(gamesRepositoryProvider);
     try {
-      final room = await ref
-          .read(gamesRepositoryProvider)
-          .open(
-            groupId,
-            game: info.game,
-            level: request.level,
-            options: request.options,
-          );
+      var room = await repo.open(
+        groupId,
+        game: info.game,
+        level: request.level,
+        options: request.options,
+      );
       ref.invalidate(openRoomsProvider(groupId));
+      try {
+        room = await _fillRoom(repo, groupId, room, request);
+        if (room.status == RoomStatus.lobby &&
+            room.isHost &&
+            room.players.where((p) => !p.left).length >= info.minPlayers) {
+          room = await repo.start(groupId, room.id);
+        }
+      } on GamesException catch (e) {
+        // The room exists: its lobby is where the rest is settled.
+        if (context.mounted) showMessage(context, gamesErrorText(l10n, e));
+      }
       if (context.mounted) _openRoom(context, ref, room.id);
     } on GamesException catch (e) {
       if (!context.mounted) return;
@@ -204,8 +309,122 @@ class GamesHomeScreen extends ConsumerWidget {
       showMessage(context, gamesErrorText(l10n, e));
     }
   }
+
+  /// Puts the chosen people and the guests of the setup page in the room.
+  Future<Room> _fillRoom(
+    GamesRepository repo,
+    String groupId,
+    Room room,
+    OpenRoomRequest request,
+  ) async {
+    var current = room;
+    final inRoom = {for (final p in current.mine) p.id};
+    final join = [
+      for (final id in request.personIds)
+        if (!inRoom.contains(id)) id,
+    ];
+    if (join.isNotEmpty) {
+      current = await repo.join(groupId, current.id, playerIds: join);
+    }
+    for (final g in request.guests) {
+      current = await repo.addGuest(
+        groupId,
+        current.id,
+        name: g.name,
+        band: g.band,
+      );
+    }
+    return current;
+  }
 }
 
+/// A square picture tile: no text, a label for screen readers, and the «+۱۸»
+/// badge for a game whose adult level is locked.
+class _GameTile extends StatelessWidget {
+  const _GameTile({
+    required this.label,
+    required this.tile,
+    required this.onTap,
+    this.locked = false,
+    super.key,
+  });
+
+  final String label;
+  final String tile;
+  final VoidCallback onTap;
+  final bool locked;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: Semantics(
+            label: label,
+            button: true,
+            excludeSemantics: true,
+            onTap: onTap,
+            child: Material(
+              color: Colors.transparent,
+              borderRadius: BorderRadius.circular(20),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(onTap: onTap, child: TileImage(tile)),
+            ),
+          ),
+        ),
+        if (locked)
+          PositionedDirectional(
+            top: 6,
+            start: 6,
+            child: Semantics(
+              label: '${l10n.gamesAdultBadge} ${l10n.gamesTileSoon}',
+              button: true,
+              excludeSemantics: true,
+              child: GestureDetector(
+                key: const Key('adult-badge'),
+                behavior: HitTestBehavior.opaque,
+                onTap: () => showMessage(context, l10n.gamesTileSoon),
+                child: Padding(
+                  padding: const EdgeInsets.all(6),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xCC1E1410),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          l10n.gamesAdultBadge,
+                          style: AppTypography.labelLg.copyWith(
+                            color: Colors.white,
+                            fontSize: 12,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        const Icon(
+                          Icons.lock_outline,
+                          size: 13,
+                          color: Colors.white,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// A running room: game, level and players, and the «continue» pill.
 class _RoomCard extends StatelessWidget {
   const _RoomCard({required this.room, required this.onTap});
 
@@ -215,59 +434,89 @@ class _RoomCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: ListTile(
-        key: Key('room-${room.id}'),
-        minVerticalPadding: 12,
-        title: Text(
-          room.known ? gameName(l10n, room.game) : l10n.gamesNameUnknown,
-        ),
-        subtitle: Text(
-          room.known
-              ? [
-                  levelName(l10n, room.level),
-                  l10n.gamesRoomPlayers(room.playerCount),
-                  statusName(l10n, room.status),
-                ].where((s) => s.isNotEmpty).join(' • ')
-              : l10n.gamesUpdateApp,
-        ),
-        trailing: room.joined ? Pill(label: l10n.gamesRoomJoined) : null,
-        onTap: onTap,
-      ),
-    );
-  }
-}
-
-class _GameCard extends StatelessWidget {
-  const _GameCard({required this.info, required this.onTap});
-
-  final GameInfo info;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: ListTile(
-        key: Key('game-${info.game}'),
-        minVerticalPadding: 12,
-        enabled: info.known,
-        title: Text(gameName(l10n, info.game)),
-        subtitle: Text(
-          info.known
-              ? '${gameBlurb(l10n, info.game)}\n'
-                    '${l10n.gamesPlayersRange(info.minPlayers, info.maxPlayers)}'
-              : l10n.gamesUpdateApp,
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Material(
+        color: scheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(24),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: Key('room-${room.id}'),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              children: [
+                Container(
+                  width: 48,
+                  height: 48,
+                  decoration: BoxDecoration(
+                    color: GameColors.peach,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: const Icon(Icons.bolt, color: GameColors.brown),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        room.known
+                            ? gameName(l10n, room.game)
+                            : l10n.gamesNameUnknown,
+                        style: AppTypography.titleMd,
+                      ),
+                      Text(
+                        room.known
+                            ? [
+                                levelName(l10n, room.level),
+                                l10n.gamesRoomPlayers(room.playerCount),
+                                statusName(l10n, room.status),
+                              ].where((s) => s.isNotEmpty).join(' • ')
+                            : l10n.gamesUpdateApp,
+                        style: AppTypography.bodySm,
+                      ),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          for (var i = 0; i < room.playerCount && i < 5; i++)
+                            Padding(
+                              padding: const EdgeInsetsDirectional.only(end: 4),
+                              child: CircleAvatar(
+                                radius: 12,
+                                backgroundColor: scheme.primaryContainer,
+                                child: Icon(
+                                  Icons.person,
+                                  size: 14,
+                                  color: scheme.onPrimaryContainer,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 18,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: GameColors.brown,
+                    borderRadius: BorderRadius.circular(24),
+                  ),
+                  child: Text(
+                    l10n.gamesContinue,
+                    style: AppTypography.labelLg.copyWith(color: Colors.white),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
-        isThreeLine: info.known,
-        trailing: Icon(
-          AppIcons.chevron,
-          color: info.known ? scheme.onSurfaceVariant : scheme.outline,
-        ),
-        onTap: info.known ? onTap : null,
       ),
     );
   }

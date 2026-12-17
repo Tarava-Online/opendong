@@ -6,6 +6,7 @@ import '../../l10n/gen/app_localizations.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
 import '../profile/profile_widgets.dart';
+import 'game_style.dart';
 import 'game_widgets.dart';
 import 'games_text.dart';
 
@@ -35,7 +36,9 @@ class ChanceScreen extends StatelessWidget {
             for (final p in room.players)
               if (!p.left) p.name,
           ];
-    return GamePage(
+    return GameShell(
+      room: room,
+      controller: controller,
       children: [
         Text(
           _modeName(l10n, view.mode),

@@ -54,6 +54,24 @@ List<String> _strings(Object? value) => [
     if (item is String) item,
 ];
 
+/// The levels of a room, from mild to strong.
+abstract final class Levels {
+  static const family = 'family';
+  static const friends = 'friends';
+  static const ruthless = 'ruthless';
+  static const adult = 'adult';
+
+  static const all = [family, friends, ruthless, adult];
+
+  /// Levels that follow the rules of `friends` (adults only, consent).
+  static const strong = {friends, ruthless, adult};
+}
+
+Map<String, List<String>> _levelRules(Object? raw) => {
+  for (final e in _map(raw).entries)
+    if (e.value is List) e.key: _strings(e.value),
+};
+
 /// One entry of `GET /` `games`.
 class GameInfo {
   const GameInfo({
@@ -61,6 +79,8 @@ class GameInfo {
     required this.levels,
     required this.minPlayers,
     required this.maxPlayers,
+    this.lockedLevels,
+    this.levelRules = const {},
   });
 
   factory GameInfo.fromJson(Map<String, Object?> json) => GameInfo(
@@ -68,6 +88,10 @@ class GameInfo {
     levels: _strings(json['levels']),
     minPlayers: _int(json['min_players']),
     maxPlayers: _int(json['max_players']),
+    lockedLevels: json['locked_levels'] is List
+        ? _strings(json['locked_levels'])
+        : null,
+    levelRules: _levelRules(json['level_rules']),
   );
 
   final String game;
@@ -75,12 +99,29 @@ class GameInfo {
   final int minPlayers;
   final int maxPlayers;
 
+  /// Levels the engine supports but the server cannot open (adult without a
+  /// pack). Null from a server that does not tell.
+  final List<String>? lockedLevels;
+
+  /// Rules to show before a level starts, by level.
+  final Map<String, List<String>> levelRules;
+
   bool get known => GameIds.known.contains(game);
+
+  /// Whether the «+۱۸» badge shows on the tile. Against a server that sends no
+  /// `locked_levels` the two games that have an adult level show it.
+  bool get adultLocked =>
+      lockedLevels?.contains(Levels.adult) ??
+      (game == GameIds.truthDare || game == GameIds.pantomime);
 }
 
 /// `GET /`.
 class GamesHome {
-  const GamesHome({required this.canOpen, required this.games});
+  const GamesHome({
+    required this.canOpen,
+    required this.games,
+    this.levelRules = const {},
+  });
 
   factory GamesHome.fromJson(Map<String, Object?> json) => GamesHome(
     canOpen: _bool(json['can_open']),
@@ -88,11 +129,126 @@ class GamesHome {
       for (final item in _list(json['games']))
         if (item is Map) GameInfo.fromJson(Map<String, Object?>.from(item)),
     ],
+    levelRules: _levelRules(json['level_rules']),
   );
 
   final bool canOpen;
   final List<GameInfo> games;
+
+  /// `level_rules` at the top of the answer, if the server puts them there.
+  final Map<String, List<String>> levelRules;
 }
+
+/// `progress` of every view (server spec section 4). Every part may be null.
+class GameProgress {
+  const GameProgress({
+    this.round,
+    this.rounds,
+    this.turnsDone,
+    this.turnsLeft,
+    this.deadline,
+  });
+
+  static GameProgress? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final json = Map<String, Object?>.from(raw);
+    int? n(String key) => json[key] is num ? (json[key]! as num).toInt() : null;
+    return GameProgress(
+      round: n('round'),
+      rounds: n('rounds'),
+      turnsDone: n('turns_done'),
+      turnsLeft: n('turns_left'),
+      deadline: n('deadline'),
+    );
+  }
+
+  final int? round;
+  final int? rounds;
+  final int? turnsDone;
+  final int? turnsLeft;
+  final int? deadline;
+}
+
+/// One line of a player's breakdown: `count` times worth `points`.
+class ResultPart {
+  const ResultPart({required this.key, required this.count, this.points});
+
+  final String key;
+  final int count;
+  final int? points;
+}
+
+/// One entry of `results` of a finished view.
+class PlayerResult {
+  const PlayerResult({
+    required this.playerId,
+    required this.score,
+    required this.rank,
+    required this.stats,
+    required this.parts,
+  });
+
+  static PlayerResult? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final json = Map<String, Object?>.from(raw);
+    final id = _str(json['player_id']);
+    if (id == null) return null;
+    return PlayerResult(
+      playerId: id,
+      score: _int(json['score']),
+      rank: _int(json['rank']),
+      stats: {
+        for (final e in _map(json['stats']).entries)
+          if (e.value is num) e.key: (e.value! as num).toInt(),
+      },
+      parts: [
+        for (final p in _list(json['parts']))
+          if (p is Map && p['key'] is String)
+            ResultPart(
+              key: p['key']! as String,
+              count: _int(p['count']),
+              points: p['points'] is num ? (p['points']! as num).toInt() : null,
+            ),
+      ],
+    );
+  }
+
+  final String playerId;
+  final int score;
+  final int rank;
+  final Map<String, int> stats;
+  final List<ResultPart> parts;
+}
+
+/// One entry of `awards` of a finished view.
+class GameAward {
+  const GameAward({required this.key, required this.playerId, this.value});
+
+  static GameAward? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final json = Map<String, Object?>.from(raw);
+    final key = _str(json['key']);
+    final id = _str(json['player_id']);
+    if (key == null || id == null) return null;
+    return GameAward(
+      key: key,
+      playerId: id,
+      value: json['value'] is num ? (json['value']! as num).toInt() : null,
+    );
+  }
+
+  final String key;
+  final String playerId;
+  final int? value;
+}
+
+List<PlayerResult>? _results(Object? raw) => raw is List
+    ? [for (final r in raw) ?PlayerResult.fromJson(r)]
+    : null;
+
+List<GameAward> _awards(Object? raw) => [
+  for (final a in _list(raw)) ?GameAward.fromJson(a),
+];
 
 /// `RoomSummary`.
 class RoomSummary {
@@ -242,9 +398,21 @@ class Secret {
 /// What a phone may see of the game state. [phase] is kept as a string: the
 /// server may add phases later.
 sealed class GameView {
-  const GameView(this.phase);
+  const GameView(
+    this.phase, {
+    this.progress,
+    this.results,
+    this.awards = const [],
+  });
 
   final String phase;
+
+  /// Round, turns and deadline for the header; null from an old server.
+  final GameProgress? progress;
+
+  /// The breakdown per player of a finished game; null from an old server.
+  final List<PlayerResult>? results;
+  final List<GameAward> awards;
 
   static GameView? parse(String game, Object? raw) {
     if (raw is! Map) return null;
@@ -338,7 +506,10 @@ class PantomimeView extends GameView {
     this.choices = const [],
     this.category,
     this.points,
-  }) : super(phase);
+    GameProgress? progress,
+    List<PlayerResult>? results,
+    List<GameAward> awards = const [],
+  }) : super(phase, progress: progress, results: results, awards: awards);
 
   factory PantomimeView.fromJson(Map<String, Object?> json) {
     int score(List<Object?> list, int i) =>
@@ -366,6 +537,9 @@ class PantomimeView extends GameView {
       ],
       category: _str(json['category']),
       points: json['points'] is num ? (json['points']! as num).toInt() : null,
+      progress: GameProgress.fromJson(json['progress']),
+      results: _results(json['results']),
+      awards: _awards(json['awards']),
     );
   }
 
@@ -443,7 +617,10 @@ class TruthDareView extends GameView {
     required this.cardsLeft,
     required this.passesLeft,
     required this.vote,
-  }) : super(phase);
+    GameProgress? progress,
+    List<PlayerResult>? results,
+    List<GameAward> awards = const [],
+  }) : super(phase, progress: progress, results: results, awards: awards);
 
   factory TruthDareView.fromJson(Map<String, Object?> json) => TruthDareView(
     phase: _str(json['phase']) ?? '',
@@ -452,6 +629,9 @@ class TruthDareView extends GameView {
     cardsLeft: _int(json['cards_left']),
     passesLeft: _int(json['passes_left']),
     vote: VoteInfo.fromJson(json['vote']),
+    progress: GameProgress.fromJson(json['progress']),
+    results: _results(json['results']),
+    awards: _awards(json['awards']),
   );
 
   static const choose = 'choose';
@@ -509,7 +689,10 @@ class EsmFamilView extends GameView {
     required this.submitted,
     required this.myAnswers,
     required this.sheet,
-  }) : super(phase);
+    GameProgress? progress,
+    List<PlayerResult>? results,
+    List<GameAward> awards = const [],
+  }) : super(phase, progress: progress, results: results, awards: awards);
 
   factory EsmFamilView.fromJson(Map<String, Object?> json) {
     final mine = <String, Map<String, String>>{};
@@ -541,6 +724,9 @@ class EsmFamilView extends GameView {
                   ),
             ]
           : null,
+      progress: GameProgress.fromJson(json['progress']),
+      results: _results(json['results']),
+      awards: _awards(json['awards']),
     );
   }
 
@@ -587,7 +773,10 @@ class ChanceView extends GameView {
     required this.sips,
     required this.ratings,
     required this.history,
-  }) : super(phase);
+    GameProgress? progress,
+    List<PlayerResult>? results,
+    List<GameAward> awards = const [],
+  }) : super(phase, progress: progress, results: results, awards: awards);
 
   factory ChanceView.fromJson(Map<String, Object?> json) {
     final card = json['card'];
@@ -621,6 +810,9 @@ class ChanceView extends GameView {
               face: h['face'] is num ? (h['face']! as num).toInt() : null,
             ),
       ],
+      progress: GameProgress.fromJson(json['progress']),
+      results: _results(json['results']),
+      awards: _awards(json['awards']),
     );
   }
 

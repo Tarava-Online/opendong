@@ -72,7 +72,7 @@ class _LobbyViewState extends ConsumerState<LobbyView> {
   Future<void> _addGuest() async {
     final guest = await showDialog<({String name, String band})>(
       context: context,
-      builder: (_) => const _GuestDialog(),
+      builder: (_) => const GuestDialog(),
     );
     if (guest == null) return;
     _report(await widget.controller.addGuest(guest.name, guest.band));
@@ -177,14 +177,14 @@ class _LobbyViewState extends ConsumerState<LobbyView> {
 }
 
 /// The name and the level of a guest.
-class _GuestDialog extends StatefulWidget {
-  const _GuestDialog();
+class GuestDialog extends StatefulWidget {
+  const GuestDialog({super.key});
 
   @override
-  State<_GuestDialog> createState() => _GuestDialogState();
+  State<GuestDialog> createState() => _GuestDialogState();
 }
 
-class _GuestDialogState extends State<_GuestDialog> {
+class _GuestDialogState extends State<GuestDialog> {
   final _form = GlobalKey<FormState>();
   final _name = TextEditingController();
   String _band = Bands.adult;

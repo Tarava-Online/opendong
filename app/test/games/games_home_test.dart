@@ -129,8 +129,17 @@ void main() {
       tester,
       rooms: [_summary('r1', joined: true), _summary('r2', game: 'chance')],
     );
-    for (final game in ['pantomime', 'truth_dare', 'esm_famil', 'chance']) {
-      expect(find.byKey(Key('game-$game')), findsOneWidget);
+    for (final tile in [
+      'fal',
+      'truth_dare',
+      'pantomime',
+      'esm_famil',
+      'chance-dice',
+      'chance-wheel',
+      'chance-qahvechi',
+      'chance-chore',
+    ]) {
+      expect(find.byKey(Key('game-$tile')), findsOneWidget);
     }
     expect(find.byKey(const Key('room-r1')), findsOneWidget);
     expect(find.byKey(const Key('room-r2')), findsOneWidget);
@@ -177,8 +186,9 @@ void main() {
     await tapKey(tester, const Key('game-pantomime'));
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.byKey(const Key('open-room-submit')), findsOneWidget);
-    // The level `adult` is never offered.
-    expect(find.byKey(const Key('opt-level-adult')), findsNothing);
+    // The level `adult` is shown locked and cannot be picked.
+    await tapKey(tester, const Key('opt-level-adult'));
+    expect(find.text(_fa.gamesTileSoon), findsWidgets);
     await tapKey(tester, const Key('opt-level-friends'));
     await tapKey(tester, const Key('opt-rounds-3'));
     await tapKey(tester, const Key('opt-seconds-90'));
@@ -199,19 +209,30 @@ void main() {
       await tester.ensureVisible(find.byKey(const Key('open-room-submit')));
       await tester.tap(find.byKey(const Key('open-room-submit')));
       await tester.pump();
+      // The request answers, then the page leaves.
       await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 500));
     }
 
     await tapKey(tester, const Key('game-truth_dare'));
     await tester.pump(const Duration(milliseconds: 300));
-    await tapKey(tester, const Key('opt-cards-30'));
+    await tapKey(tester, const Key('opt-rounds-inc'));
+    await tapKey(tester, const Key('opt-turn-seconds-90'));
+    await tapKey(tester, const Key('opt-passes-dec'));
+    await tapKey(tester, const Key('opt-dare-points-inc'));
     await submit();
-    expect(repo.lastOpen!['options'], {'cards': 30});
+    expect(repo.lastOpen!['options'], {
+      'rounds': 4,
+      'turn_seconds': 90,
+      'passes': 1,
+      'truth_points': 1,
+      'dare_points': 3,
+    });
     expect(repo.lastOpen!['level'], 'family');
 
-    await tapKey(tester, const Key('game-chance'));
+    // A chance tile opens its own mode.
+    await tapKey(tester, const Key('game-chance-dice'));
     await tester.pump(const Duration(milliseconds: 300));
-    await tapKey(tester, const Key('opt-mode-dice'));
     await submit();
     expect(repo.lastOpen!['options'], {'mode': 'dice'});
 
@@ -264,7 +285,7 @@ void main() {
       GamesErrors.tooManyRooms,
       statusCode: 409,
     );
-    await tapKey(tester, const Key('game-chance'));
+    await tapKey(tester, const Key('game-chance-chore'));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.ensureVisible(find.byKey(const Key('open-room-submit')));
     await tester.tap(find.byKey(const Key('open-room-submit')));
@@ -295,7 +316,7 @@ void main() {
       tester,
     ) async {
       final (repo, _) = await _pump(tester, home: _home(canOpen: false));
-      await tapKey(tester, const Key('game-chance'));
+      await tapKey(tester, const Key('game-chance-dice'));
       expect(find.byKey(const Key('open-room-submit')), findsNothing);
       expect(repo.calls, isEmpty);
       expect(find.text(_fa.gamesLockedTitle), findsWidgets);

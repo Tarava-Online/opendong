@@ -13,7 +13,6 @@ import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
 import '../auth/auth_error_text.dart';
 import '../auth/auth_widgets.dart';
-import '../fal/fal_card.dart';
 import '../profile/profile_widgets.dart';
 import 'gift_screen.dart';
 import 'group_widgets.dart';
@@ -256,7 +255,6 @@ class _GroupScreenState extends ConsumerState<GroupScreen> {
                   ),
                   SizedBox(height: tokens.spaceMd),
                   GroupGiftCard(groupId: _group.id),
-                  const FalCard(),
                   Card(
                     clipBehavior: Clip.antiAlias,
                     child: ListTile(

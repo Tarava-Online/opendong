@@ -70,7 +70,7 @@ void main() {
     tester,
   ) async {
     final rig = await _pump(tester, _room(_view('choose')));
-    expect(textOf(tester, const Key('td-turn')), contains('علی'));
+    expect(textOf(tester, const Key('header-turn')), contains('علی'));
     await tapKey(tester, const Key('td-truth'));
     expect(rig.lastAction.type, 'choose');
     expect(rig.lastAction.data, {'kind': 'truth'});
@@ -98,7 +98,14 @@ void main() {
   testWidgets('card: done and pass for the current player', (tester) async {
     final rig = await _pump(tester, _room(_view('card', card: _card)));
     expect(textOf(tester, const Key('td-card')), 'بزرگ‌ترین ترست چیست؟');
-    expect(find.textContaining('بار مانده'), findsOneWidget);
+    // The passes left are in the header: «رد: ۲ از ۲ مانده».
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('header-passes')),
+        matching: find.text('رد: ۲ از ۲ مانده'),
+      ),
+      findsOneWidget,
+    );
     await tapKey(tester, const Key('td-pass'));
     expect(rig.lastAction.type, 'pass');
     await tapKey(tester, const Key('td-done'));

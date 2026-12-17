@@ -5,6 +5,7 @@ import '../../games/room_controller.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
+import 'game_style.dart';
 import 'game_widgets.dart';
 
 /// All phases of pantomime (contract section 4.1).
@@ -22,17 +23,12 @@ class PantomimeScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final view = room.view;
     if (view is! PantomimeView) return const GamePage(children: [WaitingCard()]);
-    final l10n = AppLocalizations.of(context);
     final tokens = Theme.of(context).extension<AppTokens>()!;
     final gap = SizedBox(height: tokens.spaceMd);
-    return GamePage(
+    return GameShell(
+      room: room,
+      controller: controller,
       children: [
-        Text(
-          l10n.gamesRoundOf(view.round, view.rounds),
-          textAlign: TextAlign.center,
-          style: AppTypography.labelLg,
-        ),
-        SizedBox(height: tokens.spaceSm),
         TeamScores(scores: view.teamScores, active: view.team),
         gap,
         ..._phase(context, view),

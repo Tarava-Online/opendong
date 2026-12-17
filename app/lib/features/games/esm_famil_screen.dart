@@ -7,6 +7,7 @@ import '../../games/room_controller.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
+import 'game_style.dart';
 import 'game_widgets.dart';
 import 'games_text.dart';
 
@@ -134,13 +135,10 @@ class _EsmFamilScreenState extends State<EsmFamilScreen> {
     final scheme = Theme.of(context).colorScheme;
     final tokens = Theme.of(context).extension<AppTokens>()!;
     final room = widget.room;
-    return GamePage(
+    return GameShell(
+      room: room,
+      controller: widget.controller,
       children: [
-        Text(
-          l10n.gamesRoundOf(view.round, view.rounds),
-          textAlign: TextAlign.center,
-          style: AppTypography.labelLg,
-        ),
         Countdown(
           controller: widget.controller,
           deadline: room.deadline,
@@ -242,13 +240,10 @@ class _EsmFamilScreenState extends State<EsmFamilScreen> {
     final me = firstMine(room, (_) => true);
     const nameWidth = 110.0;
     const cellWidth = 120.0;
-    return GamePage(
+    return GameShell(
+      room: room,
+      controller: widget.controller,
       children: [
-        Text(
-          l10n.gamesRoundOf(view.round, view.rounds),
-          textAlign: TextAlign.center,
-          style: AppTypography.labelLg,
-        ),
         Text(
           l10n.gamesEfCheckTitle,
           textAlign: TextAlign.center,

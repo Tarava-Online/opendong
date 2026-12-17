@@ -25,8 +25,45 @@ String gameBlurb(AppLocalizations l10n, String game) => switch (game) {
 String levelName(AppLocalizations l10n, String level) => switch (level) {
   'family' => l10n.gamesLevelFamily,
   'friends' => l10n.gamesLevelFriends,
+  'ruthless' => l10n.gamesLevelRuthless,
+  'adult' => l10n.gamesLevelAdult,
   _ => level,
 };
+
+/// The label of a stat or breakdown key of a result; null for a key this
+/// build does not know, so that the screen shows nothing for it.
+String? statLabel(AppLocalizations l10n, String key) => switch (key) {
+  'truths' => l10n.gamesStatTruths,
+  'dares' => l10n.gamesStatDares,
+  'passes' => l10n.gamesStatPasses,
+  'not_done' => l10n.gamesStatNotDone,
+  'timed_out' => l10n.gamesStatTimedOut,
+  'votes_against' => l10n.gamesStatVotesAgainst,
+  'guessed' => l10n.gamesStatGuessed,
+  'failed' => l10n.gamesStatFailed,
+  'swapped' => l10n.gamesStatSwapped,
+  'easy' => l10n.gamesStatEasy,
+  'medium' => l10n.gamesStatMedium,
+  'hard' => l10n.gamesStatHard,
+  'unique' || 'unique_answers' => l10n.gamesStatUnique,
+  'shared' || 'shared_answers' => l10n.gamesStatShared,
+  'rejected' || 'rejected_answers' => l10n.gamesStatRejected,
+  'rounds_won' => l10n.gamesStatRoundsWon,
+  'rolls' => l10n.gamesStatRolls,
+  'sips' => l10n.gamesStatSips,
+  _ => null,
+};
+
+/// The chip text of an award, or null for a key this build does not know.
+String? awardLabel(AppLocalizations l10n, String key, String name) =>
+    switch (key) {
+      'bravest' => l10n.gamesAwardBravest(name),
+      'most_honest' => l10n.gamesAwardMostHonest(name),
+      'most_passes' => l10n.gamesAwardMostPasses(name),
+      'best_actor' => l10n.gamesAwardBestActor(name),
+      'most_unique' => l10n.gamesAwardMostUnique(name),
+      _ => null,
+    };
 
 String bandName(AppLocalizations l10n, String band) => switch (band) {
   Bands.adult => l10n.gamesBandAdult,
