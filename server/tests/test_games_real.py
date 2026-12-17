@@ -44,7 +44,8 @@ def test_the_packs_of_the_repository_are_valid() -> None:
 
 async def test_every_game_starts_with_its_pack(w: World) -> None:
     for game, engine in ENGINES.items():
-        for level in engine.levels:
+        # 18+ needs a pack from outside git, which the repository never has.
+        for level in (lv for lv in engine.levels if lv != "adult"):
             room = await play(w, game, level)
             assert (room["status"], room["game"], room["level"]) == ("playing", game, level)
             assert room["view"] is not None

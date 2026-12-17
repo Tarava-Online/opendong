@@ -286,7 +286,7 @@ class GameService:
         # state; the entry keeps the choice of the lobby for the next game.
         teams: dict[str, int | None] = {}
         if engine.teams and room.status != "lobby":
-            teams = {p["id"]: p["team"] for p in room.state["players"]}
+            teams = {p["id"]: p.get("team") for p in room.state.get("players", [])}
         players: list[dict[str, Any]] = []
         my_ids: list[uuid.UUID] = []
         for entry in room.players:
