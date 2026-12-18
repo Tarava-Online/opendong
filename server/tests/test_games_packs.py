@@ -180,7 +180,8 @@ def test_the_adult_pack_comes_from_its_own_directory(tmp_path):
     packs.validate()
     assert packs.has_adult("pantomime") and not packs.has_adult("chance")
     assert [i.id for i in packs.items("pantomime", "ruthless")] == ["i1", "i2"]
-    assert [i.id for i in packs.items("pantomime", "adult")] == ["i1", "i2", "i10"]
+    # An adult room deals the ruthless and adult items only.
+    assert [i.id for i in packs.items("pantomime", "adult")] == ["i2", "i10"]
     # No directory configured, or no file for the game: no adult level.
     assert not Packs(repo).has_adult("pantomime")
     packs.configure(tmp_path / "nowhere")
