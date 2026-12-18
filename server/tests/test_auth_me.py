@@ -171,7 +171,9 @@ async def test_me_payload_shape(api: AuthApi) -> None:
         "payment_card",
         "iban",
         "created_at",
+        "adult_confirmed",
     }
+    assert me["adult_confirmed"] is False
     assert me["display_name"] == "Ali" and me["avatar_url"] is None
     assert me["email"] is None and me["pending_email"] is None
     assert me["payment_card"] is None and me["iban"] is None

@@ -1044,8 +1044,8 @@ async def test_every_function_searches_the_temporary_schema_last(db_env: DbEnv) 
     # (push_enqueue_chat_message and push_enqueue_event_file for the app, push_event_visible as
     # a helper) and replaces push_claim; 0027 adds 11 definer functions (9 of them for the app
     # and 2 trigger functions) and replaces push_claim again; 0028 adds 2 (games_allowed and
-    # games_purge_expired, for the app).
-    assert len(rows) == 97 + 28 + 13 + 8 + 1 + 2 + 6 + 5 + 3 + 11 + 2
+    # games_purge_expired, for the app); 0029 adds 1 (games_adult_confirmed, for the app).
+    assert len(rows) == 97 + 28 + 13 + 8 + 1 + 2 + 6 + 5 + 3 + 11 + 2 + 1
 
 
 async def test_a_temporary_type_runs_no_code_as_the_owner(

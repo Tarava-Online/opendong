@@ -60,6 +60,8 @@ HOST_ACTIONS = {"": frozenset({"confirm", "finish"}), "truth_dare": frozenset({"
 _INSUFFICIENT_PRIVILEGE = "42501"
 
 _ALLOWED = text("SELECT games_allowed()")
+# Of the users given, those who are active members of this group and have confirmed they are 18+.
+_ADULT_CONFIRMED = text("SELECT * FROM games_adult_confirmed(CAST(:ids AS uuid[]))")
 _PROFILES = text("SELECT person_id, display_name FROM group_member_profiles()")
 
 ItemsFn = Callable[[str, str], Sequence[PackItem]]
@@ -240,7 +242,7 @@ class GameService:
         rng: random.Random | None = None,
         adult: Callable[[str], bool] | None = None,
         fal: Callable[[], Sequence[FalPoem]] | None = None,
-        adult_caller: Callable[[Membership], bool] | None = None,
+        adult_caller: Callable[[AsyncSession, Membership], Awaitable[bool]] | None = None,
     ) -> None:
         self.auth = auth
         self.engines = engines
@@ -249,9 +251,9 @@ class GameService:
         self.adult = adult or (lambda game: False)
         # The poems of the Iraj Mirza fal (18+, outside git); none when the pack is not loaded.
         self.fal = fal or (lambda: ())
-        # Whether the caller may get 18+ content. Every member has an account and is an adult
-        # (``default_band``); a dependent never calls the server.
-        self.adult_caller = adult_caller or (lambda member: True)
+        # Whether the caller may get 18+ content: only when their own user has confirmed it
+        # (``users.adult_confirmed_at``). Runs in the session of the request.
+        self.adult_caller = adult_caller or self._caller_confirmed
         self.hub = hub
         self.clock = clock
         self.rng = rng or random.SystemRandom()
@@ -259,6 +261,26 @@ class GameService:
     # ------------------------------------------------------------------ helpers
     def _session(self, member: Membership):  # noqa: ANN202 - context manager
         return tenant_session(member.user_id, member.group_id, sessionmaker=self.auth.sm)
+
+    async def _confirmed(self, s: AsyncSession, user_ids: Sequence[uuid.UUID]) -> set[uuid.UUID]:
+        """The one rule of 18+ content: of these users, who is an active member of the group of
+        the session and has confirmed their own age. A confirmation of someone else never counts
+        for a user not named here."""
+        ids = list(dict.fromkeys(str(i) for i in user_ids))
+        if not ids:
+            return set()
+        return set((await s.execute(_ADULT_CONFIRMED, {"ids": ids})).scalars().all())
+
+    async def _caller_confirmed(self, s: AsyncSession, member: Membership) -> bool:
+        return member.user_id in await self._confirmed(s, [member.user_id])
+
+    async def _need_adult_players(self, t: Txn, people: Sequence[Person]) -> None:
+        """For a room of the level ``adult``: only members play, and each one has confirmed."""
+        if any(not p.is_member or p.user_id is None for p in people):
+            raise ApiError(403, "level_not_allowed")  # a dependent or a guest never plays it
+        users = [p.user_id for p in people if p.user_id is not None]
+        if len(await self._confirmed(t.s, users)) != len(set(users)):
+            raise ApiError(403, "adult_confirmation_required")
 
     def _engine(self, game: str) -> Engine:
         engine = self.engines.get(game)
@@ -478,6 +500,7 @@ class GameService:
     async def catalog(self, member: Membership) -> dict[str, Any]:
         async with self._session(member) as s:
             allowed = bool((await s.execute(_ALLOWED)).scalar_one())
+            confirmed = await self.adult_caller(s, member)
         games = []
         for e in sorted(self.engines.values(), key=lambda e: e.game):
             open_adult = self.adult(e.game)
@@ -494,11 +517,13 @@ class GameService:
             )
         if not self.fal():
             fal = "unavailable"
-        elif not allowed or not self.adult_caller(member):
+        elif not allowed:
             fal = "locked"
+        elif not confirmed:
+            fal = "confirm"
         else:
             fal = "open"
-        return {"can_open": allowed, "fal_iraj": fal, "games": games}
+        return {"can_open": allowed, "fal_iraj": fal, "adult_confirmed": confirmed, "games": games}
 
     async def fal_iraj(self, member: Membership) -> dict[str, Any]:
         """A random poem of the 18+ fal. Needs the games right and the right to 18+ content."""
@@ -506,11 +531,12 @@ class GameService:
         async with self._session(member) as s:
             if not bool((await s.execute(_ALLOWED)).scalar_one()):
                 raise ApiError(403, "games_locked")
-        if not self.adult_caller(member):
-            raise ApiError(403, "level_not_allowed")
+            confirmed = await self.adult_caller(s, member)
         poems = self.fal()
         if not poems:
             raise ApiError(404, "fal_unavailable")
+        if not confirmed:
+            raise ApiError(403, "adult_confirmation_required")
         return {"poem": self.rng.choice(poems).to_json()}
 
     async def purge_expired(self) -> int:
@@ -624,6 +650,8 @@ class GameService:
                 roster = await locked_roster(s, member.group_id, member.user_id)
                 if not bool((await s.execute(_ALLOWED)).scalar_one()):
                     raise ApiError(403, "games_locked")
+                if body.level == "adult" and not await self.adult_caller(s, member):
+                    raise ApiError(403, "adult_confirmation_required")
                 await store.purge_expired(s, member.group_id)
                 await self._leave_elsewhere(s, roster, None, touched)
                 if await store.count_open(s, member.group_id) >= MAX_OPEN_ROOMS:
@@ -756,6 +784,8 @@ class GameService:
                 raise ApiError(409, "wrong_phase")  # who left a game that started stays out
         if not fresh:
             return
+        if room.level == "adult":
+            await self._need_adult_players(t, fresh)
         if room.status == "finished" or (room.status == "playing" and not t.engine.late_join):
             raise ApiError(409, "wrong_phase")
         active = sum(1 for p in room.players if not p["left"])
@@ -771,6 +801,8 @@ class GameService:
 
     def _op_guest(self, t: Txn, name: str, band: str) -> None:
         room, me = t.room, str(t.roster.me.id)
+        if room.level == "adult":
+            raise ApiError(403, "level_not_allowed")  # a guest has no account to confirm
         # Only a phone that plays here brings a guest: the guest goes where that phone goes.
         if not any(p["id"] == me and not p["left"] for p in room.players):
             raise ApiError(403, "not_allowed")
@@ -843,7 +875,12 @@ class GameService:
         self._need_host(t)
         if room.status != "lobby":
             raise ApiError(409, "wrong_phase")
-        active = [engine_player(p) for p in room.players if not p["left"]]
+        entries = [p for p in room.players if not p["left"]]
+        if room.level == "adult":
+            # A confirmation can be withdrawn after the player joined: every player again.
+            people = [t.roster.people.get(uuid.UUID(p["id"])) for p in entries]
+            await self._need_adult_players(t, [p for p in people if p is not None])
+        active = [engine_player(p) for p in entries]
         if len(active) < t.engine.min_players:
             raise ApiError(409, "not_enough_players")
         room.state = t.engine.start(active, room.options, t.ctx)

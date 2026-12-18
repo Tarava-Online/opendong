@@ -409,6 +409,53 @@ paths:
         "400": { $ref: "#/components/responses/BadInput" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+  /v1/me/adult-confirmation:
+    post:
+      operationId: meAdultConfirm
+      tags: [me]
+      summary: Confirm that you are an adult (18+)
+      description: |
+        Records on the server that this account confirmed it is 18 or older. Idempotent: the
+        time of the first confirmation is kept. Every 18+ feature (the level `adult` of the
+        games, the Iraj Mirza fal) needs it, for each person on their own. 20 writes (with
+        the withdrawals) per hour per account.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirm]
+              additionalProperties: false
+              properties:
+                confirm: { type: boolean, enum: [true] }
+      responses:
+        "200":
+          description: "The profile, with `adult_confirmed` true."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    delete:
+      operationId: meAdultWithdraw
+      tags: [me]
+      summary: Withdraw the 18+ confirmation
+      description: |
+        Clears the confirmation (also when there is none). Rooms are not deleted; a room of
+        the level `adult` that this account is in cannot be started while the account has not
+        confirmed. Same rate limit as the confirmation.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: "The profile, with `adult_confirmed` false."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "429": { $ref: "#/components/responses/RateLimited" }
   /v1/me/avatar:
     put:
       operationId: meAvatarPut
@@ -3765,8 +3812,8 @@ paths:
       summary: A random poem of the 18+ Iraj Mirza fal
       description: |
         For an active member of the group (404 for anybody else) who has the games right
-        (403 `games_locked`, as opening a room) and may get 18+ content (403
-        `level_not_allowed`, the rule of the level `adult`). 404 `fal_unavailable` when the
+        (403 `games_locked`, as opening a room) and has confirmed they are 18+ (403
+        `adult_confirmation_required`; see `POST /v1/me/adult-confirmation`). 404 `fal_unavailable` when the
         server has no fal pack (the catalog says `fal_iraj: unavailable`). 300 reads (with the
         room reads) per minute per account.
       security: [{ bearerAuth: [] }]
@@ -3818,7 +3865,7 @@ paths:
         group has at most 5 open rooms. 10 rooms per hour per account. `options` is judged by the
         engine of the game (defaults added); it is at most 8 KiB and 2 levels deep.
 
-        Errors: 403 `games_locked`, `level_not_allowed` (level `adult` without an adult pack for the game); 409 `too_many_rooms`;
+        Errors: 403 `games_locked`, `level_not_allowed` (level `adult` without an adult pack for the game), `adult_confirmation_required` (level `adult` and the caller has not confirmed they are 18+); 409 `too_many_rooms`;
         422 `invalid_action` (unknown game, level or option); 429 `rate_limited`.
       security: [{ bearerAuth: [] }]
       parameters:
@@ -4228,10 +4275,11 @@ components:
             ends_in_days: { type: [integer, "null"], description: Days left, rounded up; only for a purchase that is active. }
     GamesCatalog:
       type: object
-      required: [can_open, fal_iraj, games]
+      required: [can_open, fal_iraj, adult_confirmed, games]
       properties:
         can_open: { type: boolean }
-        fal_iraj: { type: string, enum: [open, locked, unavailable], description: "The 18+ Iraj Mirza fal: `unavailable` without a fal pack, `locked` when the caller has no games right or may not get 18+ content, else `open`." }
+        fal_iraj: { type: string, enum: [open, confirm, locked, unavailable], description: "The 18+ Iraj Mirza fal: `unavailable` without a fal pack, `locked` when the caller has no games right, `confirm` when allowed except that the caller has not confirmed they are 18+, else `open`." }
+        adult_confirmed: { type: boolean, description: "Whether the caller confirmed they are 18+ (the same as `adult_confirmed` of the profile)." }
         games:
           type: array
           items:
@@ -4483,7 +4531,8 @@ components:
             rate_limited).
             Gift codes (ADR-0011): invalid_gift_code, gift_used_up, gift_account_used,
             gift_group_used, gift_active, email_not_verified (plus not_found, rate_limited).
-            Game codes (ADR-0016): games_locked, level_not_allowed, not_allowed, wrong_phase,
+            Game codes (ADR-0016): games_locked, level_not_allowed, adult_confirmation_required,
+            not_allowed, wrong_phase,
             not_enough_players, room_full, too_many_rooms, invalid_action, fal_unavailable
             (plus not_found, rate_limited).
             Shared file codes (since 0.6.0): unsupported_file, not_attendee, not_file_editor,
@@ -4597,7 +4646,7 @@ components:
         refresh_expires_in: { type: integer, description: Seconds until the refresh token expires if unused (30 days). }
     Me:
       type: object
-      required: [id, phone, display_name, email, pending_email, avatar_url, payment_card, iban, created_at]
+      required: [id, phone, display_name, email, pending_email, avatar_url, payment_card, iban, created_at, adult_confirmed]
       properties:
         id: { type: string, format: uuid }
         phone: { type: string, description: E.164 }
@@ -4615,6 +4664,7 @@ components:
         payment_card: { type: [string, "null"], description: 16 ASCII digits. }
         iban: { type: [string, "null"], description: '"IR" + 24 ASCII digits.' }
         created_at: { type: string, format: date-time }
+        adult_confirmed: { type: boolean, description: "True once the user confirmed they are 18 or older (POST /v1/me/adult-confirmation); needed for every 18+ feature." }
     Session:
       type: object
       required: [id, device_name, platform, created_at, last_seen_at, current]
@@ -6089,7 +6139,7 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     GameForbidden:
-      description: "`games_locked` (opening needs the chat right), `level_not_allowed` or `not_allowed` (not the host, or the phone does not control the player)."
+      description: "`games_locked` (opening needs the chat right), `level_not_allowed` (no adult pack, or a dependent or guest in a room of the level `adult`), `adult_confirmation_required` (the caller, or a player when the room starts, has not confirmed they are 18+) or `not_allowed` (not the host, or the phone does not control the player)."
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }

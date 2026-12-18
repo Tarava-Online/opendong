@@ -32,7 +32,7 @@ group gets 404 `not_found`. Every answer that has a room is a `Room` for the cal
 
 | Operation | Body | Answer |
 | --- | --- | --- |
-| `GET /` | | `{can_open, fal_iraj, games: [{game, levels, locked_levels, level_rules, min_players, max_players}]}` |
+| `GET /` | | `{can_open, fal_iraj, adult_confirmed, games: [{game, levels, locked_levels, level_rules, min_players, max_players}]}` |
 | `GET /rooms` | | `{rooms: [RoomSummary]}`, open rooms, newest first |
 | `POST /rooms` | `{game, level, options}` | 201 `Room`; the caller has joined |
 | `GET /rooms/{room_id}?after_rev=N&wait=S` | | 200 `Room`, or 204 when `rev` is still N after S seconds (0 to 20) |
@@ -55,6 +55,14 @@ group gets 404 `not_found`. Every answer that has a room is a `Room` for the cal
 - The level `adult` comes from packs outside the repository (setting `OPENDONG_GAMES_ADULT_PACK_DIR`,
   section 3). Without a loaded adult pack for the game, opening a room at `adult` is 403
   `level_not_allowed`; with one it works like `ruthless`.
+- **18+ confirmation.** Every 18+ feature needs the person's own confirmation on the server
+  (`POST /v1/me/adult-confirmation`, withdrawn with `DELETE`; `adult_confirmed` of `GET /v1/me`). One
+  rule: a member may get 18+ content only when their own user has confirmed, and another member's
+  confirmation never counts for them. In a room of the level `adult`: opening needs the caller confirmed
+  and joining needs the joiner confirmed (403 `adult_confirmation_required`); a dependent or a guest can
+  never be a player of it (403 `level_not_allowed`, also for a guest added later); `start` checks every
+  player again, because a confirmation can be withdrawn (403 `adult_confirmation_required`). Withdrawing
+  deletes no room: the room stays, and cannot be started while a player has not confirmed.
 - `action_id` is a UUID made by the phone. A repeated one changes nothing and answers the current room.
 - Joining is possible in `lobby`, and in `playing` for `truth_dare` and `chance` only.
 - `PATCH` is for the host, and for the phone that controls the player. Only a dependent can get another
@@ -78,7 +86,8 @@ Error body as everywhere. Codes of this module:
 | Status | Code | When |
 | --- | --- | --- |
 | 403 | `games_locked` | the caller has no chat right and opens a room |
-| 403 | `level_not_allowed` | level `adult` and the game has no adult pack loaded (or no `adult` level) |
+| 403 | `level_not_allowed` | level `adult` and the game has no adult pack loaded (or no `adult` level); a dependent or a guest joins or is added to a room of the level `adult` |
+| 403 | `adult_confirmation_required` | 18+ content (a room of the level `adult`, the fal) and the caller has not confirmed they are 18+; or `start` of an `adult` room while a player has not (any more) |
 | 403 | `not_allowed` | not the host, or the phone does not control the player |
 | 404 | `not_found` | no such group, room or player for the caller |
 | 404 | `fal_unavailable` | the fal is asked for and no fal pack is loaded |
@@ -354,10 +363,10 @@ entry per line: the Ganjoor verse position, `0` first hemistich (right), `1` sec
 centred band lines, `-1` paragraph.
 
 - **Catalog**: `GET /groups/{group_id}/games` has `fal_iraj`: `unavailable` (no pack loaded), `locked` (the
-  caller has no games right, the right to open a room, or may not get 18+ content) or `open`. The app shows the
-  fal only when it is `open`.
+  caller has no games right, the right to open a room), `confirm` (allowed, except that the caller has not
+  confirmed they are 18+) or `open`. The app shows the fal when it is `open`, and asks for the confirmation
+  first when it is `confirm`. The catalog also has `adult_confirmed` (boolean).
 - `GET /groups/{group_id}/games/fal/iraj` -> 200 `{poem: {id, title, form, source_url, lines, positions,
   summary}}`, a random poem. Errors: 404 `not_found` (not an active member), 403 `games_locked` (no games
-  right, as opening a room), 403 `level_not_allowed` (the caller may not get 18+ content; the rule of the
-  level `adult`: every member is an adult, so today a member who has the games right always may), 404
+  right, as opening a room), 403 `adult_confirmation_required` (the caller has not confirmed they are 18+), 404
   `fal_unavailable` (no pack loaded), 429 `rate_limited` (reads share the 300 a minute of the rooms).

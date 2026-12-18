@@ -70,7 +70,8 @@ class FalOut(BaseModel):
 
 class GamesOut(BaseModel):
     can_open: bool
-    fal_iraj: Literal["open", "locked", "unavailable"]
+    fal_iraj: Literal["open", "confirm", "locked", "unavailable"]
+    adult_confirmed: bool
     games: list[GameInfoOut]
 
 

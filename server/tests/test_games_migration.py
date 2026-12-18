@@ -13,7 +13,7 @@ from tests.test_migrations import _schema
 pytestmark = pytest.mark.usefixtures("no_receipts")
 
 BEFORE = "0027_bearer_consent"
-HEAD = "0028_games"
+HEAD = "0029_adult_confirmation"
 # (the table, the functions, the policies, the indexes)
 PRESENT = (1, 2, 5, 3)
 ABSENT = (0, 0, 0, 0)

@@ -11,7 +11,7 @@ import pytest
 
 from app.games.packs import FAL, FalPoem, PackError, Packs, parse_fal
 from tests.conftest import AuthApi, DbEnv, set_enforcement, wipe
-from tests.games_helpers import World, make_world
+from tests.games_helpers import World, confirm_adult, make_world, withdraw_adult
 from tests.groups_helpers import error
 
 
@@ -121,17 +121,29 @@ async def test_the_catalog_says_unavailable_without_a_pack(w: World) -> None:
     assert (await w.bob.get(w.base())).json()["fal_iraj"] == "unavailable"
 
 
-async def test_the_catalog_says_open_with_a_pack(w: World) -> None:
+async def test_the_catalog_says_open_with_a_pack_for_a_confirmed_member(w: World) -> None:
     w.api.app.state.games.fal = lambda: poems_of(1)
-    assert (await w.bob.get(w.base())).json()["fal_iraj"] == "open"
+    await confirm_adult(w.bob)
+    body = (await w.bob.get(w.base())).json()
+    assert body["fal_iraj"] == "open" and body["adult_confirmed"] is True
 
 
-async def test_the_catalog_says_locked_when_the_adult_rule_refuses(w: World) -> None:
-    svc = w.api.app.state.games
-    svc.fal = lambda: poems_of(1)
-    svc.adult_caller = lambda member: str(member.user_id) != w.bob.id
-    assert (await w.bob.get(w.base())).json()["fal_iraj"] == "locked"
+async def test_the_catalog_says_confirm_until_the_caller_confirms(w: World) -> None:
+    w.api.app.state.games.fal = lambda: poems_of(1)
+    body = (await w.bob.get(w.base())).json()
+    assert body["fal_iraj"] == "confirm" and body["adult_confirmed"] is False
+    await confirm_adult(w.carol)  # someone else's confirmation does not count for bob
+    assert (await w.bob.get(w.base())).json()["fal_iraj"] == "confirm"
     assert (await w.carol.get(w.base())).json()["fal_iraj"] == "open"
+    await confirm_adult(w.bob)
+    assert (await w.bob.get(w.base())).json()["fal_iraj"] == "open"
+    await withdraw_adult(w.bob)
+    assert (await w.bob.get(w.base())).json()["fal_iraj"] == "confirm"
+
+
+async def test_the_catalog_says_unavailable_before_confirm(w: World) -> None:
+    body = (await w.bob.get(w.base())).json()
+    assert body["fal_iraj"] == "unavailable" and body["adult_confirmed"] is False
 
 
 async def test_the_catalog_says_locked_without_the_games_right(w: World, db_env: DbEnv) -> None:
@@ -146,13 +158,15 @@ async def test_a_pack_that_is_not_loaded_is_404(w: World) -> None:
 
 
 async def test_an_adult_gets_a_random_poem(w: World) -> None:
+    await confirm_adult(w.bob)
+    await confirm_adult(w.alice)
     svc = w.api.app.state.games
     svc.fal = lambda: poems_of(1, 2, 3)
     svc.rng = random.Random(7)  # noqa: S311 - a seeded generator for the test
     seeded = random.Random(7)  # noqa: S311
     expected = seeded.choice(poems_of(1, 2, 3)).to_json()
     r = await w.bob.get(fal_url(w))
-    assert r.status_code == 200
+    assert r.status_code == 200, r.text
     assert r.json() == {"poem": expected}
     assert set(r.json()["poem"]) == {
         "id",
@@ -167,12 +181,21 @@ async def test_an_adult_gets_a_random_poem(w: World) -> None:
     assert seen == {"fake-1", "fake-2", "fake-3"}
 
 
-async def test_someone_the_adult_rule_refuses_gets_403(w: World) -> None:
-    svc = w.api.app.state.games
-    svc.fal = lambda: poems_of(1)
-    svc.adult_caller = lambda member: str(member.user_id) != w.bob.id
-    assert error(await w.bob.get(fal_url(w))) == (403, "level_not_allowed")
-    assert (await w.carol.get(fal_url(w))).status_code == 200
+async def test_without_the_confirmation_it_is_403_and_after_it_200(w: World) -> None:
+    w.api.app.state.games.fal = lambda: poems_of(1)
+    assert error(await w.bob.get(fal_url(w))) == (403, "adult_confirmation_required")
+    await confirm_adult(w.carol)
+    assert error(await w.bob.get(fal_url(w))) == (403, "adult_confirmation_required")
+    await confirm_adult(w.bob)
+    assert (await w.bob.get(fal_url(w))).status_code == 200
+    await withdraw_adult(w.bob)
+    assert error(await w.bob.get(fal_url(w))) == (403, "adult_confirmation_required")
+
+
+async def test_the_confirmation_of_another_group_member_does_not_open_the_fal(w: World) -> None:
+    w.api.app.state.games.fal = lambda: poems_of(1)
+    await confirm_adult(w.dave)  # dave is in group B only
+    assert error(await w.bob.get(fal_url(w))) == (403, "adult_confirmation_required")
 
 
 async def test_without_the_games_right_it_is_games_locked(w: World, db_env: DbEnv) -> None:
@@ -183,6 +206,7 @@ async def test_without_the_games_right_it_is_games_locked(w: World, db_env: DbEn
 
 async def test_a_group_the_caller_is_not_in_is_not_found(w: World) -> None:
     w.api.app.state.games.fal = lambda: poems_of(1)
+    await confirm_adult(w.dave)
     assert error(await w.dave.get(fal_url(w))) == (404, "not_found")
     assert (await w.dave.get(fal_url(w, w.other))).status_code == 200
     assert error(await w.alice.get(fal_url(w, w.other))) == (404, "not_found")

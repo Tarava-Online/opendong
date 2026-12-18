@@ -25,6 +25,7 @@ from tests.conftest import AuthApi, DbEnv, set_enforcement, wipe
 from tests.games_helpers import (
     World,
     act,
+    confirm_adult,
     get_room,
     join,
     leaked,
@@ -132,7 +133,12 @@ async def stored(w: World, sql: str) -> object:
 async def test_the_catalog_lists_the_games(w: World) -> None:
     r = await w.bob.get(w.base())
     assert r.status_code == 200
-    assert r.json() == {"can_open": True, "fal_iraj": "unavailable", "games": [FAKE]}
+    assert r.json() == {
+        "can_open": True,
+        "fal_iraj": "unavailable",
+        "adult_confirmed": False,
+        "games": [FAKE],
+    }
 
 
 async def test_the_catalog_shows_locked_and_open_levels_and_the_rules(w: World) -> None:
@@ -153,6 +159,7 @@ async def test_the_catalog_shows_locked_and_open_levels_and_the_rules(w: World) 
         game = (await w.bob.get(w.base())).json()["games"][0]
         assert game["levels"] == ["family", "friends", "ruthless", "adult"]
         assert game["locked_levels"] == []
+        await confirm_adult(w.alice)
         room = await open_room(w, w.alice, level="adult")
         assert room["level"] == "adult"
     finally:

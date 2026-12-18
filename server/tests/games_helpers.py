@@ -185,6 +185,24 @@ async def make_world(api: AuthApi) -> World:
 
 
 # ---------------------------------------------------------------- calls
+async def confirm_adult(user: User) -> httpx.Response:
+    r = await user.post("/v1/me/adult-confirmation", {"confirm": True})
+    assert r.status_code == 200, r.text
+    return r
+
+
+async def withdraw_adult(user: User) -> httpx.Response:
+    r = await user.delete("/v1/me/adult-confirmation")
+    assert r.status_code == 200, r.text
+    return r
+
+
+def adult_engine(w: World) -> None:
+    """The fake game gets the level ``adult`` and a loaded adult pack."""
+    w.engine.levels = ("family", "friends", "ruthless", "adult")
+    w.api.app.state.games.adult = lambda game: True
+
+
 async def open_room(
     w: World, user: User, *, game: str = "fake", level: str = "family", **options: Any
 ) -> dict:

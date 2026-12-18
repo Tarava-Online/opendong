@@ -32,6 +32,10 @@ class MeUpdateIn(Strict):
         return self
 
 
+class AdultConfirmIn(Strict):
+    confirm: Literal[True]
+
+
 class AccountDeleteIn(Strict):
     password: str = Field(min_length=1, max_length=128)
     confirm_balance: StrictBool = False

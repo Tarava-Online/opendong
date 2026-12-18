@@ -868,7 +868,7 @@ async def _refuses_downgrade(db_env: DbEnv, why: str) -> None:
         )
     assert why in str(excinfo.value)
     assert await admin_query(db_env.admin_url, "SELECT version_num FROM alembic_version") == [
-        ("0028_games",)
+        ("0029_adult_confirmation",)
     ]
 
 
