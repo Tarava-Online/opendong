@@ -15,7 +15,8 @@ LEVELS = ("family", "friends", "ruthless", "adult")
 # Levels a pack file of the repository may hold; `adult` comes only from a directory outside git.
 REPO_LEVELS = ("family", "friends", "ruthless")
 # Levels where a skip is free (no pass is used up, no point is lost).
-FREE_SKIP_LEVELS = ("ruthless", "adult")
+# A skip is free at ruthless; at adult it costs points like below (owner, 2026-12-18).
+FREE_SKIP_LEVELS = ("ruthless",)
 # From the weakest band to the strongest.
 BANDS = ("small", "child", "teen", "adult")
 # Time factor per band in tenths (x 1.0 is 10), and the one of a nokhodi player.

@@ -46,7 +46,8 @@ group gets 404 `not_found`. Every answer that has a room is a `Room` for the cal
 | `DELETE /rooms/{room_id}` | | 204; host only |
 
 - **Levels**, from the mildest: `family` < `friends` < `ruthless` < `adult`. A room plays the items of
-  its level and of every level before it. `friends`, `ruthless` and `adult` are for adults: a child or
+  its level and of every level before it; an adult room plays only `ruthless` and `adult` items
+  when the game has an adult pack. `friends`, `ruthless` and `adult` are for adults: a child or
   teen whose turn it is gets the items of `family` only (see section 3). In the catalog, `levels` are the
   levels a room can be opened at on this server and `locked_levels` are the ones the game supports but
   that are not available (today only `adult`, while the server has no adult pack for the game).
@@ -259,7 +260,7 @@ View: `{phase, player_id, card: {id, kind, text, other_id} | null, cards_left, p
 of difficulty 3 first and of 4 in the second half of the game (where the level has them), teens 3.
 `player_id` is the current player and `passes_left` is that of the current player (`passes` at the start).
 `cards_left` is the number of turns that did not start yet (the turn of a card in `card` or `vote` is
-already taken off). `free_skip` is true at `ruthless` and `adult`.
+already taken off). `free_skip` is true at `ruthless` only; at `adult` a skip costs like below ruthless. An adult room deals only ruthless and adult cards.
 
 | Phase | Deadline | Actions |
 | --- | --- | --- |

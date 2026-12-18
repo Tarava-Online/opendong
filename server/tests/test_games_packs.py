@@ -164,8 +164,10 @@ def test_every_level_includes_the_ones_before_it():
         "family": ["i1"],
         "friends": ["i1", "i2"],
         "ruthless": ["i1", "i2", "i3"],
-        "adult": ["i1", "i2", "i3", "a1"],
+        "adult": ["i3", "a1"],
     }
+    # Without adult items an adult room keeps every level.
+    assert [i.id for i in cut_level(items, "adult")] == ["i1", "i2", "i3"]
 
 
 def test_the_adult_pack_comes_from_its_own_directory(tmp_path):

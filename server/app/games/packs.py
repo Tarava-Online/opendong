@@ -168,11 +168,19 @@ def parse_fal(raw: object) -> tuple[FalPoem, ...]:
     return poems
 
 
+# An adult room deals only the sharp cards: ruthless and adult (owner, 2026-12-18). With every
+# lower level in the pool only about 3 % of the dealt cards were adult ones.
+ADULT_MIX = ("ruthless", "adult")
+
+
 def cut_level(items: tuple[PackItem, ...], level: str) -> tuple[PackItem, ...]:
-    """The items of a room: its own level and every one before it (family < friends < ruthless <
-    adult)."""
+    """The items of a room: its own level and every one before it (family < friends < ruthless).
+    An adult room whose pack has adult items gets the ruthless and adult items only; a pack
+    without adult items keeps every level, so a game with no adult cards still has a pool."""
     if level not in LEVELS:
         raise PackError(f"unknown level {level}")
+    if level == "adult" and any(i.level == "adult" for i in items):
+        return tuple(i for i in items if i.level in ADULT_MIX)
     rank = LEVELS.index(level)
     return tuple(i for i in items if LEVELS.index(i.level) <= rank)
 

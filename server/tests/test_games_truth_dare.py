@@ -672,7 +672,7 @@ def test_a_friends_room_has_no_sharp_card_and_still_has_enough_cards():
     assert choose({**state, "cards_left": 2}, ctx)["card"]["id"] in {"c1", "c2", "c90", "c91"}
 
 
-@pytest.mark.parametrize("level", ["ruthless", "adult"])
+@pytest.mark.parametrize("level", ["ruthless"])
 def test_a_skip_is_free_at_the_sharp_levels(level):
     state, ctx = new(3, cards=30, level=level, passes=0)
     cur = state["current"]
@@ -689,8 +689,8 @@ def test_a_skip_is_free_at_the_sharp_levels(level):
     assert out["passes"][cur] == 2
 
 
-def test_a_skip_still_costs_below_ruthless():
-    for level in ("family", "friends"):
+def test_a_skip_costs_below_ruthless_and_at_adult():
+    for level in ("family", "friends", "adult"):
         state, ctx = new(3, cards=30, level=level, passes=0)
         cur = state["current"]
         state["scores"][cur] = 3
