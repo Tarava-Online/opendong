@@ -101,7 +101,10 @@ void main() {
         find.text('بالای ۱۸ سال دارم'),
       ]) {
         final color = tester.widget<RichText>(
-          find.descendant(of: _sheetFinder, matching: text).first,
+          find.descendant(
+            of: find.descendant(of: _sheetFinder, matching: text).first,
+            matching: find.byType(RichText),
+          ).first,
         ).text.style!.color!;
         expect(_contrast(color, background), greaterThanOrEqualTo(4.5));
       }
