@@ -682,6 +682,7 @@ class TruthDareView extends GameView {
     required this.passesLeft,
     required this.vote,
     this.hold = TruthHold.none,
+    this.freeSkip = false,
     GameProgress? progress,
     List<PlayerResult>? results,
     List<GameAward> awards = const [],
@@ -695,6 +696,7 @@ class TruthDareView extends GameView {
     passesLeft: _int(json['passes_left']),
     vote: VoteInfo.fromJson(json['vote']),
     hold: TruthHold.fromJson(json['hold']),
+    freeSkip: json['free_skip'] == true,
     progress: GameProgress.fromJson(json['progress']),
     results: _results(json['results']),
     awards: _awards(json['awards']),
@@ -712,6 +714,9 @@ class TruthDareView extends GameView {
   final int passesLeft;
   final VoteInfo vote;
   final TruthHold hold;
+
+  /// A skip costs nothing at this level (ruthless): no pass is used, no point lost.
+  final bool freeSkip;
 }
 
 /// One cell of the check sheet.

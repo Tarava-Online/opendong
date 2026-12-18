@@ -242,4 +242,14 @@ void main() {
     expect(source.contains('GamePalette'), isTrue);
     expect(source.contains('GameColors'), isFalse);
   });
+
+  testWidgets('the pass pill says free at a level where a skip is free', (
+    tester,
+  ) async {
+    await _pump(tester, _room({..._view(), 'free_skip': true, 'passes_left': 0}));
+    expect(find.text('رد کردن (رایگان)'), findsOneWidget);
+    expect(find.text('رد کردن (−۱)'), findsNothing);
+    await _pump(tester, _room({..._view(), 'passes_left': 0}));
+    expect(find.text('رد کردن (−۱)'), findsOneWidget);
+  });
 }

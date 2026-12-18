@@ -289,7 +289,9 @@ class TruthDareScreen extends StatelessWidget {
             buttonKey: const Key('td-pass'),
             tone: tone,
             kind: PillKind.tonal,
-            label: view.passesLeft > 0
+            label: view.freeSkip
+                ? l10n.gamesTdPassFree
+                : view.passesLeft > 0
                 ? l10n.gamesTdPass(view.passesLeft)
                 : l10n.gamesTdPassMinus,
             onPressed: () => sendAction(context, controller, player, 'pass'),

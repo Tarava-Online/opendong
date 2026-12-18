@@ -1202,6 +1202,7 @@
   "gamesTdHeld": "Time is on hold",
   "gamesTdResume": "Resume",
   "gamesTdPassMinus": "Pass (−1)",
+  "gamesTdPassFree": "Pass (free)",
   "gamesErrorHoldUsed": "The time was already held once in this turn",
   "gamesChDiceRoll": "Roll",
   "gamesChDiceNext": "Next player",

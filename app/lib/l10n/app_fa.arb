@@ -1347,6 +1347,7 @@
   "gamesTdHeld": "وقت نگه داشته شد",
   "gamesTdResume": "ادامه",
   "gamesTdPassMinus": "رد کردن (−۱)",
+  "gamesTdPassFree": "رد کردن (رایگان)",
   "gamesErrorHoldUsed": "وقت این نوبت یک بار نگه داشته شده است",
   "gamesChDiceRoll": "بریز",
   "gamesChDiceNext": "نفر بعدی",
