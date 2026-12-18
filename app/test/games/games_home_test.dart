@@ -175,7 +175,7 @@ void main() {
         }),
       ],
     );
-    for (final label in ['تاس', 'چرخ شانس', 'مهمان‌دار', 'کار خانه']) {
+    for (final label in ['قهوه‌چی', 'چرخ شانس', 'مهمان‌دار', 'کار خانه']) {
       expect(find.bySemanticsLabel(label), findsOneWidget, reason: label);
     }
     // The running rooms carry the name of their mode.

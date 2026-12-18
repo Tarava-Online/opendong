@@ -18,6 +18,9 @@ abstract final class GamesErrors {
   static const roomFull = 'room_full';
   static const tooManyRooms = 'too_many_rooms';
   static const invalidAction = 'invalid_action';
+
+  /// A second `hold` in one turn of truth or dare (409).
+  static const holdUsed = 'hold_used';
   static const rateLimited = 'rate_limited';
 
   /// The adult fal is not served (404 on `fal/iraj`).

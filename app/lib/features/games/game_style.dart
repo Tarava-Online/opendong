@@ -13,9 +13,6 @@ import 'games_text.dart';
 
 /// The colours of the games screens (the mockups of the games tab).
 abstract final class GameColors {
-  static const emerald = Color(0xFF1B6B4A);
-  static const mint = Color(0xFFA0F0C8);
-  static const orange = Color(0xFFF26A1B);
   static const peach = Color(0xFFFFDCCB);
   static const brown = Color(0xFF42281E);
   static const danger = Color(0xFFB3261E);
@@ -429,6 +426,7 @@ class GameHeader extends StatelessWidget {
         if (!p.left) p,
     ];
     final current = room.player(_currentId);
+    final tone = GamePalette.at(context, room.game);
     final passTotal = room.intOption('passes', 2);
     return Padding(
       key: const Key('game-header'),
@@ -473,13 +471,14 @@ class GameHeader extends StatelessWidget {
                 CountdownRing(
                   controller: controller,
                   deadline: deadline,
+                  tone: tone,
                   totalMs: _totalMs(),
                 ),
             ],
           ),
           if (round != null && rounds != null && rounds > 0) ...[
             SizedBox(height: tokens.spaceSm),
-            SegmentBar(round: round, rounds: rounds),
+            SegmentBar(round: round, rounds: rounds, tone: tone),
           ],
           if (players.isNotEmpty) ...[
             SizedBox(height: tokens.spaceMd),
@@ -492,7 +491,11 @@ class GameHeader extends StatelessWidget {
                 scrollDirection: Axis.horizontal,
                 children: [
                   for (final p in players)
-                    _PlayerChip(player: p, current: p.id == current?.id),
+                    _PlayerChip(
+                      player: p,
+                      current: p.id == current?.id,
+                      tone: tone,
+                    ),
                   if (view is TruthDareView)
                     Padding(
                       padding: const EdgeInsetsDirectional.only(start: 8),
@@ -539,10 +542,15 @@ class GameHeader extends StatelessWidget {
 }
 
 class _PlayerChip extends StatelessWidget {
-  const _PlayerChip({required this.player, required this.current});
+  const _PlayerChip({
+    required this.player,
+    required this.current,
+    required this.tone,
+  });
 
   final RoomPlayer player;
   final bool current;
+  final GameTone tone;
 
   @override
   Widget build(BuildContext context) {
@@ -563,22 +571,20 @@ class _PlayerChip extends StatelessWidget {
                 child: PlayerDot(
                   name: player.name,
                   radius: current ? 26 : 20,
-                  ring: current ? GameColors.orange : null,
+                  ring: current ? tone.accent : null,
                 ),
               ),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
                 decoration: BoxDecoration(
-                  color: current
-                      ? GameColors.brown
-                      : scheme.surfaceContainerHigh,
+                  color: current ? tone.ink : scheme.surfaceContainerHigh,
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Text(
                   '${player.name} ${digits(player.score)}',
                   style: AppTypography.labelLg.copyWith(
                     fontSize: 12,
-                    color: current ? Colors.white : scheme.onSurface,
+                    color: current ? tone.onInk : scheme.onSurface,
                   ),
                 ),
               ),
@@ -590,7 +596,7 @@ class _PlayerChip extends StatelessWidget {
               key: const Key('header-turn'),
               style: AppTypography.labelLg.copyWith(
                 fontSize: 12,
-                color: GameColors.orange,
+                color: tone.second,
               ),
             ),
         ],
@@ -599,12 +605,18 @@ class _PlayerChip extends StatelessWidget {
   }
 }
 
-/// One segment per round: done emerald, now orange, left grey.
+/// One segment per round: done in the ink, now in the accent, left grey.
 class SegmentBar extends StatelessWidget {
-  const SegmentBar({required this.round, required this.rounds, super.key});
+  const SegmentBar({
+    required this.round,
+    required this.rounds,
+    required this.tone,
+    super.key,
+  });
 
   final int round;
   final int rounds;
+  final GameTone tone;
 
   @override
   Widget build(BuildContext context) {
@@ -626,9 +638,9 @@ class SegmentBar extends StatelessWidget {
               margin: const EdgeInsets.symmetric(horizontal: 2),
               decoration: BoxDecoration(
                 color: i < round
-                    ? GameColors.emerald
+                    ? tone.ink
                     : i == round
-                    ? GameColors.orange
+                    ? tone.accent
                     : scheme.surfaceContainerHigh,
                 borderRadius: BorderRadius.circular(3),
               ),
@@ -644,12 +656,14 @@ class CountdownRing extends StatefulWidget {
   const CountdownRing({
     required this.controller,
     required this.deadline,
+    required this.tone,
     this.totalMs,
     super.key,
   });
 
   final RoomController controller;
   final int deadline;
+  final GameTone tone;
 
   /// The length of the whole countdown; unknown: the longest time seen.
   final int? totalMs;
@@ -696,8 +710,8 @@ class _CountdownRingState extends State<CountdownRing> {
               child: CircularProgressIndicator(
                 value: value,
                 strokeWidth: 5,
-                color: GameColors.orange,
-                backgroundColor: GameColors.peach,
+                color: widget.tone.ink,
+                backgroundColor: widget.tone.accentSoft,
               ),
             ),
             Text(
@@ -705,7 +719,7 @@ class _CountdownRingState extends State<CountdownRing> {
               key: const Key('countdown-ring-text'),
               style: AppTypography.labelLg.copyWith(
                 fontSize: 12,
-                color: GameColors.orange,
+                color: widget.tone.ink,
               ),
             ),
           ],

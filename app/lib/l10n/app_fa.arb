@@ -1009,7 +1009,7 @@
   "gamesModeChoreHint": "یک کار و یک نفر؛ هر که کمتر انتخاب شده شانسش بیشتر است",
   "gamesModeQahvechi": "مهمان‌دار",
   "gamesModeQahvechiHint": "مهمان‌دار این دور انتخاب می‌شود و بقیه نظر می‌دهند",
-  "gamesModeDice": "تاس",
+  "gamesModeDice": "قهوه‌چی",
   "gamesModeDiceHint": "تاس برای نفر بعدی می‌ریزد",
   "gamesModeWheel": "چرخ شانس",
   "gamesModeWheelHint": "یک انتخاب کاملاً منصفانه",
@@ -1341,5 +1341,15 @@
   "profileAdultWithdraw": "پس گرفتن",
   "profileAdultConfirmAction": "تأیید سن",
   "profileAdultWithdrawTitle": "پس گرفتن تأیید سن",
-  "profileAdultWithdrawBody": "بعد از پس گرفتن، محتوای +۱۸ برای حساب تو بسته می‌شود تا دوباره سنت را تأیید کنی."
+  "profileAdultWithdrawBody": "بعد از پس گرفتن، محتوای +۱۸ برای حساب تو بسته می‌شود تا دوباره سنت را تأیید کنی.",
+  "gamesTdHold": "نگه داشتن وقت",
+  "gamesTdHoldHint": "یک بار در هر نوبت · بعد از ۵ دقیقه خودش ادامه می‌دهد",
+  "gamesTdHeld": "وقت نگه داشته شد",
+  "gamesTdResume": "ادامه",
+  "gamesTdPassMinus": "رد کردن (−۱)",
+  "gamesErrorHoldUsed": "وقت این نوبت یک بار نگه داشته شده است",
+  "gamesChDiceRoll": "بریز",
+  "gamesChDiceNext": "نفر بعدی",
+  "gamesChDiceCame": "{n} آمد",
+  "@gamesChDiceCame": {"placeholders": {"n": {"type": "String"}}}
 }

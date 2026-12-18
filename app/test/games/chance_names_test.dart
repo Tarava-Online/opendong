@@ -18,7 +18,7 @@ import 'games_pump.dart';
 final _fa = AppLocalizationsFa();
 
 const _names = {
-  'dice': 'تاس',
+  'dice': 'قهوه‌چی',
   'wheel': 'چرخ شانس',
   'qahvechi': 'مهمان‌دار',
   'chore': 'کار خانه',
@@ -142,10 +142,10 @@ void main() {
       ),
     );
     await tester.pump();
-    expect(_appBarTitle(tester), 'تاس');
+    expect(_appBarTitle(tester), 'قهوه‌چی');
     expect(
       tester.widget<Text>(find.byKey(const Key('end-title'))).data,
-      _fa.gamesResTitle('تاس'),
+      _fa.gamesResTitle('قهوه‌چی'),
     );
     expect(find.textContaining('قرعه‌کشی'), findsNothing);
     await _unmount(tester);

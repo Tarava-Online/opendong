@@ -116,7 +116,7 @@ void main() {
     tester,
   ) async {
     await _pump(tester, _room(_view('card', card: _card, passes: 0)));
-    expect(find.textContaining('یک امتیاز'), findsOneWidget);
+    expect(find.textContaining('−۱'), findsOneWidget);
   });
 
   testWidgets('card: the others see the card but have no buttons', (

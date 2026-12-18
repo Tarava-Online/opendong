@@ -647,6 +647,32 @@ class TruthCard {
   String textWith(String name) => text.replaceAll(placeholder, name);
 }
 
+/// The hold of a dare: `{until, used, can_hold}`. A server before holds sends
+/// none, which reads as "cannot hold, nothing running".
+class TruthHold {
+  const TruthHold({this.until, this.used = false, this.canHold = false});
+
+  factory TruthHold.fromJson(Object? raw) {
+    if (raw is! Map) return none;
+    final until = raw['until'];
+    return TruthHold(
+      until: until is num ? until.toInt() : null,
+      used: raw['used'] == true,
+      canHold: raw['can_hold'] == true,
+    );
+  }
+
+  static const none = TruthHold();
+
+  /// The end of the running hold (server time, ms), or null.
+  final int? until;
+  final bool used;
+  final bool canHold;
+
+  /// True while a hold runs at [now] (server time, ms).
+  bool runningAt(int now) => until != null && until! > now;
+}
+
 class TruthDareView extends GameView {
   const TruthDareView({
     required String phase,
@@ -655,6 +681,7 @@ class TruthDareView extends GameView {
     required this.cardsLeft,
     required this.passesLeft,
     required this.vote,
+    this.hold = TruthHold.none,
     GameProgress? progress,
     List<PlayerResult>? results,
     List<GameAward> awards = const [],
@@ -667,6 +694,7 @@ class TruthDareView extends GameView {
     cardsLeft: _int(json['cards_left']),
     passesLeft: _int(json['passes_left']),
     vote: VoteInfo.fromJson(json['vote']),
+    hold: TruthHold.fromJson(json['hold']),
     progress: GameProgress.fromJson(json['progress']),
     results: _results(json['results']),
     awards: _awards(json['awards']),
@@ -683,6 +711,7 @@ class TruthDareView extends GameView {
   final int cardsLeft;
   final int passesLeft;
   final VoteInfo vote;
+  final TruthHold hold;
 }
 
 /// One cell of the check sheet.

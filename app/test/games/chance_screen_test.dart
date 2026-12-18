@@ -213,7 +213,7 @@ void main() {
       _room(_view('shown', mode: 'dice', picked: 'p2', face: 3, sips: 3)),
     );
     await tester.pump(const Duration(seconds: 2));
-    expect(textOf(tester, const Key('ch-face')), '۳');
+    expect(textOf(tester, const Key('ch-result')), '۳ آمد: رضا');
     expect(textOf(tester, const Key('ch-sips')), '۳ جرعه');
     expect(find.byKey(const Key('ch-young-note')), findsNothing);
   });

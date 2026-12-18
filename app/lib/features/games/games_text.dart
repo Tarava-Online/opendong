@@ -116,6 +116,7 @@ String gamesErrorText(AppLocalizations l10n, GamesException e) =>
       GamesErrors.roomFull => l10n.gamesErrorRoomFull,
       GamesErrors.tooManyRooms => l10n.gamesErrorTooMany,
       GamesErrors.invalidAction => l10n.gamesErrorInvalid,
+      GamesErrors.holdUsed => l10n.gamesErrorHoldUsed,
       GamesErrors.rateLimited => l10n.errorRateLimitedNoWait,
       GamesErrors.network => l10n.errorNetwork,
       _ => l10n.errorUnavailable,

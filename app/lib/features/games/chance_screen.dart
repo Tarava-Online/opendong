@@ -6,6 +6,8 @@ import '../../l10n/gen/app_localizations.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
 import '../profile/profile_widgets.dart';
+import 'dice_table.dart';
+import 'game_pieces.dart';
 import 'game_style.dart';
 import 'game_widgets.dart';
 import 'games_text.dart';
@@ -52,6 +54,9 @@ class ChanceScreen extends StatelessWidget {
             rolling: l10n.gamesChRolling,
             idle: _idle(context, view),
             result: _result(context, view),
+            spinBuilder: view.mode == ChanceView.dice
+                ? (i, candidate) => _diceSpin(l10n.gamesChRolling, i, candidate)
+                : null,
           )
         else
           const WaitingCard(),
@@ -76,10 +81,24 @@ class ChanceScreen extends StatelessWidget {
 
   RoomPlayer? get _adult => firstMine(room, (p) => p.isAdult);
 
+  /// The table while the dice run through their faces.
+  Widget _diceSpin(String rolling, int i, String candidate) => DiceTable(
+    faces: (i % 6 + 1, (i + 2) % 6 + 1),
+    pill: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(rolling, style: AppTypography.bodySm),
+        Text(candidate, key: const Key('ch-spin')),
+      ],
+    ),
+  );
+
   Widget _idle(BuildContext context, ChanceView view) {
     final l10n = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
+    final tone = GamePalette.at(context, GameIds.chance);
     final roller = _adult;
+    final dice = view.mode == ChanceView.dice;
     final next = room.player(view.nextId);
     final faces = view.faceWeights ?? const <int>[];
     final total = faces.fold<int>(0, (sum, w) => sum + w);
@@ -91,6 +110,11 @@ class ChanceScreen extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (dice)
+          const Padding(
+            padding: EdgeInsets.only(bottom: 16),
+            child: DiceTable(faces: (4, 2)),
+          ),
         if (odds.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
@@ -105,11 +129,30 @@ class ChanceScreen extends StatelessWidget {
               ),
             ),
           ),
-        if (roller != null)
-          BigButton(
-            key: const Key('ch-roll'),
-            label: l10n.gamesChRoll,
-            onPressed: () => sendAction(context, controller, roller.id, 'roll'),
+        if (roller != null && dice)
+          PillRow(
+            children: [
+              PillButton(
+                buttonKey: const Key('ch-roll'),
+                tone: tone,
+                icon: Icons.casino_outlined,
+                label: l10n.gamesChDiceRoll,
+                onPressed: () =>
+                    sendAction(context, controller, roller.id, 'roll'),
+              ),
+            ],
+          )
+        else if (roller != null)
+          PillRow(
+            children: [
+              PillButton(
+                buttonKey: const Key('ch-roll'),
+                tone: tone,
+                label: l10n.gamesChRoll,
+                onPressed: () =>
+                    sendAction(context, controller, roller.id, 'roll'),
+              ),
+            ],
           ),
       ],
     );
@@ -141,43 +184,14 @@ class ChanceScreen extends StatelessWidget {
         headline(l10n.gamesChChoreFor(name)),
       ],
       ChanceView.qahvechi => [headline(l10n.gamesChServes(name))],
-      ChanceView.dice => [
-        headline(l10n.gamesChDiceFor(name)),
-        if (view.face != null)
-          Text(
-            digits(view.face!),
-            key: const Key('ch-face'),
-            textAlign: TextAlign.center,
-            style: AppTypography.displayLg.copyWith(fontSize: 72),
-          ),
-        Text(
-          switch (view.face) {
-            5 => l10n.gamesChChoose,
-            6 => l10n.gamesChEveryone,
-            _ when view.sips == null => '',
-            _ when picked != null && picked.softDrinks => l10n.gamesChSipsYoung(
-              view.sips!,
-            ),
-            _ => l10n.gamesChSips(view.sips!),
-          },
-          key: const Key('ch-sips'),
-          textAlign: TextAlign.center,
-          style: AppTypography.titleMd,
-        ),
-        // Faces 5 and 6 can reach anybody, so the room is told once for all.
-        if ((view.face == 5 || view.face == 6) &&
-            room.players.any((p) => !p.left && p.softDrinks))
-          Text(
-            l10n.gamesChYoungNote,
-            key: const Key('ch-young-note'),
-            textAlign: TextAlign.center,
-            style: AppTypography.bodyMd,
-          ),
-      ],
+      ChanceView.dice => const [],
       ChanceView.wheel => [headline(l10n.gamesChWheelFor(name))],
       _ => [headline(name)],
     };
 
+    if (view.mode == ChanceView.dice) {
+      return _diceResult(context, view, picked, name, next);
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -220,6 +234,84 @@ class ChanceScreen extends StatelessWidget {
     );
   }
 
+  /// The dice mode of a shown pick: the table with the result pill, and a
+  /// plain link to the next player. The face and the sips are the server's.
+  Widget _diceResult(
+    BuildContext context,
+    ChanceView view,
+    RoomPlayer? picked,
+    String name,
+    RoomPlayer? next,
+  ) {
+    final l10n = AppLocalizations.of(context);
+    final tone = GamePalette.at(context, GameIds.chance);
+    final face = view.face;
+    final sips = switch (face) {
+      5 => l10n.gamesChChoose,
+      6 => l10n.gamesChEveryone,
+      _ when view.sips == null => '',
+      _ when picked != null && picked.softDrinks => l10n.gamesChSipsYoung(
+        view.sips!,
+      ),
+      _ => l10n.gamesChSips(view.sips!),
+    };
+    final headline = [
+      if (face != null) l10n.gamesChDiceCame(digits(face)),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        DiceTable(
+          faces: face == null ? (4, 2) : (face, face % 6 + 1),
+          pill: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                [...headline, name].where((s) => s.isNotEmpty).join(': '),
+                key: const Key('ch-result'),
+                textAlign: TextAlign.center,
+              ),
+              if (sips.isNotEmpty)
+                Text(
+                  sips,
+                  key: const Key('ch-sips'),
+                  textAlign: TextAlign.center,
+                  style: AppTypography.bodyMd,
+                ),
+            ],
+          ),
+        ),
+        // Faces 5 and 6 can reach anybody, so the room is told once for all.
+        if ((face == 5 || face == 6) &&
+            room.players.any((p) => !p.left && p.softDrinks))
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Text(
+              l10n.gamesChYoungNote,
+              key: const Key('ch-young-note'),
+              textAlign: TextAlign.center,
+              style: AppTypography.bodyMd,
+            ),
+          ),
+        if (next != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: TextButton(
+              key: const Key('ch-next'),
+              style: TextButton.styleFrom(
+                minimumSize: const Size(0, 52),
+                foregroundColor: tone.ink,
+                textStyle: AppTypography.titleMd,
+              ),
+              onPressed: () =>
+                  sendAction(context, controller, next.id, 'next'),
+              child: Text(l10n.gamesChDiceNext),
+            ),
+          ),
+      ],
+    );
+  }
+
   Widget _finish(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final me = firstMine(room, (_) => true);
@@ -256,8 +348,13 @@ class RollReveal extends StatefulWidget {
     required this.idle,
     required this.result,
     this.duration = const Duration(milliseconds: 1500),
+    this.spinBuilder,
     super.key,
   });
+
+  /// What shows while rolling, from the step and its candidate; null: the
+  /// plain panel with the candidate.
+  final Widget Function(int index, String candidate)? spinBuilder;
 
   final String phase;
   final List<String> candidates;
@@ -310,6 +407,8 @@ class _RollRevealState extends State<RollReveal>
         if (_c.value >= 1 || widget.candidates.isEmpty) return widget.result;
         // Twelve steps through the list, in order.
         final i = (_c.value * 12).floor() % widget.candidates.length;
+        final spin = widget.spinBuilder;
+        if (spin != null) return spin(i, widget.candidates[i]);
         return BigPanel(
           child: Column(
             children: [
@@ -341,7 +440,7 @@ class _Weights extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final scheme = Theme.of(context).colorScheme;
+    final tone = GamePalette.at(context, GameIds.chance);
     final tokens = Theme.of(context).extension<AppTokens>()!;
     final weights = view.weights.isNotEmpty
         ? view.weights
@@ -368,9 +467,7 @@ class _Weights extends StatelessWidget {
                     room.player(w.playerId)?.name ?? '',
                     overflow: TextOverflow.ellipsis,
                     style: w.playerId == view.pickedId
-                        ? AppTypography.labelLg.copyWith(
-                            color: scheme.primary,
-                          )
+                        ? AppTypography.labelLg.copyWith(color: tone.second)
                         : AppTypography.bodyMd,
                   ),
                 ),
@@ -380,6 +477,8 @@ class _Weights extends StatelessWidget {
                     padding: EdgeInsets.symmetric(horizontal: tokens.spaceSm),
                     child: LinearProgressIndicator(
                       value: total == 0 ? 0 : w.weight / total,
+                      color: tone.accent,
+                      backgroundColor: tone.accentSoft,
                       minHeight: 8,
                       borderRadius: BorderRadius.circular(4),
                     ),

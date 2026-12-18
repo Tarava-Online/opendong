@@ -919,7 +919,7 @@
   "gamesModeChoreHint": "A chore and a person; the less often picked, the likelier",
   "gamesModeQahvechi": "Host of the round",
   "gamesModeQahvechiHint": "Picks who serves this round; the others rate it",
-  "gamesModeDice": "Dice",
+  "gamesModeDice": "Qahvechi",
   "gamesModeDiceHint": "The dice are rolled for the next player",
   "gamesModeWheel": "Wheel",
   "gamesModeWheelHint": "One completely fair pick",
@@ -1196,5 +1196,14 @@
   "profileAdultWithdraw": "Withdraw",
   "profileAdultConfirmAction": "Confirm age",
   "profileAdultWithdrawTitle": "Withdraw the age confirmation",
-  "profileAdultWithdrawBody": "After you withdraw it, 18+ content stays closed for your account until you confirm your age again."
+  "profileAdultWithdrawBody": "After you withdraw it, 18+ content stays closed for your account until you confirm your age again.",
+  "gamesTdHold": "Hold the time",
+  "gamesTdHoldHint": "Once per turn · it resumes by itself after 5 minutes",
+  "gamesTdHeld": "Time is on hold",
+  "gamesTdResume": "Resume",
+  "gamesTdPassMinus": "Pass (−1)",
+  "gamesErrorHoldUsed": "The time was already held once in this turn",
+  "gamesChDiceRoll": "Roll",
+  "gamesChDiceNext": "Next player",
+  "gamesChDiceCame": "{n} came up"
 }

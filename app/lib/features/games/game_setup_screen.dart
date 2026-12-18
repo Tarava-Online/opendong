@@ -330,6 +330,7 @@ class _GameSetupScreenState extends ConsumerState<GameSetupScreen> {
   }) {
     final scheme = Theme.of(context).colorScheme;
     final tokens = Theme.of(context).extension<AppTokens>()!;
+    final tone = GamePalette.at(context, GamePalette.results);
     return Container(
       key: key,
       margin: EdgeInsets.only(bottom: tokens.spaceMd),
@@ -348,10 +349,10 @@ class _GameSetupScreenState extends ConsumerState<GameSetupScreen> {
                 width: 44,
                 height: 44,
                 decoration: BoxDecoration(
-                  color: tint ?? GameColors.mint,
+                  color: tint ?? tone.accentSoft,
                   borderRadius: BorderRadius.circular(14),
                 ),
-                child: Icon(icon, color: GameColors.emerald),
+                child: Icon(icon, color: tone.onAccentSoft),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -381,6 +382,7 @@ class _GameSetupScreenState extends ConsumerState<GameSetupScreen> {
   Widget _hero(BuildContext context, String tile) {
     final l10n = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
+    final tone = GamePalette.at(context, GamePalette.results);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -391,13 +393,13 @@ class _GameSetupScreenState extends ConsumerState<GameSetupScreen> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
               decoration: BoxDecoration(
-                color: GameColors.mint,
+                color: tone.accentSoft,
                 borderRadius: BorderRadius.circular(16),
               ),
               child: Text(
                 levelName(l10n, _level),
                 style: AppTypography.labelLg.copyWith(
-                  color: GameColors.emerald,
+                  color: tone.onAccentSoft,
                 ),
               ),
             ),
@@ -442,6 +444,7 @@ class _GameSetupScreenState extends ConsumerState<GameSetupScreen> {
   Widget _playersCard(BuildContext context, List<Person> people) {
     final l10n = AppLocalizations.of(context);
     final selected = _playerCount(people);
+    final tone = GamePalette.at(context, GamePalette.results);
     return _card(
       context,
       key: const Key('setup-players'),
@@ -450,13 +453,13 @@ class _GameSetupScreenState extends ConsumerState<GameSetupScreen> {
       trailing: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         decoration: BoxDecoration(
-          color: GameColors.mint,
+          color: tone.accentSoft,
           borderRadius: BorderRadius.circular(16),
         ),
         child: Text(
           l10n.gamesSetupSelected(selected),
           key: const Key('setup-selected'),
-          style: AppTypography.labelLg.copyWith(color: GameColors.emerald),
+          style: AppTypography.labelLg.copyWith(color: tone.onAccentSoft),
         ),
       ),
       body: Wrap(
@@ -529,7 +532,9 @@ class _GameSetupScreenState extends ConsumerState<GameSetupScreen> {
         alignment: Alignment.center,
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
         decoration: BoxDecoration(
-          color: on ? GameColors.mint : null,
+          color: on
+              ? GamePalette.at(context, GamePalette.results).accentSoft
+              : null,
           borderRadius: BorderRadius.circular(24),
         ),
         child: ok
@@ -874,6 +879,7 @@ class _PersonChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final tone = GamePalette.at(context, GamePalette.results);
     return Semantics(
       button: true,
       selected: selected,
@@ -886,26 +892,24 @@ class _PersonChip extends StatelessWidget {
             constraints: const BoxConstraints(minHeight: 48),
             padding: const EdgeInsets.fromLTRB(14, 4, 6, 4),
             decoration: BoxDecoration(
-              color: selected ? GameColors.mint : scheme.surfaceContainer,
+              color: selected ? tone.accentSoft : scheme.surfaceContainer,
               borderRadius: BorderRadius.circular(28),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (selected)
-                  const Icon(Icons.check, size: 18, color: GameColors.emerald),
+                  Icon(Icons.check, size: 18, color: tone.onAccentSoft),
                 const SizedBox(width: 6),
                 Text(name, style: AppTypography.titleMd),
                 const SizedBox(width: 8),
                 CircleAvatar(
                   radius: 16,
-                  backgroundColor: selected
-                      ? GameColors.emerald
-                      : GameColors.peach,
+                  backgroundColor: selected ? tone.ink : GameColors.peach,
                   child: Text(
                     name.isEmpty ? '' : String.fromCharCode(name.runes.first),
                     style: AppTypography.labelLg.copyWith(
-                      color: selected ? Colors.white : GameColors.brown,
+                      color: selected ? tone.onInk : GameColors.brown,
                     ),
                   ),
                 ),
@@ -918,7 +922,7 @@ class _PersonChip extends StatelessWidget {
   }
 }
 
-/// A single choice in a row of pills: mint when selected.
+/// A single choice in a row of pills: the soft accent when selected.
 class _Pill extends StatelessWidget {
   const _Pill({
     required this.label,
@@ -945,13 +949,19 @@ class _Pill extends StatelessWidget {
           alignment: Alignment.center,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(
-            color: selected ? GameColors.mint : scheme.surfaceContainer,
+            color: selected
+                ? GamePalette.at(context, GamePalette.results).accentSoft
+                : scheme.surfaceContainer,
             borderRadius: BorderRadius.circular(28),
           ),
           child: Text(
             label,
             textAlign: TextAlign.center,
-            style: AppTypography.labelLg,
+            style: AppTypography.labelLg.copyWith(
+              color: selected
+                  ? GamePalette.at(context, GamePalette.results).onAccentSoft
+                  : null,
+            ),
           ),
         ),
       ),
