@@ -63,7 +63,9 @@ group gets 404 `not_found`. Every answer that has a room is a `Room` for the cal
   and joining needs the joiner confirmed (403 `adult_confirmation_required`); a dependent or a guest can
   never be a player of it (403 `level_not_allowed`, also for a guest added later); `start` checks every
   player again, because a confirmation can be withdrawn (403 `adult_confirmation_required`). Withdrawing
-  deletes no room: the room stays, and cannot be started while a player has not confirmed.
+  deletes no room: the room stays, and cannot be started while a player has not confirmed. Any member can
+  read a room of the group, but once an `adult` room has started its `view` is null for a caller who has not
+  confirmed: one who only watches, and a player who has withdrawn.
 - `action_id` is a UUID made by the phone. A repeated one changes nothing and answers the current room.
 - Joining is possible in `lobby`, and in `playing` for `truth_dare` and `chance` only.
 - `PATCH` is for the host, and for the phone that controls the player. Only a dependent can get another
@@ -111,7 +113,8 @@ Error body as everywhere. Codes of this module:
 }
 ```
 
-`status` is `lobby`, `playing` or `finished`. `team` is 0, 1 or null. `view` is null in `lobby`.
+`status` is `lobby`, `playing` or `finished`. `team` is 0, 1 or null. `view` is null in `lobby`, and in a
+started `adult` room for a caller who has not confirmed they are 18+.
 `now` lets the phone correct its clock. `RoomSummary` is `{id, game, level, status, host_id, player_count,
 joined}`. Unknown fields and unknown `view.phase` values must not crash the app.
 

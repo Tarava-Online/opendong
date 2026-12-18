@@ -4,6 +4,7 @@ No 18+ text is in here: the fake game only has the level."""
 
 import asyncio
 import uuid
+from types import SimpleNamespace
 
 import pytest
 from alembic import command
@@ -11,11 +12,15 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db import tenant_session, user_session
+from app.errors import ApiError
+from app.games.service import GameService
 from tests.conftest import AuthApi, DbEnv, admin_query, alembic_config, set_enforcement, wipe
 from tests.games_helpers import (
     World,
+    act,
     adult_engine,
     confirm_adult,
+    get_room,
     join,
     make_world,
     open_room,
@@ -177,6 +182,50 @@ async def test_a_running_adult_room_survives_a_withdrawal(w: World) -> None:
     await withdraw_adult(w.bob)
     got = await w.bob.get(f"{w.base()}/rooms/{room['id']}")
     assert got.status_code == 200 and got.json()["status"] == "playing"
+
+
+async def test_a_running_adult_room_shows_its_game_only_to_a_confirmed_caller(w: World) -> None:
+    for user in (w.alice, w.bob):
+        await confirm_adult(user)
+    room = await open_room(w, w.alice, level="adult")
+    await join(w, w.bob, room)
+    assert (await start(w, w.alice, room)).json()["view"] is not None
+    # Carol is in the group and only watches: the room is there, its cards are not.
+    seen = (await get_room(w, w.carol, room)).json()
+    assert seen["status"] == "playing" and seen["view"] is None
+    await confirm_adult(w.carol)
+    assert (await get_room(w, w.carol, room)).json()["view"] is not None
+    # A player who withdraws sees nothing either, in a read and in the answer of an action.
+    await withdraw_adult(w.bob)
+    assert (await get_room(w, w.bob, room)).json()["view"] is None
+    acted = await act(w, w.bob, room, w.b)
+    assert acted.status_code == 200 and acted.json()["view"] is None
+    assert (await get_room(w, w.alice, room)).json()["view"] is not None
+
+
+async def test_a_running_family_room_is_shown_without_a_confirmation(w: World) -> None:
+    room = await open_room(w, w.alice)
+    await join(w, w.bob, room)
+    await start(w, w.alice, room)
+    assert (await get_room(w, w.carol, room)).json()["view"] is not None
+
+
+async def test_start_refuses_a_player_the_roster_does_not_know() -> None:
+    """``_settle`` takes such a player out first; the check of ``start`` holds without it."""
+    me, gone = uuid.uuid4(), uuid.uuid4()
+    person = SimpleNamespace(id=me, is_member=True, user_id=uuid.uuid4())
+    room = SimpleNamespace(
+        level="adult",
+        status="lobby",
+        host_id=me,
+        players=[{"id": str(me), "left": False}, {"id": str(gone), "left": False}],
+    )
+    roster = SimpleNamespace(me=person, people={me: person})
+    service = GameService(None, {}, lambda game, level: (), None)  # type: ignore[arg-type]
+    with pytest.raises(ApiError) as refused:
+        await service._op_start(SimpleNamespace(room=room, roster=roster))  # type: ignore[arg-type]
+    assert (refused.value.status, refused.value.code) == (403, "adult_confirmation_required")
+    assert room.status == "lobby"
 
 
 # ---------------------------------------------------------------- the database, as the app role

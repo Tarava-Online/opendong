@@ -289,6 +289,13 @@ class GameService:
         if len(await self._confirmed(t.s, users)) != len(set(users)):
             raise ApiError(403, "adult_confirmation_required")
 
+    async def _hides(self, s: AsyncSession, member: Membership, room: Room) -> bool:
+        """True when the game of this room must not be shown to the caller: 18+ content is only for
+        a user who has confirmed, also when they only watch or have withdrawn while playing."""
+        if room.level != "adult" or room.status == "lobby":  # nothing to show in a lobby
+            return False
+        return not await self.adult_caller(s, member)
+
     def _engine(self, game: str) -> Engine:
         engine = self.engines.get(game)
         if engine is None:
@@ -312,10 +319,17 @@ class GameService:
         return names
 
     def _present(
-        self, room: Room, engine: Engine, ctx: Ctx, roster: Roster, names: dict[uuid.UUID, str]
+        self,
+        room: Room,
+        engine: Engine,
+        ctx: Ctx,
+        roster: Roster,
+        names: dict[uuid.UUID, str],
+        *,
+        hide: bool,
     ) -> dict[str, Any]:
         """The ``Room`` of the contract for the caller's phone. A player who is not in the group
-        any more shows as left."""
+        any more shows as left. ``hide`` (see ``_hides``) leaves the view out."""
         roster = with_guests(roster, room)
         mine = controlled(roster)
         scores = engine.scores(room.state) if room.status != "lobby" else {}
@@ -350,7 +364,8 @@ class GameService:
         view = None
         deadline = None
         if room.status != "lobby":
-            view = engine.view(room.state, frozenset(str(i) for i in my_ids), ctx)
+            if not hide:
+                view = engine.view(room.state, frozenset(str(i) for i in my_ids), ctx)
             if room.status == "playing":
                 deadline = engine.deadline(room.state)
         return {
@@ -495,7 +510,8 @@ class GameService:
             await self._save(s, t.room, loaded, t.deleted, touched)
             if failure is None and not t.deleted:
                 names = await self._names(s, roster)
-                response = self._present(t.room, engine, ctx, roster, names)
+                hide = await self._hides(s, member, t.room)
+                response = self._present(t.room, engine, ctx, roster, names, hide=hide)
         await self._publish(touched)
         if isinstance(failure, GameError):
             raise game_error(failure)
@@ -592,7 +608,8 @@ class GameService:
             ctx = self._ctx(room)
             if room.status != "playing" or engine.tick(room.state, ctx) == room.state:
                 names = await self._names(s, roster)
-                return self._present(room, engine, ctx, roster, names)
+                hide = await self._hides(s, member, room)
+                return self._present(room, engine, ctx, roster, names, hide=hide)
         return await self._changed(member, room_id, _noop)
 
     async def get_room(
@@ -679,7 +696,8 @@ class GameService:
                 await store.insert(s, room)
                 touched.append((room.id, room.rev))
                 names = await self._names(s, roster)
-                response = self._present(room, engine, self._ctx(room), roster, names)
+                # A new room is a lobby: it has no view to hide.
+                response = self._present(room, engine, self._ctx(room), roster, names, hide=False)
         except DBAPIError as exc:
             # The insert policy refused the row: the right to open a room ended meanwhile.
             if getattr(exc.orig, "sqlstate", None) == _INSUFFICIENT_PRIVILEGE:
