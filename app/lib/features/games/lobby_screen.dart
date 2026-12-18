@@ -10,6 +10,7 @@ import '../../l10n/gen/app_localizations.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
 import '../groups/group_widgets.dart';
+import 'adult_confirm_sheet.dart';
 import 'game_style.dart';
 import 'game_widgets.dart';
 import 'games_text.dart';
@@ -38,12 +39,31 @@ class _LobbyViewState extends ConsumerState<LobbyView> {
 
   Room get _room => widget.room;
 
+  /// An adult room takes only members who have their own account: no guests
+  /// and no dependents.
+  bool get _adultRoom => _room.level == Levels.adult;
+
   void _report(GamesException? error) {
     if (error == null || !mounted) return;
     final l10n = AppLocalizations.of(context);
+    final text =
+        error.code == GamesErrors.levelNotAllowed && _adultRoom
+        ? l10n.gamesErrorAdultLobby
+        : gamesErrorText(l10n, error);
     ScaffoldMessenger.of(
       context,
-    ).showSnackBar(SnackBar(content: Text(gamesErrorText(l10n, error))));
+    ).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  /// Runs [call]; when the account has not confirmed its age the sheet comes
+  /// once and the call is made once more. A cancelled sheet does nothing.
+  Future<void> _withAgeCheck(Future<GamesException?> Function() call) async {
+    var error = await call();
+    if (error?.code == GamesErrors.adultConfirmationRequired && mounted) {
+      if (!await confirmAdultAge(context) || !mounted) return;
+      error = await call();
+    }
+    _report(error);
   }
 
   Future<void> _join(List<Person> joinable) async {
@@ -52,7 +72,7 @@ class _LobbyViewState extends ConsumerState<LobbyView> {
         if (!_skip.contains(p.id)) p.id,
     ];
     if (ids.isEmpty) return;
-    _report(await widget.controller.join(ids));
+    await _withAgeCheck(() => widget.controller.join(ids));
   }
 
   Future<void> _patch(String playerId, Map<String, Object?> changes) async {
@@ -90,7 +110,7 @@ class _LobbyViewState extends ConsumerState<LobbyView> {
     final inRoom = {for (final p in _room.mine) p.id};
     final joinable = [
       for (final p in people)
-        if (!inRoom.contains(p.id)) p,
+        if (!inRoom.contains(p.id) && (!_adultRoom || p.isMe)) p,
     ];
     final host = _room.player(_room.hostId);
     final busy = widget.controller.state.busy > 0;
@@ -140,7 +160,7 @@ class _LobbyViewState extends ConsumerState<LobbyView> {
                 _report(await widget.controller.removePlayer(player.id)),
           ),
         // A guest comes with a member who plays here.
-        if (_room.mine.any((p) => !p.dependent && !p.left))
+        if (!_adultRoom && _room.mine.any((p) => !p.dependent && !p.left))
           OutlinedButton.icon(
             key: const Key('lobby-guest'),
             onPressed: busy ? null : _addGuest,
@@ -152,9 +172,9 @@ class _LobbyViewState extends ConsumerState<LobbyView> {
           BigButton(
             key: const Key('lobby-start'),
             label: l10n.gamesStart,
-            onPressed: busy ? null : () async {
-              _report(await widget.controller.startGame());
-            },
+            onPressed: busy
+                ? null
+                : () => _withAgeCheck(widget.controller.startGame),
           )
         else
           Text(

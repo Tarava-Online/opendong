@@ -11,6 +11,7 @@ import '../../l10n/gen/app_localizations.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
+import '../games/adult_confirm_sheet.dart';
 import '../games/games_text.dart';
 import '../groups/group_services.dart';
 import 'fal_author.dart';
@@ -44,7 +45,9 @@ class _IrajFalScreenState extends ConsumerState<IrajFalScreen> {
     _load();
   }
 
-  Future<void> _load() async {
+  /// [asked]: the age sheet was already shown for this load, so a second
+  /// `adult_confirmation_required` is an error, not another question.
+  Future<void> _load({bool asked = false}) async {
     final groupId = ref.read(currentGroupProvider)?.id;
     if (groupId == null) return;
     final mine = ++_request;
@@ -61,6 +64,14 @@ class _IrajFalScreenState extends ConsumerState<IrajFalScreen> {
       });
     } on GamesException catch (e) {
       if (!mounted || mine != _request) return;
+      if (e.code == GamesErrors.adultConfirmationRequired && !asked) {
+        // Ask once, then fetch once more; a cancelled sheet leaves the error.
+        if (await confirmAdultAge(context)) {
+          if (mounted && mine == _request) return _load(asked: true);
+          return;
+        }
+        if (!mounted || mine != _request) return;
+      }
       setState(() {
         _poem = null;
         _error = e;
@@ -71,6 +82,7 @@ class _IrajFalScreenState extends ConsumerState<IrajFalScreen> {
 
   String _errorText(AppLocalizations l10n, GamesException e) => switch (e.code) {
     GamesErrors.levelNotAllowed => l10n.falIrajAdultsOnly,
+    GamesErrors.adultConfirmationRequired => l10n.gamesErrorAdultConfirmation,
     GamesErrors.falUnavailable => l10n.falIrajSoon,
     _ => gamesErrorText(l10n, e),
   };
@@ -150,7 +162,7 @@ class _IrajFalScreenState extends ConsumerState<IrajFalScreen> {
                   Center(
                     child: TextButton(
                       key: const Key('iraj-retry'),
-                      onPressed: _load,
+                      onPressed: () => _load(),
                       child: Text(l10n.retryButton),
                     ),
                   ),

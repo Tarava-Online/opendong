@@ -113,12 +113,16 @@ class FalHarness {
     this.bundled = false,
     this.pendingAccess,
     FakeGamesRepository? gamesRepo,
+    this.auth,
   }) : poems = poems ?? samplePoems(),
        kv = kv ?? MemoryKeyValueStore(),
        gamesRepo = gamesRepo ?? FakeGamesRepository();
 
   /// The games server: its catalog says what `fal_iraj` is.
   final FakeGamesRepository gamesRepo;
+
+  /// The signed-in account; a plain signed-in one by default.
+  final AuthController Function()? auth;
 
   final List<FalPoem> poems;
   final SecureKeyValueStore kv;
@@ -190,7 +194,7 @@ class FalHarness {
     currentGroupProvider.overrideWithValue(Group.fromJson(groupJson())),
     // The selector reads the games catalog (`fal_iraj`): by default a server
     // that does not say, so the adult fal is "coming soon".
-    authControllerProvider.overrideWith(SignedInAuthController.new),
+    authControllerProvider.overrideWith(auth ?? SignedInAuthController.new),
     gamesRepositoryProvider.overrideWithValue(gamesRepo),
     groupsApiProvider.overrideWithValue(GroupsApi(fakeDio(adapter))),
     billingClientProvider.overrideWithValue(billing.client),

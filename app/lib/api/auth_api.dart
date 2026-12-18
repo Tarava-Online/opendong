@@ -147,6 +147,17 @@ class AuthApi {
     await _send('DELETE', '/v1/me/avatar');
   }
 
+  /// The account says it is of age. The answer is not read: the profile is
+  /// fetched again.
+  Future<void> confirmAdult() async {
+    await _send('POST', '/v1/me/adult-confirmation', data: {'confirm': true});
+  }
+
+  /// Takes the age confirmation back.
+  Future<void> withdrawAdult() async {
+    await _send('DELETE', '/v1/me/adult-confirmation');
+  }
+
   /// The server revokes every other session on success.
   Future<void> changePassword({
     required String currentPassword,

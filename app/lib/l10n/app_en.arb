@@ -1176,5 +1176,18 @@
   "gamesAwardMostHonest": "Most honest: {name}",
   "gamesAwardMostPasses": "Most passes: {name}",
   "gamesAwardBestActor": "Best actor: {name}",
-  "gamesAwardMostUnique": "Most unique answers: {name}"
+  "gamesAwardMostUnique": "Most unique answers: {name}",
+  "adultConfirmTitle": "Confirm your age",
+  "adultConfirmBody": "18+ content is for adults only. By confirming you say you are over 18. The confirmation belongs to your account and you can take it back from the settings whenever you like.",
+  "adultConfirmCheck": "I am over 18",
+  "adultConfirmButton": "Confirm",
+  "gamesErrorAdultConfirmation": "Confirm your age first to use this",
+  "gamesErrorAdultLobby": "In an 18+ game only adults play who have their own account and have confirmed their age",
+  "profileAdultRow": "18+ content",
+  "profileAdultConfirmed": "Confirmed",
+  "profileAdultNotConfirmed": "Not confirmed",
+  "profileAdultWithdraw": "Withdraw",
+  "profileAdultConfirmAction": "Confirm age",
+  "profileAdultWithdrawTitle": "Withdraw the age confirmation",
+  "profileAdultWithdrawBody": "After you withdraw it, 18+ content stays closed for your account until you confirm your age again."
 }

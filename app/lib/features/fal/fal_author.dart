@@ -9,6 +9,7 @@ import '../../l10n/gen/app_localizations.dart';
 import '../../router/app_router.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
+import '../games/adult_confirm_sheet.dart';
 import '../profile/profile_widgets.dart';
 import 'fal_frame.dart';
 
@@ -25,24 +26,32 @@ final irajStateProvider = Provider.autoDispose<FalIrajState>((ref) {
 
 /// What a tap on the adult fal does for each state of the catalog: it opens
 /// the screen, or tells why it cannot. [replace] swaps the screen below
-/// instead of stacking one.
-void openIrajFal(
+/// instead of stacking one. `confirm` asks for the age first and opens the
+/// screen only once it is confirmed; a cancelled sheet does nothing.
+Future<void> openIrajFal(
   BuildContext context,
   FalIrajState state, {
   bool replace = false,
-}) {
+}) async {
   final l10n = AppLocalizations.of(context);
   switch (state) {
+    case FalIrajState.confirm:
+      if (!await confirmAdultAge(context) || !context.mounted) return;
+      _pushIraj(context, replace: replace);
     case FalIrajState.open:
-      if (replace) {
-        context.pushReplacement(AppRoutes.groupFalIraj);
-      } else {
-        context.push(AppRoutes.groupFalIraj);
-      }
+      _pushIraj(context, replace: replace);
     case FalIrajState.locked:
       showMessage(context, l10n.falIrajAdultsOnly);
     case FalIrajState.unavailable:
       showMessage(context, l10n.falIrajSoon);
+  }
+}
+
+void _pushIraj(BuildContext context, {required bool replace}) {
+  if (replace) {
+    context.pushReplacement(AppRoutes.groupFalIraj);
+  } else {
+    context.push(AppRoutes.groupFalIraj);
   }
 }
 

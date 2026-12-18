@@ -147,8 +147,17 @@ class FakeGamesRepository implements GamesRepository {
     return answer;
   }
 
+  /// How often the catalog was asked for.
+  int homeCalls = 0;
+
+  /// Consumed one per call of `start`; null lets the call succeed.
+  final List<GamesException?> startFailures = [];
+
   @override
-  Future<GamesHome> home(String groupId) async => homeAnswer;
+  Future<GamesHome> home(String groupId) async {
+    homeCalls++;
+    return homeAnswer;
+  }
 
   @override
   Future<List<RoomSummary>> rooms(String groupId) async => roomList;
@@ -156,11 +165,22 @@ class FakeGamesRepository implements GamesRepository {
   /// What `irajFal` answers (the next entry is used first, then the last
   /// one again); a [GamesException] entry is thrown.
   final List<Object> irajAnswers = [];
+
+  /// When set and true, `irajFal` fails with `adult_confirmation_required`
+  /// before it looks at [irajAnswers].
+  bool Function()? irajGate;
   int irajCalls = 0;
 
   @override
   Future<IrajPoem> irajFal(String groupId) async {
     irajCalls++;
+    final gate = irajGate;
+    if (gate != null && gate()) {
+      throw const GamesException(
+        GamesErrors.adultConfirmationRequired,
+        statusCode: 403,
+      );
+    }
     if (irajAnswers.isEmpty) {
       throw const GamesException(GamesErrors.falUnavailable);
     }
@@ -231,6 +251,10 @@ class FakeGamesRepository implements GamesRepository {
   @override
   Future<Room> start(String groupId, String roomId) async {
     calls.add('start');
+    if (startFailures.isNotEmpty) {
+      final failure = startFailures.removeAt(0);
+      if (failure != null) throw failure;
+    }
     return answer;
   }
 

@@ -8,6 +8,7 @@ import '../../l10n/gen/app_localizations.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
 import '../groups/group_widgets.dart';
+import 'adult_confirm_sheet.dart';
 import 'game_style.dart';
 import 'games_text.dart';
 import 'lobby_screen.dart' show GuestDialog;
@@ -79,12 +80,17 @@ class GameSetupScreen extends ConsumerStatefulWidget {
     required this.info,
     required this.groupId,
     this.homeRules = const {},
+    this.adultConfirmed = true,
     this.mode,
     super.key,
   });
 
   final GameInfo info;
   final String groupId;
+
+  /// Whether the account has confirmed its age; when not, picking the adult
+  /// level asks for it first.
+  final bool adultConfirmed;
 
   /// `level_rules` of the top of the home answer.
   final Map<String, List<String>> homeRules;
@@ -98,6 +104,7 @@ class GameSetupScreen extends ConsumerStatefulWidget {
 
 class _GameSetupScreenState extends ConsumerState<GameSetupScreen> {
   late String _level;
+  late bool _adultOk = widget.adultConfirmed;
   int _rounds = 2;
   int _seconds = 60;
   String _balance = 'random';
@@ -201,6 +208,16 @@ class _GameSetupScreenState extends ConsumerState<GameSetupScreen> {
         guests: [..._guests],
       ),
     );
+  }
+
+  /// The adult level of an account that has not confirmed its age asks first;
+  /// a cancelled sheet leaves the level as it was.
+  Future<void> _pickLevel(String level) async {
+    if (level == Levels.adult && !_adultOk) {
+      if (!await confirmAdultAge(context) || !mounted) return;
+      _adultOk = true;
+    }
+    setState(() => _level = level);
   }
 
   Future<void> _addGuest() async {
@@ -506,7 +523,7 @@ class _GameSetupScreenState extends ConsumerState<GameSetupScreen> {
     return InkWell(
       key: Key('opt-level-$level'),
       borderRadius: BorderRadius.circular(24),
-      onTap: ok ? () => setState(() => _level = level) : null,
+      onTap: ok ? () => _pickLevel(level) : null,
       child: Container(
         constraints: const BoxConstraints(minHeight: 52),
         alignment: Alignment.center,

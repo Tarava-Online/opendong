@@ -1318,5 +1318,18 @@
   "gamesAwardBestActor": "بهترین بازیگر: {name}",
   "@gamesAwardBestActor": {"placeholders": {"name": {"type": "String"}}},
   "gamesAwardMostUnique": "بیشترین جواب یکتا: {name}",
-  "@gamesAwardMostUnique": {"placeholders": {"name": {"type": "String"}}}
+  "@gamesAwardMostUnique": {"placeholders": {"name": {"type": "String"}}},
+  "adultConfirmTitle": "تأیید سن",
+  "adultConfirmBody": "محتوای +۱۸ فقط برای بزرگسالان است. با تأیید، می‌گویی که بالای ۱۸ سال داری. این تأیید برای حساب توست و هر وقت بخواهی از تنظیمات پس گرفته می‌شود.",
+  "adultConfirmCheck": "بالای ۱۸ سال دارم",
+  "adultConfirmButton": "تأیید",
+  "gamesErrorAdultConfirmation": "برای این بخش باید اول سنت را تأیید کنی",
+  "gamesErrorAdultLobby": "در بازی +۱۸ فقط بزرگسالانی بازی می‌کنند که خودشان حساب دارند و سنشان را تأیید کرده‌اند",
+  "profileAdultRow": "محتوای +۱۸",
+  "profileAdultConfirmed": "تأیید شده",
+  "profileAdultNotConfirmed": "تأیید نشده",
+  "profileAdultWithdraw": "پس گرفتن",
+  "profileAdultConfirmAction": "تأیید سن",
+  "profileAdultWithdrawTitle": "پس گرفتن تأیید سن",
+  "profileAdultWithdrawBody": "بعد از پس گرفتن، محتوای +۱۸ برای حساب تو بسته می‌شود تا دوباره سنت را تأیید کنی."
 }

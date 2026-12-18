@@ -61,6 +61,7 @@ class Me {
     required this.paymentCard,
     required this.iban,
     required this.createdAt,
+    this.adultConfirmed = false,
   });
 
   factory Me.fromJson(Map<String, Object?> json) => Me(
@@ -73,6 +74,7 @@ class Me {
     paymentCard: json['payment_card'] as String?,
     iban: json['iban'] as String?,
     createdAt: DateTime.parse(json['created_at']! as String),
+    adultConfirmed: json['adult_confirmed'] == true,
   );
 
   final String id;
@@ -91,6 +93,10 @@ class Me {
   final String? iban;
   final DateTime createdAt;
 
+  /// The account said it is of age (`adult_confirmed`); an older server sends
+  /// nothing, which is the same as no.
+  final bool adultConfirmed;
+
   Me withoutAvatar() => Me(
     id: id,
     phone: phone,
@@ -101,6 +107,7 @@ class Me {
     paymentCard: paymentCard,
     iban: iban,
     createdAt: createdAt,
+    adultConfirmed: adultConfirmed,
   );
 }
 

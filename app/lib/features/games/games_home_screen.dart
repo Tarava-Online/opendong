@@ -16,6 +16,7 @@ import '../../theme/app_typography.dart';
 import '../../theme/skin_widgets.dart';
 import '../fal/fal_author.dart';
 import '../profile/profile_widgets.dart';
+import 'adult_confirm_sheet.dart';
 import 'game_setup_screen.dart';
 import 'game_style.dart';
 import 'games_text.dart';
@@ -282,35 +283,56 @@ class GamesHomeScreen extends ConsumerWidget {
           info: info,
           groupId: groupId,
           homeRules: home.levelRules,
+          adultConfirmed: !home.needsAdultConfirmation,
           mode: mode,
         ),
       ),
     );
     if (request == null || !context.mounted) return;
     final repo = ref.read(gamesRepositoryProvider);
-    try {
-      var room = await repo.open(
-        groupId,
-        game: info.game,
-        level: request.level,
-        options: request.options,
-      );
-      ref.invalidate(openRoomsProvider(groupId));
+    // An adult room of an account that has not confirmed its age: the sheet
+    // comes once, then the room is opened once more.
+    var asked = false;
+    while (true) {
       try {
-        // Owner 2026-12-17: the room always opens in the lobby, so other phones can join
-        // before the host starts.
-        room = await _fillRoom(repo, groupId, room, request);
+        var room = await repo.open(
+          groupId,
+          game: info.game,
+          level: request.level,
+          options: request.options,
+        );
+        ref.invalidate(openRoomsProvider(groupId));
+        try {
+          // Owner 2026-12-17: the room always opens in the lobby, so other phones can join
+          // before the host starts.
+          room = await _fillRoom(repo, groupId, room, request);
+        } on GamesException catch (e) {
+          // The room exists: its lobby is where the rest is settled.
+          if (context.mounted) {
+            showMessage(
+              context,
+              e.code == GamesErrors.levelNotAllowed &&
+                      request.level == Levels.adult
+                  ? l10n.gamesErrorAdultLobby
+                  : gamesErrorText(l10n, e),
+            );
+          }
+        }
+        if (context.mounted) _openRoom(context, ref, room.id);
+        return;
       } on GamesException catch (e) {
-        // The room exists: its lobby is where the rest is settled.
-        if (context.mounted) showMessage(context, gamesErrorText(l10n, e));
+        if (!context.mounted) return;
+        if (e.code == GamesErrors.adultConfirmationRequired && !asked) {
+          asked = true;
+          if (await confirmAdultAge(context) && context.mounted) continue;
+          return;
+        }
+        if (e.code == GamesErrors.gamesLocked) {
+          ref.invalidate(gamesHomeProvider(groupId));
+        }
+        showMessage(context, gamesErrorText(l10n, e));
+        return;
       }
-      if (context.mounted) _openRoom(context, ref, room.id);
-    } on GamesException catch (e) {
-      if (!context.mounted) return;
-      if (e.code == GamesErrors.gamesLocked) {
-        ref.invalidate(gamesHomeProvider(groupId));
-      }
-      showMessage(context, gamesErrorText(l10n, e));
     }
   }
 

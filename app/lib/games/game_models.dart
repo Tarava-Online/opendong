@@ -122,10 +122,14 @@ class GamesHome {
     required this.games,
     this.levelRules = const {},
     this.falIraj = FalIrajState.unavailable,
+    this.adultConfirmed,
   });
 
   factory GamesHome.fromJson(Map<String, Object?> json) => GamesHome(
     falIraj: FalIrajState.parse(json['fal_iraj']),
+    adultConfirmed: json['adult_confirmed'] is bool
+        ? json['adult_confirmed']! as bool
+        : null,
     canOpen: _bool(json['can_open']),
     games: [
       for (final item in _list(json['games']))
@@ -142,16 +146,26 @@ class GamesHome {
 
   /// `fal_iraj` of the catalog; a server that does not send it: unavailable.
   final FalIrajState falIraj;
+
+  /// `adult_confirmed`: this account said it is of age. Null from a server
+  /// that does not know the confirmation (then nothing asks for it).
+  final bool? adultConfirmed;
+
+  /// Whether the adult level or fal must ask for the confirmation first.
+  bool get needsAdultConfirmation => adultConfirmed == false;
 }
 
 /// Whether the adult fal (Iraj Mirza) may be opened: the catalog's `fal_iraj`.
+/// `confirm`: allowed, once the account has confirmed its age.
 enum FalIrajState {
   open,
+  confirm,
   locked,
   unavailable;
 
   static FalIrajState parse(Object? raw) => switch (raw) {
     'open' => open,
+    'confirm' => confirm,
     'locked' => locked,
     _ => unavailable,
   };

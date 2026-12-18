@@ -9,6 +9,9 @@ abstract final class GamesErrors {
   static const gamesLocked = 'games_locked';
   static const levelNotAllowed = 'level_not_allowed';
   static const notAllowed = 'not_allowed';
+
+  /// The account has not confirmed its age (403).
+  static const adultConfirmationRequired = 'adult_confirmation_required';
   static const notFound = 'not_found';
   static const wrongPhase = 'wrong_phase';
   static const notEnoughPlayers = 'not_enough_players';
