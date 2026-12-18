@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 
 from app.games.schemas import (
     ActionIn,
+    FalOut,
     GamesOut,
     GuestIn,
     PlayerPatchIn,
@@ -34,6 +35,11 @@ Service = Annotated[GameService, Depends(game_service)]
 @router.get("", operation_id="gamesCatalog", response_model=GamesOut)
 async def catalog(svc: Service, member: Member) -> dict:
     return await svc.catalog(member)
+
+
+@router.get("/fal/iraj", operation_id="gamesFalIraj", response_model=FalOut)
+async def fal_iraj(svc: Service, member: Member) -> dict:
+    return await svc.fal_iraj(member)
 
 
 @router.get("/rooms", operation_id="gamesRooms", response_model=RoomListOut)

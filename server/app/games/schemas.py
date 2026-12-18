@@ -54,8 +54,23 @@ class GameInfoOut(BaseModel):
     max_players: int
 
 
+class FalPoemOut(BaseModel):
+    id: str
+    title: str
+    form: str
+    source_url: str
+    lines: list[str]
+    positions: list[int]
+    summary: str | None
+
+
+class FalOut(BaseModel):
+    poem: FalPoemOut
+
+
 class GamesOut(BaseModel):
     can_open: bool
+    fal_iraj: Literal["open", "locked", "unavailable"]
     games: list[GameInfoOut]
 
 

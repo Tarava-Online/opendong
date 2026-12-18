@@ -132,7 +132,7 @@ async def stored(w: World, sql: str) -> object:
 async def test_the_catalog_lists_the_games(w: World) -> None:
     r = await w.bob.get(w.base())
     assert r.status_code == 200
-    assert r.json() == {"can_open": True, "games": [FAKE]}
+    assert r.json() == {"can_open": True, "fal_iraj": "unavailable", "games": [FAKE]}
 
 
 async def test_the_catalog_shows_locked_and_open_levels_and_the_rules(w: World) -> None:
@@ -1182,7 +1182,7 @@ def _game_operations(spec: dict) -> dict[tuple[str, str], dict]:
 
 def test_the_contract_has_the_game_operations_the_server_serves() -> None:
     contract, served = _game_operations(_contract()), _game_operations(_generated())
-    assert len(served) == 12 and set(contract) == set(served)
+    assert len(served) == 13 and set(contract) == set(served)
     for key, op in served.items():
         assert contract[key]["operationId"] == op["operationId"], key
         assert contract[key].get("x-opendong-status") != "planned", key
@@ -1195,7 +1195,7 @@ def test_the_game_errors_are_in_the_contract() -> None:
     text = " ".join(errors["description"].split())
     codes = (
         "games_locked level_not_allowed not_allowed wrong_phase not_enough_players room_full "
-        "too_many_rooms invalid_action"
+        "too_many_rooms invalid_action fal_unavailable"
     ).split()
     guide = (CONTRACT.parent / "games.md").read_text(encoding="utf-8")
     for code in codes:

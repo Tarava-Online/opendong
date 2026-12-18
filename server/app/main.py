@@ -170,7 +170,12 @@ def create_app(
             games_hub = RoomHub(chat_redis)
             await games_hub.start()
             app.state.games = GameService(
-                app.state.auth, ENGINES, PACKS.items, games_hub, adult=PACKS.has_adult
+                app.state.auth,
+                ENGINES,
+                PACKS.items,
+                games_hub,
+                adult=PACKS.has_adult,
+                fal=PACKS.fal,
             )
             sweeper = asyncio.create_task(
                 deletes.run(

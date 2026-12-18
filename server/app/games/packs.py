@@ -10,6 +10,7 @@ exists (same format, every item of the level ``adult``), its items join the pack
 """
 
 import json
+from dataclasses import dataclass
 from pathlib import Path
 
 from app.games.engine import LEVELS, REPO_LEVELS, PackItem
@@ -19,6 +20,12 @@ GAMES = ("pantomime", "truth_dare", "esm_famil", "chance")
 KINDS = ("truth", "dare")
 MAX_TEXT = 200
 VERSION = 1
+FAL = "fal_iraj"
+FAL_SHORT = 40  # longest id and form of a poem
+FAL_MAX_LINES = 200
+FAL_MAX_LINE = 400
+FAL_MAX_SUMMARY = 2000
+POSITIONS = (-1, 0, 1, 2, 3)  # Ganjoor verse positions: right, left, centred band, paragraph
 
 
 class PackError(Exception):
@@ -81,6 +88,86 @@ def parse_pack(game: str, raw: object, adult: bool = False) -> tuple[PackItem, .
     return items
 
 
+@dataclass(frozen=True)
+class FalPoem:
+    """A poem of the fal: ``lines`` and ``positions`` have the same length."""
+
+    id: str
+    title: str
+    form: str
+    source_url: str
+    lines: tuple[str, ...]
+    positions: tuple[int, ...]
+    summary: str | None
+
+    def to_json(self) -> dict[str, object]:
+        return {
+            "id": self.id,
+            "title": self.title,
+            "form": self.form,
+            "source_url": self.source_url,
+            "lines": list(self.lines),
+            "positions": list(self.positions),
+            "summary": self.summary,
+        }
+
+
+def _text(where: str, raw: dict, key: str, limit: int) -> str:
+    value = raw.get(key)
+    if not isinstance(value, str) or not value.strip() or len(value) > limit:
+        raise PackError(f"{where}: {key} must be text of 1 to {limit} characters")
+    return value
+
+
+def _poem(raw: object, n: int) -> FalPoem:
+    where = f"{FAL} poem {n}"
+    if not isinstance(raw, dict):
+        raise PackError(f"{where}: not an object")
+    poem_id = _text(where, raw, "id", FAL_SHORT)
+    where = f"{FAL} poem {poem_id}"
+    lines, positions = raw.get("lines"), raw.get("positions")
+    if not isinstance(lines, list) or not 1 <= len(lines) <= FAL_MAX_LINES:
+        raise PackError(f"{where}: lines must be a list of 1 to {FAL_MAX_LINES}")
+    if not all(isinstance(x, str) and x.strip() and len(x) <= FAL_MAX_LINE for x in lines):
+        raise PackError(f"{where}: every line must be text of 1 to {FAL_MAX_LINE} characters")
+    if not isinstance(positions, list) or len(positions) != len(lines):
+        raise PackError(f"{where}: positions must have one entry per line")
+    if not all(type(x) is int and x in POSITIONS for x in positions):
+        raise PackError(f"{where}: a position must be one of {', '.join(map(str, POSITIONS))}")
+    summary = raw.get("summary")
+    if summary is not None and (
+        not isinstance(summary, str) or not summary.strip() or len(summary) > FAL_MAX_SUMMARY
+    ):
+        raise PackError(f"{where}: summary must be null or text")
+    return FalPoem(
+        poem_id,
+        _text(where, raw, "title", MAX_TEXT),
+        _text(where, raw, "form", FAL_SHORT),
+        _text(where, raw, "source_url", MAX_TEXT),
+        tuple(lines),
+        tuple(positions),
+        summary,
+    )
+
+
+def parse_fal(raw: object) -> tuple[FalPoem, ...]:
+    """Validate the decoded fal pack ``{"pack": "fal_iraj", "version": 1, "poems": [...]}``."""
+    if not isinstance(raw, dict):
+        raise PackError(f"{FAL}: not an object")
+    if raw.get("pack") != FAL:
+        raise PackError(f"{FAL}: field pack must be {FAL}")
+    version = raw.get("version")
+    if isinstance(version, bool) or version != VERSION:
+        raise PackError(f"{FAL}: version must be {VERSION}")
+    entries = raw.get("poems")
+    if not isinstance(entries, list) or not entries:
+        raise PackError(f"{FAL}: poems must be a non-empty list")
+    poems = tuple(_poem(e, n) for n, e in enumerate(entries))
+    if len({p.id for p in poems}) != len(poems):
+        raise PackError(f"{FAL}: duplicate id")
+    return poems
+
+
 def cut_level(items: tuple[PackItem, ...], level: str) -> tuple[PackItem, ...]:
     """The items of a room: its own level and every one before it (family < friends < ruthless <
     adult)."""
@@ -108,11 +195,13 @@ class Packs:
         self.directory = directory
         self.adult_dir = adult_dir
         self._cache: dict[str, tuple[PackItem, ...]] = {}
+        self._fal: tuple[FalPoem, ...] | None = None
 
     def configure(self, adult_dir: Path | None) -> None:
         """Sets the directory of the adult packs (outside git) and forgets what was read."""
         self.adult_dir = adult_dir
         self._cache.clear()
+        self._fal = None
 
     def _read(self, game: str) -> tuple[PackItem, ...]:
         items = parse_pack(game, _read_json(game, self.directory / f"{game}.json"))
@@ -139,6 +228,25 @@ class Packs:
                 self._cache[game] = self._read(game)
             except PackMissing:
                 self._cache.pop(game, None)
+        self._fal = self._read_fal()
+
+    def _read_fal(self) -> tuple[FalPoem, ...]:
+        """The poems of ``<adult_dir>/fal_iraj.json``; empty without a directory or a file."""
+        if self.adult_dir is None:
+            return ()
+        try:
+            return parse_fal(_read_json(FAL, self.adult_dir / f"{FAL}.json"))
+        except PackMissing:
+            return ()
+
+    def fal(self) -> tuple[FalPoem, ...]:
+        """The poems of the fal (outside git); empty when the pack is not loaded or bad."""
+        if self._fal is None:
+            try:
+                self._fal = self._read_fal()
+            except PackError:
+                return ()
+        return self._fal
 
     def _all(self, game: str) -> tuple[PackItem, ...]:
         if game not in GAMES:

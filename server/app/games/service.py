@@ -33,6 +33,7 @@ from app.db import tenant_session
 from app.errors import ApiError
 from app.games import store
 from app.games.engine import LEVELS, Ctx, Engine, GameError, PackItem, Player
+from app.games.packs import FalPoem
 from app.games.poll import RoomHub
 from app.games.schemas import ActionIn, GuestIn, PlayerPatchIn, RoomCreateIn
 from app.games.store import Room, RoomHead
@@ -238,12 +239,19 @@ class GameService:
         clock: Clock = now_ms,
         rng: random.Random | None = None,
         adult: Callable[[str], bool] | None = None,
+        fal: Callable[[], Sequence[FalPoem]] | None = None,
+        adult_caller: Callable[[Membership], bool] | None = None,
     ) -> None:
         self.auth = auth
         self.engines = engines
         self.items = items
         # Tells whether the adult pack of a game is loaded; without it no game has one.
         self.adult = adult or (lambda game: False)
+        # The poems of the Iraj Mirza fal (18+, outside git); none when the pack is not loaded.
+        self.fal = fal or (lambda: ())
+        # Whether the caller may get 18+ content. Every member has an account and is an adult
+        # (``default_band``); a dependent never calls the server.
+        self.adult_caller = adult_caller or (lambda member: True)
         self.hub = hub
         self.clock = clock
         self.rng = rng or random.SystemRandom()
@@ -484,7 +492,26 @@ class GameService:
                     "max_players": e.max_players,
                 }
             )
-        return {"can_open": allowed, "games": games}
+        if not self.fal():
+            fal = "unavailable"
+        elif not allowed or not self.adult_caller(member):
+            fal = "locked"
+        else:
+            fal = "open"
+        return {"can_open": allowed, "fal_iraj": fal, "games": games}
+
+    async def fal_iraj(self, member: Membership) -> dict[str, Any]:
+        """A random poem of the 18+ fal. Needs the games right and the right to 18+ content."""
+        await self._limit_read(member)
+        async with self._session(member) as s:
+            if not bool((await s.execute(_ALLOWED)).scalar_one()):
+                raise ApiError(403, "games_locked")
+        if not self.adult_caller(member):
+            raise ApiError(403, "level_not_allowed")
+        poems = self.fal()
+        if not poems:
+            raise ApiError(404, "fal_unavailable")
+        return {"poem": self.rng.choice(poems).to_json()}
 
     async def purge_expired(self) -> int:
         """A step of the sweeper: one batch of the expired rooms of all groups. No user."""

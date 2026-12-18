@@ -3635,6 +3635,35 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "404": { $ref: "#/components/responses/GameNotFound" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/groups/{group_id}/games/fal/iraj:
+    get:
+      operationId: gamesFalIraj
+      tags: [games]
+      summary: A random poem of the 18+ Iraj Mirza fal
+      description: |
+        For an active member of the group (404 for anybody else) who has the games right
+        (403 `games_locked`, as opening a room) and may get 18+ content (403
+        `level_not_allowed`, the rule of the level `adult`). 404 `fal_unavailable` when the
+        server has no fal pack (the catalog says `fal_iraj: unavailable`). 300 reads (with the
+        room reads) per minute per account.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: group_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: A poem.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GameFal" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/GameForbidden" }
+        "404":
+          description: "`not_found` (the group, or not a member) or `fal_unavailable`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /v1/groups/{group_id}/games/rooms:
     get:
       operationId: gamesRooms
@@ -4071,9 +4100,10 @@ components:
             ends_in_days: { type: [integer, "null"], description: Days left, rounded up; only for a purchase that is active. }
     GamesCatalog:
       type: object
-      required: [can_open, games]
+      required: [can_open, fal_iraj, games]
       properties:
         can_open: { type: boolean }
+        fal_iraj: { type: string, enum: [open, locked, unavailable], description: "The 18+ Iraj Mirza fal: `unavailable` without a fal pack, `locked` when the caller has no games right or may not get 18+ content, else `open`." }
         games:
           type: array
           items:
@@ -4086,6 +4116,21 @@ components:
               level_rules: { type: object, additionalProperties: { type: array, items: { type: string } }, description: "Rules the app shows before a room of that level starts, by level." }
               min_players: { type: integer }
               max_players: { type: integer }
+    GameFal:
+      type: object
+      required: [poem]
+      properties:
+        poem:
+          type: object
+          required: [id, title, form, source_url, lines, positions, summary]
+          properties:
+            id: { type: string }
+            title: { type: string }
+            form: { type: string }
+            source_url: { type: string }
+            lines: { type: array, items: { type: string } }
+            positions: { type: array, items: { type: integer, enum: [-1, 0, 1, 2, 3] }, description: "Per line: 0 first (right) hemistich, 1 second (left), 2 and 3 centred band lines, -1 paragraph. Same length as `lines`." }
+            summary: { type: [string, "null"] }
     GameRoomOpen:
       type: object
       additionalProperties: false
@@ -4311,8 +4356,8 @@ components:
             Gift codes (ADR-0011): invalid_gift_code, gift_used_up, gift_account_used,
             gift_group_used, gift_active, email_not_verified (plus not_found, rate_limited).
             Game codes (ADR-0016): games_locked, level_not_allowed, not_allowed, wrong_phase,
-            not_enough_players, room_full, too_many_rooms, invalid_action (plus not_found,
-            rate_limited).
+            not_enough_players, room_full, too_many_rooms, invalid_action, fal_unavailable
+            (plus not_found, rate_limited).
             Shared file codes (since 0.6.0): unsupported_file, not_attendee, not_file_editor,
             event_storage_full, group_storage_full, server_storage_full, upload_id_conflict,
             media_not_paid, gift_photos_only, gift_full (plus unsupported_image, too_large, not_editable, limit_reached, not_found,

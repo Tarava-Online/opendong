@@ -32,7 +32,7 @@ group gets 404 `not_found`. Every answer that has a room is a `Room` for the cal
 
 | Operation | Body | Answer |
 | --- | --- | --- |
-| `GET /` | | `{can_open, games: [{game, levels, locked_levels, level_rules, min_players, max_players}]}` |
+| `GET /` | | `{can_open, fal_iraj, games: [{game, levels, locked_levels, level_rules, min_players, max_players}]}` |
 | `GET /rooms` | | `{rooms: [RoomSummary]}`, open rooms, newest first |
 | `POST /rooms` | `{game, level, options}` | 201 `Room`; the caller has joined |
 | `GET /rooms/{room_id}?after_rev=N&wait=S` | | 200 `Room`, or 204 when `rev` is still N after S seconds (0 to 20) |
@@ -81,6 +81,7 @@ Error body as everywhere. Codes of this module:
 | 403 | `level_not_allowed` | level `adult` and the game has no adult pack loaded (or no `adult` level) |
 | 403 | `not_allowed` | not the host, or the phone does not control the player |
 | 404 | `not_found` | no such group, room or player for the caller |
+| 404 | `fal_unavailable` | the fal is asked for and no fal pack is loaded |
 | 409 | `wrong_phase` | the action or the operation does not fit now |
 | 409 | `not_enough_players`, `room_full`, `too_many_rooms` | |
 | 422 | `invalid_action` | unknown type or bad data |
@@ -335,3 +336,28 @@ is `[]` when finished.
 - `wheel`: one fair pick among all players.
 
 There is no deadline. It ends when the host sends `finish`.
+
+## 5. Iraj Mirza fal (18+)
+
+A poem drawn at random, for adults only. The poems are not in the repository: the pack is the file
+`<OPENDONG_GAMES_ADULT_PACK_DIR>/fal_iraj.json`, read and validated at startup like the other packs (a bad
+file stops the start; no directory or no file means the fal is not available):
+
+```json
+{"pack": "fal_iraj", "version": 1, "source": "text", "poems": [
+  {"id": "text", "title": "text", "form": "text", "source_url": "/path/on/the/source",
+   "lines": ["hemistich", "..."], "positions": [0, 1], "summary": "text or null"}]}
+```
+
+Ids are unique; `lines` are non-empty texts (1 to 200 of them, 400 characters at most) and `positions` has one
+entry per line: the Ganjoor verse position, `0` first hemistich (right), `1` second (left), `2` and `3`
+centred band lines, `-1` paragraph.
+
+- **Catalog**: `GET /groups/{group_id}/games` has `fal_iraj`: `unavailable` (no pack loaded), `locked` (the
+  caller has no games right, the right to open a room, or may not get 18+ content) or `open`. The app shows the
+  fal only when it is `open`.
+- `GET /groups/{group_id}/games/fal/iraj` -> 200 `{poem: {id, title, form, source_url, lines, positions,
+  summary}}`, a random poem. Errors: 404 `not_found` (not an active member), 403 `games_locked` (no games
+  right, as opening a room), 403 `level_not_allowed` (the caller may not get 18+ content; the rule of the
+  level `adult`: every member is an adult, so today a member who has the games right always may), 404
+  `fal_unavailable` (no pack loaded), 429 `rate_limited` (reads share the 300 a minute of the rooms).
