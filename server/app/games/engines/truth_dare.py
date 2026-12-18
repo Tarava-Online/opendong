@@ -244,7 +244,8 @@ class TruthDare:
         hold = _hold(s)
         if s["phase"] == "card" and hold["until"] is not None:
             if ctx.now >= hold["until"]:  # the hold ends by itself, the turn is not lost
-                _end_hold(s, ctx.now)
+                # The time left counts from the end of the hold, not from a late tick.
+                _end_hold(s, hold["until"])
         elif dl is not None and ctx.now >= dl:
             if s["phase"] == "vote":
                 _resolve_vote(s, ctx.now)

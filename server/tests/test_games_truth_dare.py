@@ -892,6 +892,19 @@ def test_the_hold_ends_by_itself_and_the_turn_timer_goes_on():
     assert lost["current"] != cur and lost["stats"][cur]["timed_out"] == 1
 
 
+def test_a_late_tick_counts_the_time_left_from_the_end_of_the_hold():
+    state, ctx = to_card(3, kind="dare", turn_seconds=60, cards=30)
+    cur = state["current"]
+    held = go(state, ctx, cur, "hold", now=T0 + 20_000)  # 40 s left, hold until T0 + 320 s
+    out = pure(E.tick, held, at(ctx, T0 + 330_000))  # noticed 10 s late
+    assert out["current"] == cur and E.deadline(out) == T0 + 360_000
+    # Noticed after the resumed time is over as well: the next tick loses the turn.
+    late = pure(E.tick, held, at(ctx, T0 + 400_000))
+    assert E.deadline(late) == T0 + 360_000
+    lost = pure(E.tick, late, at(ctx, T0 + 400_000))
+    assert lost["current"] != cur and lost["stats"][cur]["timed_out"] == 1
+
+
 def test_resume_early_gives_back_the_time_that_was_left():
     state, ctx = to_card(3, kind="dare", turn_seconds=90, cards=30)
     cur = state["current"]
