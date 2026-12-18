@@ -47,6 +47,7 @@ _Harness _harness({String falIraj = 'confirm'}) {
 const _sheet = Key('adult-sheet');
 const _tick = Key('adult-sheet-check');
 const _confirm = Key('adult-sheet-confirm');
+final _sheetFinder = find.byKey(const Key('adult-sheet-surface'));
 
 bool _confirmEnabled(WidgetTester tester) =>
     tester.widget<FilledButton>(find.byKey(_confirm)).onPressed != null;
@@ -71,7 +72,51 @@ Future<void> _pumpIraj(WidgetTester tester, _Harness h) async {
   await _pumpFor(tester);
 }
 
+double _contrast(Color a, Color b) {
+  final la = a.computeLuminance();
+  final lb = b.computeLuminance();
+  return (la > lb ? la + 0.05 : lb + 0.05) / (la > lb ? lb + 0.05 : la + 0.05);
+}
+
 void main() {
+  for (final brightness in Brightness.values) {
+    testWidgets('the sheet is readable and its disabled button visible '
+        '($brightness)', (tester) async {
+      final h = _harness();
+      await pumpFal(
+        tester,
+        h,
+        home: const GamesHomeScreen(),
+        brightness: brightness,
+      );
+      await tester.tap(find.byKey(const Key('game-fal-iraj')));
+      await tester.pumpAndSettle();
+      final surface = tester.widget<Material>(
+        find.byKey(const Key('adult-sheet-surface')),
+      );
+      final background = surface.color!;
+      for (final text in [
+        find.text('تأیید سن'),
+        find.textContaining('محتوای +۱۸ فقط برای بزرگسالان است'),
+        find.text('بالای ۱۸ سال دارم'),
+      ]) {
+        final color = tester.widget<RichText>(
+          find.descendant(of: _sheetFinder, matching: text).first,
+        ).text.style!.color!;
+        expect(_contrast(color, background), greaterThanOrEqualTo(4.5));
+      }
+      // The disabled «تأیید»: its text still reads, its fill differs.
+      expect(_confirmEnabled(tester), isFalse);
+      final style = tester.widget<FilledButton>(find.byKey(_confirm)).style!;
+      final fg = style.foregroundColor!.resolve({WidgetState.disabled})!;
+      final bg = style.backgroundColor!.resolve({WidgetState.disabled})!;
+      final onSheet = Color.alphaBlend(bg, background);
+      expect(_contrast(Color.alphaBlend(fg, onSheet), onSheet),
+          greaterThanOrEqualTo(3));
+      expect(onSheet, isNot(background));
+    });
+  }
+
   group('the Iraj tile in the state «confirm»', () {
     testWidgets('the sheet needs the tick; confirming calls the server, '
         'refreshes the catalog and opens the fal', (tester) async {

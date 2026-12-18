@@ -1142,7 +1142,7 @@
   "gamesHdrDone": "{n} done",
   "gamesHdrLeft": "{n} left",
   "gamesHdrPasses": "Passes: {left} of {total} left",
-  "gamesTdDid": "Did it",
+  "gamesTdDid": "I did it",
   "gamesTdSkipped": "Pass",
   "gamesTdNotDone": "Did not do it",
   "gamesTdGroupVote": "Group vote",

@@ -17,6 +17,7 @@ Future<bool> confirmAdultAge(BuildContext context) async {
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
+    backgroundColor: Theme.of(context).colorScheme.surfaceContainerHigh,
     builder: (_) => const AdultConfirmSheet(),
   );
   return done ?? false;
@@ -61,7 +62,10 @@ class _AdultConfirmSheetState extends ConsumerState<AdultConfirmSheet> {
     final l10n = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     final tokens = Theme.of(context).extension<AppTokens>()!;
-    return SafeArea(
+    return Material(
+      key: const Key('adult-sheet-surface'),
+      color: scheme.surfaceContainerHigh,
+      child: SafeArea(
       child: SingleChildScrollView(
         padding: EdgeInsets.fromLTRB(
           tokens.pageMargin,
@@ -74,16 +78,26 @@ class _AdultConfirmSheetState extends ConsumerState<AdultConfirmSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(l10n.adultConfirmTitle, style: AppTypography.headlineMd),
+            Text(
+              l10n.adultConfirmTitle,
+              key: const Key('adult-sheet-title'),
+              style: AppTypography.headlineMd.copyWith(color: scheme.onSurface),
+            ),
             SizedBox(height: tokens.spaceSm),
-            Text(l10n.adultConfirmBody, style: AppTypography.bodyMd),
+            Text(
+              l10n.adultConfirmBody,
+              style: AppTypography.bodyMd.copyWith(color: scheme.onSurface),
+            ),
             SizedBox(height: tokens.spaceSm),
             CheckboxListTile(
               key: const Key('adult-sheet-check'),
               contentPadding: EdgeInsets.zero,
               controlAffinity: ListTileControlAffinity.leading,
               value: _ticked,
-              title: Text(l10n.adultConfirmCheck),
+              title: Text(
+                l10n.adultConfirmCheck,
+                style: AppTypography.bodyMd.copyWith(color: scheme.onSurface),
+              ),
               onChanged: _busy
                   ? null
                   : (on) => setState(() => _ticked = on ?? false),
@@ -100,6 +114,14 @@ class _AdultConfirmSheetState extends ConsumerState<AdultConfirmSheet> {
             FilledButton(
               key: const Key('adult-sheet-confirm'),
               onPressed: _ticked && !_busy ? _confirm : null,
+              style: FilledButton.styleFrom(
+                disabledBackgroundColor: scheme.onSurface.withValues(
+                  alpha: 0.12,
+                ),
+                disabledForegroundColor: scheme.onSurface.withValues(
+                  alpha: 0.6,
+                ),
+              ),
               child: Text(l10n.adultConfirmButton),
             ),
             TextButton(
@@ -109,6 +131,7 @@ class _AdultConfirmSheetState extends ConsumerState<AdultConfirmSheet> {
             ),
           ],
         ),
+      ),
       ),
     );
   }

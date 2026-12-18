@@ -68,6 +68,7 @@ ThemeData falTheme(ThemeData base) {
     outline: falGold.withValues(alpha: 0.7),
     outlineVariant: falGold.withValues(alpha: 0.35),
     surfaceContainer: falLapisDeep,
+    surfaceContainerLow: falLapisDeep,
   );
   return base.copyWith(
     brightness: Brightness.dark,
@@ -75,8 +76,10 @@ ThemeData falTheme(ThemeData base) {
     scaffoldBackgroundColor: falLapis,
     canvasColor: falLapis,
     appBarTheme: base.appBarTheme.copyWith(
-      backgroundColor: falLapis,
-      foregroundColor: falIvory,
+      backgroundColor: scheme.surface,
+      foregroundColor: scheme.onSurface,
+      iconTheme: IconThemeData(color: scheme.onSurface),
+      titleTextStyle: AppTypography.titleMd.copyWith(color: scheme.onSurface),
       surfaceTintColor: Colors.transparent,
       systemOverlayStyle: SystemUiOverlayStyle.light,
     ),

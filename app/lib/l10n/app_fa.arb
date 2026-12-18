@@ -1271,7 +1271,7 @@
   "@gamesHdrLeft": {"placeholders": {"n": {"type": "int", "format": "decimalPattern"}}},
   "gamesHdrPasses": "رد: {left} از {total} مانده",
   "@gamesHdrPasses": {"placeholders": {"left": {"type": "int", "format": "decimalPattern"}, "total": {"type": "int", "format": "decimalPattern"}}},
-  "gamesTdDid": "انجام داد",
+  "gamesTdDid": "انجام دادم",
   "gamesTdSkipped": "رد کرد",
   "gamesTdNotDone": "انجام نداد",
   "gamesTdGroupVote": "رأی‌گیری گروه",
