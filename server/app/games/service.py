@@ -879,6 +879,9 @@ class GameService:
         if room.level == "adult":
             # A confirmation can be withdrawn after the player joined: every player again.
             people = [t.roster.people.get(uuid.UUID(p["id"])) for p in entries]
+            if any(p is None for p in people):
+                # Not in the group any more: cannot have confirmed for this group.
+                raise ApiError(403, "adult_confirmation_required")
             await self._need_adult_players(t, [p for p in people if p is not None])
         active = [engine_player(p) for p in entries]
         if len(active) < t.engine.min_players:
