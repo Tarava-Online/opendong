@@ -97,6 +97,7 @@ flutter:
   assets:
     - assets/brand/logo.png
     - assets/fal/hafez.json
+    - assets/fal/frame.webp
     - assets/games/tiles/
 
   fonts:

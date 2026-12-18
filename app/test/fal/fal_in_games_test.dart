@@ -66,6 +66,67 @@ void main() {
     expect(find.text('fal-opened'), findsOneWidget);
   });
 
+  testWidgets('the Iraj Mirza tile follows the fal tile, closed and +18', (
+    tester,
+  ) async {
+    await _pumpHome(tester);
+    final tile = find.bySemanticsLabel('فال ایرج میرزا');
+    expect(tile, findsOneWidget);
+    final tiles = tester.widgetList<Widget>(
+      find.descendant(
+        of: find.byKey(const Key('games-grid')),
+        matching: find.byWidgetPredicate(
+          (w) =>
+              w.key == const Key('game-fal') ||
+              w.key == const Key('game-fal-iraj'),
+        ),
+      ),
+    );
+    expect(tiles.map((w) => w.key), [
+      const Key('game-fal'),
+      const Key('game-fal-iraj'),
+    ]);
+    // The picture has the dark sepia filter and the badge is on the tile.
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('game-fal-iraj')),
+        matching: find.byType(ColorFiltered),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('game-fal-iraj')),
+        matching: find.text('+۱۸'),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(tile);
+    await tester.pump();
+    expect(
+      find.text('فال ایرج میرزا به‌زودی، فقط برای بزرگسالان'),
+      findsOneWidget,
+    );
+    expect(find.text('fal-opened'), findsNothing);
+  });
+
+  testWidgets('the badge of the Iraj Mirza tile says the same', (
+    tester,
+  ) async {
+    await _pumpHome(tester);
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(const Key('game-fal-iraj')),
+        matching: find.byKey(const Key('fal-iraj-tile-badge')),
+      ),
+    );
+    await tester.pump();
+    expect(
+      find.text('فال ایرج میرزا به‌زودی، فقط برای بزرگسالان'),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('the Yalda banner of the games has the fal button', (
     tester,
   ) async {

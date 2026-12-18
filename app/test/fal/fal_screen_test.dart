@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:dongino/features/fal/fal_access.dart';
+import 'package:dongino/features/fal/fal_share.dart';
 import 'package:dongino/features/fal/fal_store.dart';
+import 'package:dongino/features/fal/hafez.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -185,24 +187,285 @@ void main() {
   });
 
   group('sharing', () {
-    testWidgets('sends the poem and its meaning as text', (tester) async {
+    testWidgets('sends a picture with the poem and its meaning as the text', (
+      tester,
+    ) async {
       final harness = FalHarness(poems: samplePoems(1));
       await pumpFal(tester, harness);
       await tapDraw(tester);
-      await tester.tap(find.byKey(_share));
+      await tapVisible(tester, find.byKey(_share));
       await tester.pumpAndSettle();
+      expect(harness.shared, isEmpty);
+      expect(harness.sharedImages, hasLength(1));
+      final sent = harness.sharedImages.single;
+      expect(sent.png, FalHarness.fakePng);
+      expect(sent.text, startsWith('فال حافظ، غزل ۱۳\n'));
+      expect(sent.text, contains('مصرع نخست 1 الف\nمصرع دوم 1 الف'));
+      expect(sent.text, contains('برداشت شمارهٔ 1 برای آزمون.'));
+      expect(sent.text, isNot(contains('فال برای')));
+    });
+
+    testWidgets('the picture is a card of the poem, its meaning and a footer', (
+      tester,
+    ) async {
+      final harness = FalHarness(poems: samplePoems(1));
+      await pumpFal(tester, harness);
+      await tapDraw(tester);
+      await tapVisible(tester, find.byKey(_share));
+      await tester.pumpAndSettle();
+      final card = harness.cards.single as FalShareCard;
+      expect(card.heading, 'فال حافظ');
+      expect(card.forLine, isNull);
+      expect(card.meaningTitle, 'تفسیر فال');
+      expect(card.footer, 'دونگینو · فقط برای سرگرمی');
+      expect(card.poem.number, 13);
+      expect(FalShareCard.width, 1080);
+    });
+
+    testWidgets('the card says who the fal is for', (tester) async {
+      final harness = FalHarness(poems: samplePoems(1));
+      await pumpFal(tester, harness);
+      await tapVisible(tester, find.byKey(_for));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('fal-person-p2')));
+      await tester.pumpAndSettle();
+      await tapDraw(tester);
+      await tapVisible(tester, find.byKey(_share));
+      await tester.pumpAndSettle();
+      expect((harness.cards.single as FalShareCard).forLine, 'فال برای رضا');
+    });
+
+    testWidgets('falls back to the text when the picture cannot be made', (
+      tester,
+    ) async {
+      final harness = FalHarness(poems: samplePoems(1))..captureFails = true;
+      await pumpFal(tester, harness);
+      await tapDraw(tester);
+      await tapVisible(tester, find.byKey(_share));
+      await tester.pumpAndSettle();
+      expect(harness.sharedImages, isEmpty);
+      expect(harness.shared, hasLength(1));
+      expect(harness.shared.single, startsWith('فال حافظ، غزل ۱۳\n'));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('falls back to the text when the share sheet refuses the picture', (
+      tester,
+    ) async {
+      final harness = FalHarness(poems: samplePoems(1))..imageShareFails = true;
+      await pumpFal(tester, harness);
+      await tapDraw(tester);
+      await tapVisible(tester, find.byKey(_share));
+      await tester.pumpAndSettle();
+      expect(harness.shared, hasLength(1));
+      expect(harness.shared.single, contains('برداشت شمارهٔ 1 برای آزمون.'));
+    });
+
+    testWidgets('the smaller action sends only the text', (tester) async {
+      final harness = FalHarness(poems: samplePoems(1));
+      await pumpFal(tester, harness);
+      await tapDraw(tester);
+      await tapVisible(tester, find.byKey(const Key('fal-share-text')));
+      await tester.pumpAndSettle();
+      expect(harness.cards, isEmpty);
+      expect(harness.sharedImages, isEmpty);
       expect(harness.shared, hasLength(1));
       final text = harness.shared.single;
       expect(text, startsWith('فال حافظ، غزل ۱۳\n'));
-      expect(text, contains('مصرع نخست 1 الف\nمصرع دوم 1 الف'));
-      expect(text, contains('برداشت شمارهٔ 1 برای آزمون.'));
       expect(text, isNot(contains('فال برای')));
+    });
+
+    testWidgets('the buttons are named', (tester) async {
+      await pumpFal(tester, FalHarness(poems: samplePoems(1)));
+      await tapDraw(tester);
+      expect(find.text('فرستادن فال'), findsOneWidget);
+      expect(find.text('فرستادن متن'), findsOneWidget);
+    });
+  });
+
+  group('the readings', () {
+    testWidgets('three parts under the page, in order', (tester) async {
+      await pumpFal(tester, FalHarness(poems: [richPoem()]));
+      await tapDraw(tester);
+      expect(find.text('تفسیر فال'), findsOneWidget);
+      expect(find.text('معنی غزل'), findsOneWidget);
+      expect(find.byKey(const Key('fal-meaning')), findsOneWidget);
+      expect(find.text('خلاصهٔ معنی غزل برای آزمون.'), findsOneWidget);
+      expect(find.text('یک برداشت ساده'), findsNothing);
+      expect(
+        tester.getTopLeft(find.byKey(const Key('fal-meaning'))).dy,
+        lessThan(tester.getTopLeft(find.byKey(const Key('fal-summary'))).dy),
+      );
+    });
+
+    testWidgets('an AI summary says so and may be wrong', (tester) async {
+      await pumpFal(tester, FalHarness(poems: [richPoem()]));
+      await tapDraw(tester);
+      expect(
+        find.text('از گنجور، نوشتهٔ هوش مصنوعی؛ ممکن است دقیق نباشد'),
+        findsOneWidget,
+      );
+      expect(find.text('از گنجور، نوشتهٔ کاربران گنجور'), findsNothing);
+    });
+
+    testWidgets('a summary by users has its own caption', (tester) async {
+      await pumpFal(
+        tester,
+        FalHarness(poems: [richPoem(summaryByAi: false)]),
+      );
+      await tapDraw(tester);
+      expect(find.text('از گنجور، نوشتهٔ کاربران گنجور'), findsOneWidget);
+      expect(
+        find.text('از گنجور، نوشتهٔ هوش مصنوعی؛ ممکن است دقیق نباشد'),
+        findsNothing,
+      );
+    });
+
+    testWidgets('the link opens the page on Ganjoor in the browser', (
+      tester,
+    ) async {
+      final harness = FalHarness(poems: [richPoem()]);
+      await pumpFal(tester, harness);
+      await tapDraw(tester);
+      expect(find.text('ganjoor.net/hafez/ghazal/sh7'), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const Key('fal-source-link')));
+      await tester.tap(find.byKey(const Key('fal-source-link')));
+      await tester.pumpAndSettle();
+      expect(harness.opened, [Uri.parse('https://ganjoor.net/hafez/ghazal/sh7')]);
+    });
+
+    testWidgets('a poem without the new keys shows only the reading', (
+      tester,
+    ) async {
+      await pumpFal(tester, FalHarness(poems: samplePoems(1)));
+      await tapDraw(tester);
+      expect(find.text('تفسیر فال'), findsOneWidget);
+      expect(find.byKey(const Key('fal-meaning')), findsOneWidget);
+      expect(find.text('معنی غزل'), findsNothing);
+      expect(find.byKey(const Key('fal-summary')), findsNothing);
+      expect(find.byKey(const Key('fal-summary-by')), findsNothing);
+      expect(find.byKey(const Key('fal-source-link')), findsNothing);
+      expect(find.byKey(const Key('fal-couplet-hint')), findsNothing);
+      expect(find.byKey(const Key('fal-verse-0')), findsNothing);
+    });
+
+    testWidgets('a summary without a page has no link', (tester) async {
+      const poem = FalPoem(
+        id: 'p',
+        number: 1,
+        verses: [(first: 'الف', second: 'ب')],
+        meaning: 'برداشت. دوم.',
+        summary: 'خلاصه',
+      );
+      await pumpFal(tester, FalHarness(poems: [poem]));
+      await tapDraw(tester);
+      expect(find.byKey(const Key('fal-summary')), findsOneWidget);
+      expect(find.byKey(const Key('fal-source-link')), findsNothing);
+    });
+
+    testWidgets('tapping a couplet shows and hides its meaning', (
+      tester,
+    ) async {
+      await pumpFal(tester, FalHarness(poems: [richPoem()]));
+      await tapDraw(tester);
+      expect(find.text('روی هر بیت بزن تا معنی‌اش را ببینی'), findsOneWidget);
+      expect(find.text('معنی بیت اول'), findsNothing);
+      await tester.tap(find.byKey(const Key('fal-verse-0')));
+      await tester.pumpAndSettle();
+      expect(find.text('معنی بیت اول'), findsOneWidget);
+      expect(find.text('معنی بیت دوم'), findsNothing);
+      // The AI tag is on the verse whose meaning an AI wrote.
+      expect(find.byKey(const Key('fal-couplet-ai-0')), findsOneWidget);
+      expect(find.text('هوش مصنوعی'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('fal-verse-1')));
+      await tester.pumpAndSettle();
+      expect(find.text('معنی بیت دوم'), findsOneWidget);
+      expect(find.byKey(const Key('fal-couplet-ai-1')), findsNothing);
+      await tester.tap(find.byKey(const Key('fal-verse-0')));
+      await tester.pumpAndSettle();
+      expect(find.text('معنی بیت اول'), findsNothing);
+    });
+
+    testWidgets('a new fal closes the open meanings', (tester) async {
+      await pumpFal(tester, FalHarness(poems: [richPoem()]));
+      await tapDraw(tester);
+      await tester.tap(find.byKey(const Key('fal-verse-0')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(_new));
+      await tapNew(tester);
+      expect(find.text('معنی بیت اول'), findsNothing);
+    });
+
+    testWidgets('the real book has the new parts for its first ghazal', (
+      tester,
+    ) async {
+      final first = realBook().first;
+      await pumpFal(tester, FalHarness(poems: [first]));
+      await tapDraw(tester);
+      expect(find.byKey(const Key('fal-meaning')), findsOneWidget);
+      if (first.summary != null) {
+        expect(find.byKey(const Key('fal-summary')), findsOneWidget);
+      }
+    });
+  });
+
+  group('Iraj Mirza, closed', () {
+    testWidgets('a two-option selector, the second one locked', (tester) async {
+      await pumpFal(tester, FalHarness());
+      expect(find.byKey(const Key('fal-author-hafez')), findsOneWidget);
+      expect(find.text('حافظ'), findsOneWidget);
+      expect(find.text('ایرج میرزا'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('fal-iraj-badge')),
+          matching: find.text('+۱۸'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('fal-iraj-badge')),
+          matching: find.byIcon(Icons.lock_outline),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('tapping it says it is coming and changes nothing', (
+      tester,
+    ) async {
+      await pumpFal(tester, FalHarness());
+      await tester.tap(find.byKey(const Key('fal-author-iraj')));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('فال ایرج میرزا به‌زودی، فقط برای بزرگسالان'),
+        findsOneWidget,
+      );
+      expect(find.byKey(_wish), findsOneWidget);
+      expect(find.byKey(_draw), findsOneWidget);
+    });
+  });
+
+  group('the scene', () {
+    testWidgets('lapis background in light and in dark mode', (tester) async {
+      for (final brightness in Brightness.values) {
+        await pumpFal(tester, FalHarness(), brightness: brightness);
+        final scaffold = tester.widget<Scaffold>(find.byType(Scaffold).first);
+        final context = tester.element(find.byType(Scaffold).first);
+        expect(
+          Theme.of(context).scaffoldBackgroundColor,
+          const Color(0xFF14213D),
+          reason: brightness.name,
+        );
+        expect(scaffold.appBar, isNotNull);
+        await tester.pumpWidget(const SizedBox());
+      }
     });
   });
 
   group('for the group', () {
     Future<void> openSheet(WidgetTester tester) async {
-      await tester.tap(find.byKey(_for));
+      await tapVisible(tester, find.byKey(_for));
       await tester.pumpAndSettle();
     }
 
@@ -228,9 +491,9 @@ void main() {
       await tapDraw(tester);
       // The title stays over the poem.
       expect(find.text('فال برای رضا'), findsOneWidget);
-      await tester.tap(find.byKey(_share));
+      await tapVisible(tester, find.byKey(_share));
       await tester.pumpAndSettle();
-      expect(harness.shared.single.split('\n')[1], 'فال برای رضا');
+      expect(harness.sharedImages.single.text.split('\n')[1], 'فال برای رضا');
     });
 
     testWidgets('the title is not kept anywhere', (tester) async {
@@ -270,7 +533,7 @@ void main() {
     testWidgets('an offline phone says so and opens no sheet', (tester) async {
       final harness = FalHarness()..peopleFail = true;
       await pumpFal(tester, harness);
-      await tester.tap(find.byKey(_for));
+      await tapVisible(tester, find.byKey(_for));
       await tester.pumpAndSettle();
       expect(find.byType(SnackBar), findsOneWidget);
       expect(find.text('فال برای کیست؟'), findsNothing);
@@ -326,49 +589,62 @@ void main() {
   group('layout', () {
     Finder verseText(String text) => find.text(text);
 
-    testWidgets('stacked on a narrow phone (360x640)', (tester) async {
+    testWidgets('the second hemistich is below the first and indented', (
+      tester,
+    ) async {
       await pumpFal(tester, FalHarness(poems: samplePoems(1)));
       await tapDraw(tester);
-      expect(find.byKey(const Key('fal-stacked')), findsOneWidget);
-      expect(find.byKey(const Key('fal-two-columns')), findsNothing);
-      final first = tester.getCenter(verseText('مصرع نخست 1 الف'));
-      final second = tester.getCenter(verseText('مصرع دوم 1 الف'));
+      final first = tester.getTopRight(verseText('مصرع نخست 1 الف'));
+      final second = tester.getTopRight(verseText('مصرع دوم 1 الف'));
       expect(second.dy, greaterThan(first.dy));
-      // Centred on the page.
-      expect(first.dx, closeTo(180, 1));
-      expect(second.dx, closeTo(180, 1));
+      // RTL: the start edge is the right one; the second is moved in from it.
+      expect(second.dx, lessThan(first.dx - 10));
     });
 
-    testWidgets('stacked on a wide phone held upright (412x732)', (
+    testWidgets('the verses are dark ink, semi bold', (tester) async {
+      await pumpFal(tester, FalHarness(poems: samplePoems(1)));
+      await tapDraw(tester);
+      final style = tester.widget<Text>(verseText('مصرع نخست 1 الف')).style!;
+      expect(style.color, const Color(0xFF2B1B0E));
+      expect(style.fontWeight, FontWeight.w600);
+      expect(style.fontFamily, 'Vazirmatn');
+    });
+
+    testWidgets('no overflow with every part open at 360x640, scale 1.3', (
       tester,
     ) async {
+      final poem = FalPoem(
+        id: 'long-rich',
+        number: 99,
+        verses: longPoem().verses.take(6).toList(),
+        meaning: longPoem().meaning,
+        summary: 'خلاصهٔ بلند ' * 40,
+        coupletMeanings: [for (var i = 0; i < 6; i++) 'معنی بیت $i ' * 12],
+        coupletsByAi: List.filled(6, true),
+        sourceUrl: '/hafez/ghazal/sh99',
+      );
       await pumpFal(
         tester,
-        FalHarness(poems: samplePoems(1)),
-        size: const Size(412, 732),
+        FalHarness(poems: [poem]),
+        textScale: 1.3,
       );
       await tapDraw(tester);
-      expect(find.byKey(const Key('fal-stacked')), findsOneWidget);
-      expect(find.byKey(const Key('fal-two-columns')), findsNothing);
+      for (var i = 0; i < 6; i++) {
+        await tester.ensureVisible(find.byKey(Key('fal-verse-$i')));
+        await tester.tap(find.byKey(Key('fal-verse-$i')));
+        await tester.pumpAndSettle();
+      }
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('fal-disclaimer')),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(tester.takeException(), isNull);
     });
 
-    testWidgets('two columns on a landscape page, the first on the right', (
+    testWidgets('both phones at text scale 1.3 draw without overflow', (
       tester,
     ) async {
-      await pumpFal(
-        tester,
-        FalHarness(poems: samplePoems(1)),
-        size: const Size(800, 1000),
-      );
-      await tapDraw(tester);
-      expect(find.byKey(const Key('fal-two-columns')), findsOneWidget);
-      final first = tester.getCenter(verseText('مصرع نخست 1 الف'));
-      final second = tester.getCenter(verseText('مصرع دوم 1 الف'));
-      expect(first.dx, greaterThan(second.dx));
-      expect(first.dy, closeTo(second.dy, 1));
-    });
-
-    testWidgets('text scale 1.3 is stacked on both phones', (tester) async {
       for (final size in const [Size(360, 640), Size(412, 732)]) {
         await pumpFal(
           tester,
@@ -377,7 +653,6 @@ void main() {
           textScale: 1.3,
         );
         await tapDraw(tester);
-        expect(find.byKey(const Key('fal-stacked')), findsOneWidget);
         expect(tester.takeException(), isNull, reason: '$size');
         await tester.pumpWidget(const SizedBox());
       }
@@ -405,19 +680,13 @@ void main() {
       });
     }
 
-    testWidgets('the page takes its colours from the theme', (tester) async {
-      await pumpFal(tester, FalHarness(poems: samplePoems(1)));
+    testWidgets('the page is a framed page that grows with a long poem', (
+      tester,
+    ) async {
+      await pumpFal(tester, FalHarness(poems: [longPoem()]));
       await tapDraw(tester);
-      final scheme = Theme.of(tester.element(find.byKey(_poem))).colorScheme;
-      final box = tester.widget<DecoratedBox>(
-        find
-            .descendant(
-              of: find.byKey(_poem),
-              matching: find.byType(DecoratedBox),
-            )
-            .first,
-      );
-      expect((box.decoration as BoxDecoration).color, scheme.surfaceContainer);
+      final page = tester.getSize(find.byKey(_poem));
+      expect(page.height, greaterThan(page.width * 1.5));
     });
   });
 }

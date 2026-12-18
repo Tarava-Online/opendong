@@ -188,6 +188,17 @@ class GamesHomeScreen extends ConsumerWidget {
         tile: GameTiles.fal,
         onTap: () => context.push(AppRoutes.groupFal),
       ),
+      // The adult fal is not there yet: the tile only says so.
+      _GameTile(
+        key: const Key('game-fal-iraj'),
+        label: l10n.falIrajTileLabel,
+        tile: GameTiles.fal,
+        filter: _sepia,
+        locked: true,
+        onTap: () => showMessage(context, l10n.falIrajSoon),
+        badgeMessage: l10n.falIrajSoon,
+        badgeKey: const Key('fal-iraj-tile-badge'),
+      ),
     ];
     for (final game in [
       GameIds.truthDare,
@@ -335,6 +346,14 @@ class GamesHomeScreen extends ConsumerWidget {
   }
 }
 
+/// Dark sepia: greys the picture and warms it, then darkens it.
+const _sepia = ColorFilter.matrix(<double>[
+  0.30, 0.59, 0.11, 0, -25, //
+  0.26, 0.50, 0.09, 0, -35, //
+  0.19, 0.37, 0.07, 0, -45, //
+  0, 0, 0, 1, 0,
+]);
+
 /// A square picture tile: no text, a label for screen readers, and the «+۱۸»
 /// badge for a game whose adult level is locked.
 class _GameTile extends StatelessWidget {
@@ -343,13 +362,26 @@ class _GameTile extends StatelessWidget {
     required this.tile,
     required this.onTap,
     this.locked = false,
+    this.filter,
+    this.badgeMessage,
+    this.badgeKey = const Key('adult-badge'),
     super.key,
   });
+
+  /// The key of the badge; the adult fal has its own, so that the badges of
+  /// the games can be told apart from it.
+  final Key badgeKey;
 
   final String label;
   final String tile;
   final VoidCallback onTap;
   final bool locked;
+
+  /// A colour filter over the picture (the dark sepia of a closed tile).
+  final ColorFilter? filter;
+
+  /// What the badge says when tapped; the "coming soon" message by default.
+  final String? badgeMessage;
 
   @override
   Widget build(BuildContext context) {
@@ -366,7 +398,12 @@ class _GameTile extends StatelessWidget {
               color: Colors.transparent,
               borderRadius: BorderRadius.circular(20),
               clipBehavior: Clip.antiAlias,
-              child: InkWell(onTap: onTap, child: TileImage(tile)),
+              child: InkWell(
+                onTap: onTap,
+                child: filter == null
+                    ? TileImage(tile)
+                    : ColorFiltered(colorFilter: filter!, child: TileImage(tile)),
+              ),
             ),
           ),
         ),
@@ -379,9 +416,10 @@ class _GameTile extends StatelessWidget {
               button: true,
               excludeSemantics: true,
               child: GestureDetector(
-                key: const Key('adult-badge'),
+                key: badgeKey,
                 behavior: HitTestBehavior.opaque,
-                onTap: () => showMessage(context, l10n.gamesTileSoon),
+                onTap: () =>
+                    showMessage(context, badgeMessage ?? l10n.gamesTileSoon),
                 child: Padding(
                   padding: const EdgeInsets.all(6),
                   child: Container(

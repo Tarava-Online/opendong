@@ -1,5 +1,7 @@
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:dongino/api/group_models.dart';
 import 'package:dongino/api/groups_api.dart';
@@ -7,7 +9,9 @@ import 'package:dongino/auth/auth_providers.dart';
 import 'package:dongino/billing/billing_providers.dart';
 import 'package:dongino/billing/gift_providers.dart';
 import 'package:dongino/features/fal/fal_access.dart';
+import 'package:dongino/features/fal/fal_frame.dart';
 import 'package:dongino/features/fal/fal_providers.dart';
+import 'package:dongino/features/fal/fal_share.dart';
 import 'package:dongino/features/fal/fal_screen.dart';
 import 'package:dongino/features/fal/hafez.dart';
 import 'package:dongino/features/groups/group_services.dart';
@@ -42,6 +46,23 @@ List<FalPoem> samplePoems([int count = 3]) => [
       meaning: 'برداشت شمارهٔ $i برای آزمون. جملهٔ دوم هم هست.',
     ),
 ];
+
+/// A poem with every new key: the summary, a meaning per verse (the first by
+/// an AI, the second by users) and the page on Ganjoor.
+FalPoem richPoem({bool summaryByAi = true}) => FalPoem(
+  id: 'hafez-rich',
+  number: 7,
+  verses: [
+    (first: 'مصرع نخست ر الف', second: 'مصرع دوم ر الف'),
+    (first: 'مصرع نخست ر ب', second: 'مصرع دوم ر ب'),
+  ],
+  meaning: 'برداشت برای آزمون. جملهٔ دوم.',
+  summary: 'خلاصهٔ معنی غزل برای آزمون.',
+  summaryByAi: summaryByAi,
+  coupletMeanings: ['معنی بیت اول', 'معنی بیت دوم'],
+  coupletsByAi: [true, false],
+  sourceUrl: '/hafez/ghazal/sh7',
+);
 
 /// A long ghazal with long hemistichs, to look for overflow.
 FalPoem longPoem() => FalPoem(
@@ -110,6 +131,21 @@ class FalHarness {
   final billing = BillingFakes();
   final shared = <String>[];
 
+  /// The pictures handed to the share sheet, with the text sent along.
+  final sharedImages = <({Uint8List png, String text})>[];
+
+  /// Making the picture fails; the text is shared instead.
+  bool captureFails = false;
+
+  /// The share sheet refuses the picture.
+  bool imageShareFails = false;
+
+  /// The cards that were asked to be drawn.
+  final cards = <Widget>[];
+  final opened = <Uri>[];
+
+  static final fakePng = Uint8List.fromList([137, 80, 78, 71, 1, 2, 3]);
+
   late final adapter = FakeAdapter((r) {
     if (r.path == '/v1/groups/g1/people') {
       return peopleFail
@@ -127,6 +163,23 @@ class FalHarness {
     secureKeyValueStoreProvider.overrideWithValue(kv),
     falRandomProvider.overrideWithValue(Random(seed)),
     shareTextProvider.overrideWithValue((text) async => shared.add(text)),
+    // The decoded frame never arrives in a widget test: the plain border.
+    falFrameProvider.overrideWith(
+      (ref) => Future<ui.Image>.error(StateError('no picture in tests')),
+    ),
+    falCaptureProvider.overrideWithValue((context, card) async {
+      cards.add(card);
+      if (captureFails) throw StateError('no picture');
+      return fakePng;
+    }),
+    shareImageProvider.overrideWithValue((png, text) async {
+      if (imageShareFails) throw Exception('share');
+      sharedImages.add((png: png, text: text));
+    }),
+    openLinkProvider.overrideWithValue((uri) async {
+      opened.add(uri);
+      return true;
+    }),
     currentGroupProvider.overrideWithValue(Group.fromJson(groupJson())),
     groupsApiProvider.overrideWithValue(GroupsApi(fakeDio(adapter))),
     billingClientProvider.overrideWithValue(billing.client),
@@ -213,7 +266,15 @@ Future<void> tapDraw(WidgetTester tester) async {
 }
 
 Future<void> tapNew(WidgetTester tester) async {
-  await tester.tap(find.byKey(const Key('fal-new')));
+  await tapVisible(tester, find.byKey(const Key('fal-new')));
+}
+
+/// Scrolls [finder] into view (the buttons are under the readings), taps it
+/// and lets the screen settle.
+Future<void> tapVisible(WidgetTester tester, Finder finder) async {
+  await tester.ensureVisible(finder);
+  await tester.pumpAndSettle();
+  await tester.tap(finder);
   await tester.pumpAndSettle();
 }
 
