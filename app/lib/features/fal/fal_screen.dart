@@ -21,6 +21,7 @@ import '../groups/group_services.dart';
 import '../groups/group_widgets.dart';
 import '../profile/profile_widgets.dart';
 import 'fal_access.dart';
+import 'fal_author.dart';
 import 'fal_deck.dart';
 import 'fal_frame.dart';
 import 'fal_providers.dart';
@@ -46,7 +47,7 @@ class FalScreen extends ConsumerWidget {
             : const Center(child: CircularProgressIndicator()),
     };
     return Theme(
-      data: _falTheme(Theme.of(context)),
+      data: falTheme(Theme.of(context)),
       child: Scaffold(
         appBar: AppBar(title: Text(l10n.falTitle)),
         body: SafeArea(child: body),
@@ -55,7 +56,8 @@ class FalScreen extends ConsumerWidget {
   }
 }
 
-ThemeData _falTheme(ThemeData base) {
+/// The fixed dark scene of both fal screens.
+ThemeData falTheme(ThemeData base) {
   final scheme = base.colorScheme.copyWith(
     brightness: Brightness.dark,
     primary: falGold,
@@ -332,7 +334,7 @@ class _FalBodyState extends ConsumerState<_FalBody>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const _AuthorSelector(),
+              const FalAuthorSelector(current: FalAuthor.hafez),
               SizedBox(height: tokens.spaceMd),
               if (name != null) ...[
                 Text(
@@ -421,7 +423,7 @@ class _FalBodyState extends ConsumerState<_FalBody>
         ),
       ],
       SizedBox(height: tokens.spaceLg),
-      _Section(
+      FalSection(
         title: l10n.falMeaningTitle,
         child: Text(
           poem.meaning,
@@ -432,7 +434,7 @@ class _FalBodyState extends ConsumerState<_FalBody>
       ),
       if (summary != null) ...[
         SizedBox(height: tokens.spaceMd),
-        _Section(
+        FalSection(
           title: l10n.falSummaryTitle,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -515,99 +517,9 @@ class _FalBodyState extends ConsumerState<_FalBody>
   }
 }
 
-/// «حافظ» | «ایرج میرزا»: the second one is the adult fal, still closed.
-class _AuthorSelector extends StatelessWidget {
-  const _AuthorSelector();
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
-    final tokens = Theme.of(context).extension<AppTokens>()!;
-    return Wrap(
-      alignment: WrapAlignment.center,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      spacing: tokens.spaceSm,
-      runSpacing: tokens.spaceSm,
-      children: [
-        Container(
-          key: const Key('fal-author-hafez'),
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-          decoration: BoxDecoration(
-            color: falGold,
-            borderRadius: BorderRadius.circular(20),
-          ),
-          child: Text(
-            l10n.falAuthorHafez,
-            style: AppTypography.labelLg.copyWith(color: falLapis),
-          ),
-        ),
-        Semantics(
-          label: l10n.falIrajTileLabel,
-          button: true,
-          excludeSemantics: true,
-          onTap: () => showMessage(context, l10n.falIrajSoon),
-          child: GestureDetector(
-            key: const Key('fal-author-iraj'),
-            behavior: HitTestBehavior.opaque,
-            onTap: () => showMessage(context, l10n.falIrajSoon),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              decoration: BoxDecoration(
-                border: Border.all(color: falGold.withValues(alpha: 0.5)),
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    l10n.falAuthorIraj,
-                    style: AppTypography.labelLg.copyWith(
-                      color: falIvory.withValues(alpha: 0.6),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Container(
-                    key: const Key('fal-iraj-badge'),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: const Color(0xCC1E1410),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          l10n.gamesAdultBadge,
-                          style: AppTypography.labelLg.copyWith(
-                            color: Colors.white,
-                            fontSize: 12,
-                          ),
-                        ),
-                        const SizedBox(width: 3),
-                        const Icon(
-                          Icons.lock_outline,
-                          size: 13,
-                          color: Colors.white,
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
 /// A reading under the page: a title and its text on a soft ivory panel.
-class _Section extends StatelessWidget {
-  const _Section({required this.title, required this.child});
+class FalSection extends StatelessWidget {
+  const FalSection({required this.title, required this.child, super.key});
 
   final String title;
   final Widget child;

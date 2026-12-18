@@ -15,6 +15,7 @@ import 'package:dongino/features/fal/fal_share.dart';
 import 'package:dongino/features/fal/fal_screen.dart';
 import 'package:dongino/features/fal/hafez.dart';
 import 'package:dongino/features/groups/group_services.dart';
+import 'package:dongino/games/games_providers.dart';
 import 'package:dongino/groups/group_providers.dart';
 import 'package:dongino/l10n/gen/app_localizations.dart';
 import 'package:dongino/router/app_router.dart';
@@ -29,6 +30,7 @@ import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
+import '../games/games_fixtures.dart';
 import '../helpers/billing.dart';
 import '../helpers/fakes.dart';
 import '../helpers/groups.dart';
@@ -110,8 +112,13 @@ class FalHarness {
     this.giftEntry = false,
     this.bundled = false,
     this.pendingAccess,
+    FakeGamesRepository? gamesRepo,
   }) : poems = poems ?? samplePoems(),
-       kv = kv ?? MemoryKeyValueStore();
+       kv = kv ?? MemoryKeyValueStore(),
+       gamesRepo = gamesRepo ?? FakeGamesRepository();
+
+  /// The games server: its catalog says what `fal_iraj` is.
+  final FakeGamesRepository gamesRepo;
 
   final List<FalPoem> poems;
   final SecureKeyValueStore kv;
@@ -181,6 +188,10 @@ class FalHarness {
       return true;
     }),
     currentGroupProvider.overrideWithValue(Group.fromJson(groupJson())),
+    // The selector reads the games catalog (`fal_iraj`): by default a server
+    // that does not say, so the adult fal is "coming soon".
+    authControllerProvider.overrideWith(SignedInAuthController.new),
+    gamesRepositoryProvider.overrideWithValue(gamesRepo),
     groupsApiProvider.overrideWithValue(GroupsApi(fakeDio(adapter))),
     billingClientProvider.overrideWithValue(billing.client),
     giftEntryProvider('g1').overrideWithValue(giftEntry),
@@ -211,6 +222,7 @@ Future<void> pumpFal(
         AppRoutes.profileBilling: 'billing-opened',
         AppRoutes.groupGift: 'gift-opened',
         AppRoutes.groupFal: 'fal-opened',
+        AppRoutes.groupFalIraj: 'iraj-opened',
       }.entries)
         GoRoute(
           path: entry.key,

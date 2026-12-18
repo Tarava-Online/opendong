@@ -409,7 +409,7 @@ void main() {
     });
   });
 
-  group('Iraj Mirza, closed', () {
+  group('Iraj Mirza, closed (a server without fal_iraj)', () {
     testWidgets('a two-option selector, the second one locked', (tester) async {
       await pumpFal(tester, FalHarness());
       expect(find.byKey(const Key('fal-author-hafez')), findsOneWidget);
@@ -437,10 +437,7 @@ void main() {
       await pumpFal(tester, FalHarness());
       await tester.tap(find.byKey(const Key('fal-author-iraj')));
       await tester.pumpAndSettle();
-      expect(
-        find.text('فال ایرج میرزا به‌زودی، فقط برای بزرگسالان'),
-        findsOneWidget,
-      );
+      expect(find.text('فال ایرج میرزا به‌زودی'), findsOneWidget);
       expect(find.byKey(_wish), findsOneWidget);
       expect(find.byKey(_draw), findsOneWidget);
     });

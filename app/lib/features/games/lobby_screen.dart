@@ -10,6 +10,7 @@ import '../../l10n/gen/app_localizations.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
 import '../groups/group_widgets.dart';
+import 'game_style.dart';
 import 'game_widgets.dart';
 import 'games_text.dart';
 
@@ -95,6 +96,30 @@ class _LobbyViewState extends ConsumerState<LobbyView> {
     final busy = widget.controller.state.busy > 0;
     return GamePage(
       children: [
+        Row(
+          key: const Key('lobby-game'),
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(16),
+              child: SizedBox.square(
+                key: const Key('lobby-game-tile'),
+                dimension: 64,
+                child: TileImage(
+                  GameTiles.of(_room.game, mode: roomMode(_room)),
+                ),
+              ),
+            ),
+            SizedBox(width: tokens.spaceMd),
+            Expanded(
+              child: Text(
+                roomTitle(l10n, _room),
+                key: const Key('lobby-game-title'),
+                style: AppTypography.headlineMd,
+              ),
+            ),
+          ],
+        ),
+        SizedBox(height: tokens.spaceMd),
         Text(
           l10n.gamesLobbyHint,
           textAlign: TextAlign.center,

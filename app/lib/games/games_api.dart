@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 
 import '../api/api_error.dart';
 import 'game_models.dart';
+import 'iraj_models.dart';
 
 /// Error codes of the games module (`contract/games.md`, "Errors").
 abstract final class GamesErrors {
@@ -15,6 +16,9 @@ abstract final class GamesErrors {
   static const tooManyRooms = 'too_many_rooms';
   static const invalidAction = 'invalid_action';
   static const rateLimited = 'rate_limited';
+
+  /// The adult fal is not served (404 on `fal/iraj`).
+  static const falUnavailable = 'fal_unavailable';
 
   /// No answer from the server.
   static const network = 'network';
@@ -61,6 +65,10 @@ abstract class GamesRepository {
   Future<GamesHome> home(String groupId);
 
   Future<List<RoomSummary>> rooms(String groupId);
+
+  /// A poem of the adult fal. Throws [GamesException] `level_not_allowed`
+  /// (403) or `fal_unavailable` (404). Never cached.
+  Future<IrajPoem> irajFal(String groupId);
 
   Future<Room> open(
     String groupId, {
@@ -142,6 +150,14 @@ class GamesApi implements GamesRepository {
         for (final item in list)
           if (item is Map) RoomSummary.fromJson(Map<String, Object?>.from(item)),
     ];
+  });
+
+  @override
+  Future<IrajPoem> irajFal(String groupId) => _guard(() async {
+    final response = await _dio.get<Object?>('${_base(groupId)}/fal/iraj');
+    final poem = _object(response.data)['poem'];
+    if (poem is! Map) throw const FormatException('no poem');
+    return IrajPoem.fromJson(Map<String, Object?>.from(poem));
   });
 
   @override

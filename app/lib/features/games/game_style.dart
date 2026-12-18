@@ -24,6 +24,7 @@ abstract final class GameColors {
 /// The names of the tiles in `assets/games/tiles`.
 abstract final class GameTiles {
   static const fal = 'fal';
+  static const irajFal = 'iraj_fal';
   static const truthDare = 'truth_dare';
   static const pantomime = 'pantomime';
   static const esmFamil = 'esm_famil';
@@ -45,7 +46,60 @@ abstract final class GameTiles {
     },
     _ => game,
   };
+
+  /// The mode of a chance game from its [options] (`{mode}`), or null.
+  static String? modeOf(Map<String, Object?>? options) {
+    final mode = options?['mode'];
+    return mode is String ? mode : null;
+  }
+
+  /// The name users see for a game. Every chance mode is a game of its own:
+  /// the name of the mode, never an umbrella name. [options] is the room's
+  /// (or the setup's) `{mode}`; [mode] wins when both are given.
+  static String titleOf(
+    AppLocalizations l10n,
+    String game, [
+    Map<String, Object?>? options,
+    String? mode,
+  ]) {
+    if (game != GameIds.chance) return gameName(l10n, game);
+    return switch (mode ?? modeOf(options)) {
+      ChanceView.dice => l10n.gamesModeDice,
+      ChanceView.wheel => l10n.gamesModeWheel,
+      ChanceView.qahvechi => l10n.gamesModeQahvechi,
+      ChanceView.chore => l10n.gamesModeChore,
+      _ => gameName(l10n, game),
+    };
+  }
+
+  /// The rule line of a game; a chance game gives the line of its mode.
+  static String ruleOf(
+    AppLocalizations l10n,
+    String game, [
+    Map<String, Object?>? options,
+    String? mode,
+  ]) {
+    if (game != GameIds.chance) return gameBlurb(l10n, game);
+    return switch (mode ?? modeOf(options)) {
+      ChanceView.dice => l10n.gamesModeDiceHint,
+      ChanceView.wheel => l10n.gamesModeWheelHint,
+      ChanceView.qahvechi => l10n.gamesModeQahvechiHint,
+      ChanceView.chore => l10n.gamesModeChoreHint,
+      _ => gameBlurb(l10n, game),
+    };
+  }
 }
+
+/// The mode of a chance [room]: its view's, else its options'.
+String? roomMode(Room room) {
+  final view = room.view;
+  if (view is ChanceView && view.mode.isNotEmpty) return view.mode;
+  return GameTiles.modeOf(room.options);
+}
+
+/// The name of the game of [room], as users see it.
+String roomTitle(AppLocalizations l10n, Room room) =>
+    GameTiles.titleOf(l10n, room.game, room.options, roomMode(room));
 
 /// A tile picture. A missing file shows a plain colour instead of failing.
 class TileImage extends StatelessWidget {
@@ -110,11 +164,8 @@ class GameShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final mode = room.view is ChanceView
-        ? (room.view! as ChanceView).mode
-        : room.options['mode'] as String?;
     return GameBackdrop(
-      tile: GameTiles.of(room.game, mode: mode),
+      tile: GameTiles.of(room.game, mode: roomMode(room)),
       child: Column(
         children: [
           GameHeader(room: room, controller: controller),

@@ -118,14 +118,11 @@ class _EndViewState extends State<EndView> {
           (key: a.key, text: text),
     ];
     return GameBackdrop(
-      tile: GameTiles.of(
-        room.game,
-        mode: view is ChanceView ? view.mode : room.options['mode'] as String?,
-      ),
+      tile: GameTiles.of(room.game, mode: roomMode(room)),
       child: GamePage(
         children: [
           Text(
-            l10n.gamesResTitle(gameName(l10n, room.game)),
+            l10n.gamesResTitle(roomTitle(l10n, room)),
             key: const Key('end-title'),
             textAlign: TextAlign.center,
             style: AppTypography.headlineLg,

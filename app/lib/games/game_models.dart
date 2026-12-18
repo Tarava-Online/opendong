@@ -121,9 +121,11 @@ class GamesHome {
     required this.canOpen,
     required this.games,
     this.levelRules = const {},
+    this.falIraj = FalIrajState.unavailable,
   });
 
   factory GamesHome.fromJson(Map<String, Object?> json) => GamesHome(
+    falIraj: FalIrajState.parse(json['fal_iraj']),
     canOpen: _bool(json['can_open']),
     games: [
       for (final item in _list(json['games']))
@@ -137,6 +139,22 @@ class GamesHome {
 
   /// `level_rules` at the top of the answer, if the server puts them there.
   final Map<String, List<String>> levelRules;
+
+  /// `fal_iraj` of the catalog; a server that does not send it: unavailable.
+  final FalIrajState falIraj;
+}
+
+/// Whether the adult fal (Iraj Mirza) may be opened: the catalog's `fal_iraj`.
+enum FalIrajState {
+  open,
+  locked,
+  unavailable;
+
+  static FalIrajState parse(Object? raw) => switch (raw) {
+    'open' => open,
+    'locked' => locked,
+    _ => unavailable,
+  };
 }
 
 /// `progress` of every view (server spec section 4). Every part may be null.
@@ -260,9 +278,11 @@ class RoomSummary {
     required this.hostId,
     required this.playerCount,
     required this.joined,
+    this.mode,
   });
 
   factory RoomSummary.fromJson(Map<String, Object?> json) => RoomSummary(
+    mode: _str(json['mode']) ?? _str(_map(json['options'])['mode']),
     id: json['id']! as String,
     game: _str(json['game']) ?? '',
     level: _str(json['level']) ?? '',
@@ -279,6 +299,10 @@ class RoomSummary {
   final String hostId;
   final int playerCount;
   final bool joined;
+
+  /// The mode of a chance room, when the server's list tells it (a top-level
+  /// `mode` or `options.mode`); null otherwise.
+  final String? mode;
 
   bool get known => GameIds.known.contains(game);
 }

@@ -14,6 +14,7 @@ import '../../theme/app_icons.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
 import '../../theme/skin_widgets.dart';
+import '../fal/fal_author.dart';
 import '../profile/profile_widgets.dart';
 import 'game_setup_screen.dart';
 import 'game_style.dart';
@@ -188,15 +189,15 @@ class GamesHomeScreen extends ConsumerWidget {
         tile: GameTiles.fal,
         onTap: () => context.push(AppRoutes.groupFal),
       ),
-      // The adult fal is not there yet: the tile only says so.
+      // The adult fal: the badge is always there; the server says if it opens.
       _GameTile(
         key: const Key('game-fal-iraj'),
         label: l10n.falIrajTileLabel,
-        tile: GameTiles.fal,
-        filter: _sepia,
+        tile: GameTiles.irajFal,
         locked: true,
-        onTap: () => showMessage(context, l10n.falIrajSoon),
-        badgeMessage: l10n.falIrajSoon,
+        showLock: home.falIraj != FalIrajState.open,
+        onTap: () => openIrajFal(context, home.falIraj),
+        badgeAction: () => openIrajFal(context, home.falIraj),
         badgeKey: const Key('fal-iraj-tile-badge'),
       ),
     ];
@@ -228,12 +229,7 @@ class GamesHomeScreen extends ConsumerWidget {
         tiles.add(
           _GameTile(
             key: Key('game-chance-$mode'),
-            label: switch (mode) {
-              ChanceView.dice => l10n.gamesModeDice,
-              ChanceView.wheel => l10n.gamesModeWheel,
-              ChanceView.qahvechi => l10n.gamesModeQahvechi,
-              _ => l10n.gamesModeChore,
-            },
+            label: GameTiles.titleOf(l10n, GameIds.chance, null, mode),
             tile: GameTiles.of(GameIds.chance, mode: mode),
             locked: chance.adultLocked,
             onTap: () => _open(context, ref, groupId, home, chance, mode: mode),
@@ -346,14 +342,6 @@ class GamesHomeScreen extends ConsumerWidget {
   }
 }
 
-/// Dark sepia: greys the picture and warms it, then darkens it.
-const _sepia = ColorFilter.matrix(<double>[
-  0.30, 0.59, 0.11, 0, -25, //
-  0.26, 0.50, 0.09, 0, -35, //
-  0.19, 0.37, 0.07, 0, -45, //
-  0, 0, 0, 1, 0,
-]);
-
 /// A square picture tile: no text, a label for screen readers, and the «+۱۸»
 /// badge for a game whose adult level is locked.
 class _GameTile extends StatelessWidget {
@@ -362,8 +350,8 @@ class _GameTile extends StatelessWidget {
     required this.tile,
     required this.onTap,
     this.locked = false,
-    this.filter,
-    this.badgeMessage,
+    this.showLock = true,
+    this.badgeAction,
     this.badgeKey = const Key('adult-badge'),
     super.key,
   });
@@ -375,13 +363,15 @@ class _GameTile extends StatelessWidget {
   final String label;
   final String tile;
   final VoidCallback onTap;
+
+  /// Whether the «+۱۸» badge shows.
   final bool locked;
 
-  /// A colour filter over the picture (the dark sepia of a closed tile).
-  final ColorFilter? filter;
+  /// Whether the badge carries a lock (the adult level cannot be opened).
+  final bool showLock;
 
-  /// What the badge says when tapped; the "coming soon" message by default.
-  final String? badgeMessage;
+  /// What a tap on the badge does; the "coming soon" message by default.
+  final VoidCallback? badgeAction;
 
   @override
   Widget build(BuildContext context) {
@@ -400,9 +390,7 @@ class _GameTile extends StatelessWidget {
               clipBehavior: Clip.antiAlias,
               child: InkWell(
                 onTap: onTap,
-                child: filter == null
-                    ? TileImage(tile)
-                    : ColorFiltered(colorFilter: filter!, child: TileImage(tile)),
+                child: TileImage(tile),
               ),
             ),
           ),
@@ -412,14 +400,17 @@ class _GameTile extends StatelessWidget {
             top: 6,
             start: 6,
             child: Semantics(
-              label: '${l10n.gamesAdultBadge} ${l10n.gamesTileSoon}',
+              label: showLock
+                  ? '${l10n.gamesAdultBadge} ${l10n.gamesTileSoon}'
+                  : l10n.gamesAdultBadge,
               button: true,
               excludeSemantics: true,
               child: GestureDetector(
                 key: badgeKey,
                 behavior: HitTestBehavior.opaque,
-                onTap: () =>
-                    showMessage(context, badgeMessage ?? l10n.gamesTileSoon),
+                onTap:
+                    badgeAction ??
+                    () => showMessage(context, l10n.gamesTileSoon),
                 child: Padding(
                   padding: const EdgeInsets.all(6),
                   child: Container(
@@ -441,12 +432,14 @@ class _GameTile extends StatelessWidget {
                             fontSize: 12,
                           ),
                         ),
-                        const SizedBox(width: 4),
-                        const Icon(
-                          Icons.lock_outline,
-                          size: 13,
-                          color: Colors.white,
-                        ),
+                        if (showLock) ...[
+                          const SizedBox(width: 4),
+                          const Icon(
+                            Icons.lock_outline,
+                            size: 13,
+                            color: Colors.white,
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -499,7 +492,12 @@ class _RoomCard extends StatelessWidget {
                     children: [
                       Text(
                         room.known
-                            ? gameName(l10n, room.game)
+                            ? GameTiles.titleOf(
+                                l10n,
+                                room.game,
+                                null,
+                                room.mode,
+                              )
                             : l10n.gamesNameUnknown,
                         style: AppTypography.titleMd,
                       ),

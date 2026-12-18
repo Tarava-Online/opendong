@@ -147,6 +147,72 @@ void main() {
     expect(find.byKey(const Key('games-no-rooms')), findsNothing);
   });
 
+  testWidgets('every chance mode is a game of its own, never «قرعه‌کشی»', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      rooms: [
+        RoomSummary.fromJson({
+          'id': 'r5',
+          'game': 'chance',
+          'mode': 'wheel',
+          'level': 'family',
+          'status': 'lobby',
+          'host_id': 'p1',
+          'player_count': 3,
+          'joined': false,
+        }),
+        RoomSummary.fromJson({
+          'id': 'r6',
+          'game': 'chance',
+          'options': {'mode': 'chore'},
+          'level': 'family',
+          'status': 'lobby',
+          'host_id': 'p1',
+          'player_count': 3,
+          'joined': false,
+        }),
+      ],
+    );
+    for (final label in ['تاس', 'چرخ شانس', 'مهمان‌دار', 'کار خانه']) {
+      expect(find.bySemanticsLabel(label), findsOneWidget, reason: label);
+    }
+    // The running rooms carry the name of their mode.
+    for (final (id, name) in [('r5', 'چرخ شانس'), ('r6', 'کار خانه')]) {
+      expect(
+        find.descendant(
+          of: find.byKey(Key('room-$id')),
+          matching: find.text(name),
+        ),
+        findsOneWidget,
+        reason: id,
+      );
+    }
+    expect(find.textContaining('قرعه‌کشی'), findsNothing);
+    expect(find.bySemanticsLabel('قرعه‌کشی'), findsNothing);
+  });
+
+  testWidgets('the setup of a chance mode has no mode picker', (tester) async {
+    await _pump(tester);
+    await tapKey(tester, const Key('game-chance-wheel'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(const Key('setup-hero-tile')), findsOneWidget);
+    expect(
+      tester.widget<Text>(find.byKey(const Key('setup-title'))).data,
+      'چرخ شانس',
+    );
+    expect(
+      tester.widget<Text>(find.byKey(const Key('setup-rule'))).data,
+      _fa.gamesModeWheelHint,
+    );
+    for (final mode in ['chore', 'qahvechi', 'dice', 'wheel']) {
+      expect(find.byKey(Key('opt-mode-$mode')), findsNothing);
+    }
+    expect(find.text('حالت'), findsNothing);
+    expect(find.textContaining('قرعه‌کشی'), findsNothing);
+  });
+
   testWidgets('no open rooms says so', (tester) async {
     await _pump(tester);
     expect(find.byKey(const Key('games-no-rooms')), findsOneWidget);

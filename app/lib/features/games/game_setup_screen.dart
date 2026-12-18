@@ -402,11 +402,13 @@ class _GameSetupScreenState extends ConsumerState<GameSetupScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    gameName(l10n, _game),
+                    GameTiles.titleOf(l10n, _game, null, _mode),
+                    key: const Key('setup-title'),
                     style: AppTypography.headlineLg,
                   ),
                   Text(
-                    gameBlurb(l10n, _game),
+                    GameTiles.ruleOf(l10n, _game, null, _mode),
+                    key: const Key('setup-rule'),
                     style: AppTypography.bodyMd.copyWith(
                       color: scheme.onSurfaceVariant,
                     ),
@@ -717,35 +719,6 @@ class _GameSetupScreenState extends ConsumerState<GameSetupScreen> {
                   ),
               ],
             ),
-          ),
-        ];
-      case GameIds.chance:
-        return [
-          _choiceCard<String>(
-            context,
-            icon: Icons.casino_outlined,
-            title: l10n.gamesOptMode,
-            name: 'mode',
-            values: const [
-              ChanceView.chore,
-              ChanceView.qahvechi,
-              ChanceView.dice,
-              ChanceView.wheel,
-            ],
-            selected: _mode,
-            label: (v) => switch (v) {
-              ChanceView.chore => l10n.gamesModeChore,
-              ChanceView.qahvechi => l10n.gamesModeQahvechi,
-              ChanceView.dice => l10n.gamesModeDice,
-              _ => l10n.gamesModeWheel,
-            },
-            onPick: (v) => setState(() => _mode = v),
-            hint: switch (_mode) {
-              ChanceView.chore => l10n.gamesModeChoreHint,
-              ChanceView.qahvechi => l10n.gamesModeQahvechiHint,
-              ChanceView.dice => l10n.gamesModeDiceHint,
-              _ => l10n.gamesModeWheelHint,
-            },
           ),
         ];
       default:

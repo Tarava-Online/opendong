@@ -13,6 +13,7 @@ import '../profile/profile_widgets.dart';
 import 'chance_screen.dart';
 import 'end_screen.dart';
 import 'esm_famil_screen.dart';
+import 'game_style.dart';
 import 'game_widgets.dart';
 import 'games_text.dart';
 import 'lobby_screen.dart';
@@ -110,7 +111,7 @@ class _RoomScreenState extends ConsumerState<RoomScreen>
         return Scaffold(
           appBar: AppBar(
             title: Text(
-              room == null ? l10n.gamesTitle : gameName(l10n, room.game),
+              room == null ? l10n.gamesTitle : roomTitle(l10n, room),
             ),
             actions: [
               if (room != null && !state.gone)

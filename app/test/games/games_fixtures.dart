@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:dongino/games/game_models.dart';
 import 'package:dongino/games/games_api.dart';
+import 'package:dongino/games/iraj_models.dart';
 
 /// Server time of the fixtures, in milliseconds.
 const fixtureNow = 1765800000000;
@@ -151,6 +152,24 @@ class FakeGamesRepository implements GamesRepository {
 
   @override
   Future<List<RoomSummary>> rooms(String groupId) async => roomList;
+
+  /// What `irajFal` answers (the next entry is used first, then the last
+  /// one again); a [GamesException] entry is thrown.
+  final List<Object> irajAnswers = [];
+  int irajCalls = 0;
+
+  @override
+  Future<IrajPoem> irajFal(String groupId) async {
+    irajCalls++;
+    if (irajAnswers.isEmpty) {
+      throw const GamesException(GamesErrors.falUnavailable);
+    }
+    final next = irajAnswers.length > 1
+        ? irajAnswers.removeAt(0)
+        : irajAnswers.first;
+    if (next is GamesException) throw next;
+    return next as IrajPoem;
+  }
 
   @override
   Future<Room> open(

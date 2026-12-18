@@ -1,4 +1,6 @@
+import 'package:dongino/games/game_models.dart';
 import 'package:dongino/games/games_api.dart';
+import 'package:dongino/games/iraj_models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/fakes.dart';
@@ -42,6 +44,121 @@ void main() {
     expect(home.games.single.maxPlayers, 30);
     final rooms = await api.rooms('g1');
     expect(rooms.single.playerCount, 2);
+  });
+
+  test('fal_iraj of the catalog: open, locked, anything else unavailable', () {
+    FalIrajState of(Object? v) => GamesHome.fromJson({
+      'can_open': true,
+      'games': <Object>[],
+      'fal_iraj': ?v,
+    }).falIraj;
+    expect(of('open'), FalIrajState.open);
+    expect(of('locked'), FalIrajState.locked);
+    expect(of('unavailable'), FalIrajState.unavailable);
+    expect(of('something-new'), FalIrajState.unavailable);
+    expect(of(null), FalIrajState.unavailable); // an old server
+    expect(of(true), FalIrajState.unavailable);
+  });
+
+  test('a room summary reads the mode when the server gives it', () {
+    Map<String, Object?> json({Map<String, Object?>? extra}) => {
+      'id': 'r1',
+      'game': 'chance',
+      'level': 'family',
+      'status': 'lobby',
+      'host_id': 'p1',
+      'player_count': 2,
+      'joined': false,
+      ...?extra,
+    };
+    expect(RoomSummary.fromJson(json()).mode, isNull);
+    expect(RoomSummary.fromJson(json(extra: {'mode': 'dice'})).mode, 'dice');
+    expect(
+      RoomSummary.fromJson(
+        json(extra: {'options': {'mode': 'wheel'}}),
+      ).mode,
+      'wheel',
+    );
+  });
+
+  group('the Iraj fal', () {
+    test('GET fal/iraj reads the poem and its blocks', () async {
+      final adapter = FakeAdapter(
+        (r) => jsonBody(200, {
+          'poem': {
+            'id': 7,
+            'title': 'عنوان آزمایشی',
+            'form': 'masnavi',
+            'source_url': '/iraj/test',
+            'lines': ['الف', 'ب', 'ج', 'د', 'ه'],
+            'positions': [0, 1, 2, 3, -1],
+            'summary': ' خلاصه ',
+          },
+        }),
+      );
+      final api = GamesApi(fakeDio(adapter));
+      final poem = await api.irajFal('g1');
+      expect(adapter.requests.single.uri.path, '$_base/fal/iraj');
+      expect(adapter.requests.single.method, 'GET');
+      expect(poem.id, '7');
+      expect(poem.summary, 'خلاصه');
+      expect(poem.sourceUrl, '/iraj/test');
+      expect(
+        [for (final b in poem.blocks) (b.kind, b.first, b.second)],
+        [
+          (IrajBlockKind.couplet, 'الف', 'ب'),
+          (IrajBlockKind.centred, 'ج', null),
+          (IrajBlockKind.centred, 'د', null),
+          (IrajBlockKind.paragraph, 'ه', null),
+        ],
+      );
+    });
+
+    test('missing positions read as paragraphs, an empty summary as null', () {
+      final poem = IrajPoem.fromJson({
+        'lines': ['الف', 'ب'],
+        'summary': '  ',
+      });
+      expect(poem.positions, [-1, -1]);
+      expect(poem.summary, isNull);
+      expect(poem.blocks.map((b) => b.kind), [
+        IrajBlockKind.paragraph,
+        IrajBlockKind.paragraph,
+      ]);
+    });
+
+    test('403 and 404 become their own codes', () async {
+      for (final (status, code) in [
+        (403, GamesErrors.levelNotAllowed),
+        (404, GamesErrors.falUnavailable),
+      ]) {
+        final api = GamesApi(
+          fakeDio(FakeAdapter((r) => errorBody(status, code))),
+        );
+        await expectLater(
+          api.irajFal('g1'),
+          throwsA(
+            isA<GamesException>()
+                .having((e) => e.code, 'code', code)
+                .having((e) => e.statusCode, 'status', status),
+          ),
+        );
+      }
+    });
+
+    test('an answer without a poem is an unknown error', () async {
+      final api = GamesApi(fakeDio(FakeAdapter((r) => jsonBody(200, {}))));
+      await expectLater(
+        api.irajFal('g1'),
+        throwsA(
+          isA<GamesException>().having(
+            (e) => e.code,
+            'code',
+            GamesErrors.unknown,
+          ),
+        ),
+      );
+    });
   });
 
   test('a poll sends the revision and the wait; 204 is null', () async {
