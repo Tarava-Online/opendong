@@ -28,6 +28,7 @@ from app.games.engines.common import (
 )
 
 VOTE_MS = 20_000
+HOLD_MS = 300_000  # a dare may be put on hold once per turn, for five minutes
 PASSES = 2
 KINDS = ("truth", "dare")
 TURN_SECONDS = (0, 30, 60, 90)
@@ -36,7 +37,7 @@ OTHER = "{b}"  # the app puts the name of another player here
 # Adults and teens skip the cards for children while there are others. The sharper cards (4) come in
 # the second half of the game.
 ORDERS = {"adult": ((3, 4, 2, 1), (4, 3, 2, 1)), "teen": ((3, 2, 1), (3, 2, 1))}
-ACTIONS = ("choose", "done", "pass", "vote", "next")
+ACTIONS = ("choose", "done", "pass", "vote", "next", "hold", "resume")
 # The rules the app shows before a room of the level starts.
 LEVEL_RULES = {
     "ruthless": [
@@ -80,6 +81,22 @@ def _limit(s: dict, now: int) -> int | None:
     return now + s["turn_seconds"] * 1000 if s["turn_seconds"] else None
 
 
+def _no_hold(used: bool = False) -> dict:
+    return {"until": None, "remaining": None, "used": used}
+
+
+def _hold(s: dict) -> dict:
+    """The hold of the turn; a room saved before holds existed has none (not used)."""
+    return s.get("hold") or _no_hold()
+
+
+def _end_hold(s: dict, now: int) -> None:
+    """The hold is over: the turn timer goes on with the time that was left (None: no timer)."""
+    remaining = _hold(s)["remaining"]
+    s["deadline"] = None if remaining is None else now + remaining
+    s["hold"] = _no_hold(True)
+
+
 def _next_turn(s: dict, now: int) -> None:
     """Hand over to the next player who is still here, or finish."""
     if s["cards_left"] <= 0 or len(active(s)) < TruthDare.min_players:
@@ -91,6 +108,7 @@ def _next_turn(s: dict, now: int) -> None:
         pid = ids[(start + k) % len(ids)]
         if not find(s, pid)["left"]:
             s.update(current=pid, phase="choose", card=None, deadline=_limit(s, now), votes={})
+            s["hold"] = _no_hold()
             return
     _finish(s)
 
@@ -201,6 +219,7 @@ class TruthDare:
             "free_skip": ctx.level in FREE_SKIP_LEVELS,
             "card": None,
             "deadline": None,
+            "hold": _no_hold(),
             "votes": {},
             "scores": {r["id"]: 0 for r in rows},
             "passes": {r["id"]: opts["passes"] for r in rows},
@@ -222,7 +241,11 @@ class TruthDare:
     def tick(self, state: dict, ctx: Ctx) -> dict:
         s = copy.deepcopy(state)
         dl = self.deadline(s)
-        if dl is not None and ctx.now >= dl:
+        hold = _hold(s)
+        if s["phase"] == "card" and hold["until"] is not None:
+            if ctx.now >= hold["until"]:  # the hold ends by itself, the turn is not lost
+                _end_hold(s, ctx.now)
+        elif dl is not None and ctx.now >= dl:
             if s["phase"] == "vote":
                 _resolve_vote(s, ctx.now)
             else:
@@ -279,6 +302,9 @@ class TruthDare:
         if type == "next":
             # The route lets the host send this; the engine cannot know who the host is.
             _next_turn(s, ctx.now)
+        elif type in ("hold", "resume"):
+            # The current player or the host: the route checks that, as for `next`.
+            self._hold(s, type, ctx)
         elif type == "vote":
             self._vote(s, p, data, ctx)
         elif phase != ("choose" if type == "choose" else "card"):
@@ -294,6 +320,7 @@ class TruthDare:
             s.update(phase="card", deadline=_limit(s, ctx.now))
         elif type == "done":
             s.update(phase="vote", deadline=ctx.now + VOTE_MS, votes={})
+            s["hold"] = _no_hold(_hold(s)["used"])
         else:  # pass
             s["stats"][player_id]["passes"] += 1
             if not s["free_skip"]:  # at the sharp levels a skip costs nothing
@@ -303,6 +330,25 @@ class TruthDare:
                     add_score(s["scores"], player_id, -1)
             _next_turn(s, ctx.now)
         return s
+
+    def _hold(self, s: dict, type: str, ctx: Ctx) -> None:
+        hold = _hold(s)
+        if s["phase"] != "card":
+            raise GameError("wrong_phase")
+        if type == "resume":
+            if hold["until"] is None:
+                raise GameError("wrong_phase")
+            _end_hold(s, ctx.now)
+            return
+        if s["card"]["kind"] != "dare":
+            raise GameError("wrong_phase")
+        if hold["used"]:
+            raise GameError("hold_used")
+        dl = s["deadline"]
+        remaining = None if dl is None else max(0, dl - ctx.now)
+        until = ctx.now + HOLD_MS
+        s["hold"] = {"until": until, "remaining": remaining, "used": True}
+        s["deadline"] = until
 
     def _vote(self, s: dict, p: dict, data: dict, ctx: Ctx) -> None:
         if s["phase"] != "vote":
@@ -324,6 +370,8 @@ class TruthDare:
             card["other_id"] = s["card"]["other"]
         cur = s["current"]
         done = s["phase"] == "finished"
+        hold = _hold(s)
+        can_hold = s["phase"] == "card" and s["card"]["kind"] == "dare" and not hold["used"]
         return {
             "phase": s["phase"],
             "player_id": cur,
@@ -333,6 +381,7 @@ class TruthDare:
             "passes_by_player": {p["id"]: s["passes"].get(p["id"], 0) for p in active(s)},
             "free_skip": s["free_skip"],
             "vote": vote_view(s["votes"], _voters(s), mine) if s["phase"] == "vote" else None,
+            "hold": {"until": hold["until"], "used": hold["used"], "can_hold": can_hold},
             "progress": _progress(s),
             "results": _results(s) if done else None,
             "awards": _awards(s) if done else None,

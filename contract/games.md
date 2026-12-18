@@ -93,6 +93,7 @@ Error body as everywhere. Codes of this module:
 | 404 | `not_found` | no such group, room or player for the caller |
 | 404 | `fal_unavailable` | the fal is asked for and no fal pack is loaded |
 | 409 | `wrong_phase` | the action or the operation does not fit now |
+| 409 | `hold_used` | `hold` of a dare that was already put on hold in this turn |
 | 409 | `not_enough_players`, `room_full`, `too_many_rooms` | |
 | 422 | `invalid_action` | unknown type or bad data |
 | 429 | `rate_limited` | |
@@ -134,7 +135,7 @@ class Ctx:
     items: Sequence[PackItem]   # the pack of the game, already cut to the level of the room
 
 class GameError(Exception):
-    code: str            # wrong_phase, not_allowed, invalid_action, not_enough_players
+    code: str            # wrong_phase, not_allowed, invalid_action, not_enough_players, hold_used
 
 class Engine(Protocol):
     game: str
@@ -255,7 +256,8 @@ card above difficulty 3: the difficulty 4 cards are `ruthless`. `level_rules` of
 `ruthless` and `adult`: no pass is used and no point is lost (the `passes` counter still counts it).
 
 View: `{phase, player_id, card: {id, kind, text, other_id} | null, cards_left, passes_left, passes_by_player:
-{player_id: n}, free_skip, vote: {yes, no, voters, mine}, progress, results, awards}`. The card is public. When
+{player_id: n}, free_skip, vote: {yes, no, voters, mine}, hold: {until, used, can_hold}, progress, results,
+awards}`. The card is public. When
 `text` holds `{b}`, the app puts the name of the player `other_id` there (null otherwise). Adults get cards
 of difficulty 3 first and of 4 in the second half of the game (where the level has them), teens 3.
 `player_id` is the current player and `passes_left` is that of the current player (`passes` at the start).
@@ -265,7 +267,7 @@ already taken off). `free_skip` is true at `ruthless` only; at `adult` a skip co
 | Phase | Deadline | Actions |
 | --- | --- | --- |
 | `choose` | `turn_seconds` (if not 0) | current `choose` `{"kind": "truth"}` |
-| `card` | `turn_seconds` (if not 0), from the choice | current `done`; current `pass` |
+| `card` | `turn_seconds` (if not 0), from the choice; 5 minutes during a hold | current `done`; current `pass`; current or host `hold`, `resume` (dare only) |
 | `vote` | 20 s | everyone else `vote` `{"agree": true}` |
 | `finished` | | |
 
@@ -275,6 +277,19 @@ for nokhodi). It ends the turn. When the time of `choose` or `card` is over, the
 no points, no pass is used, `timed_out` counts, and the next player starts with a full time. A turn lost in
 `choose` is also counted as a turn of the game. With 2 players the other one votes alone. The host may
 send `next` in any phase when the current player is gone or sleeps (no turn is counted).
+
+Hold time: on a `dare` card in `card` the current player or the host may send `hold` (no data) once per
+turn. A second `hold` in the turn is 409 `hold_used`; `hold` in another phase or on a `truth` card is 409
+`wrong_phase`; any other player gets 403 `not_allowed` (the route checks it, as for `next`). `hold` keeps
+the time left of the turn (`null` in a room without a timer) and the deadline becomes 5 minutes from now:
+`hold: {until, used, can_hold}` of the view has `until` (the end of the hold, `null` when no hold runs),
+`used` (a hold was used in this turn) and `can_hold` (phase `card`, a dare, not used yet). `progress.deadline`
+is always the effective one (the hold, or the turn). When `until` passes, the hold ends by itself and the
+turn timer goes on with the time that was left (no deadline in a room without a timer); the turn is not
+lost. `resume` (current player or host, only while a hold runs, else 409 `wrong_phase`) ends the hold early
+the same way. `done` during a hold goes to the vote as usual (20 s) and ends the hold. Every new turn starts
+with `{until: null, used: false}`. A room saved before holds existed has no hold in its state: it counts as
+not used.
 
 `progress`: `rounds` is `ceil(turns / players at the start)`, `round` the round of the current turn.
 `results`: stats `truths`, `dares` (done and accepted), `passes`, `not_done` (vote failed), `timed_out`,

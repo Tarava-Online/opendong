@@ -21,7 +21,7 @@ from tests.test_games_common import (
 E = ENGINES["truth_dare"]
 ITEMS = make_items(family=2, friends=2, kinds=True)
 T0 = 1_000_000
-TYPES = ["choose", "done", "pass", "vote", "next"]
+TYPES = ["choose", "done", "pass", "vote", "next", "hold", "resume"]
 
 
 def new(n=3, seed=1, bands=None, nokhodi=(), items=ITEMS, level="family", **opts):
@@ -111,6 +111,7 @@ def test_start():
         "passes_by_player": {f"p{i}": 2 for i in range(4)},
         "free_skip": False,
         "vote": None,
+        "hold": {"until": None, "used": False, "can_hold": False},
         "progress": {"round": 1, "rounds": 2, "turns_done": 0, "turns_left": 7, "deadline": None},
         "results": None,
         "awards": None,
@@ -532,13 +533,15 @@ def test_the_view_holds_only_the_public_fields():
             "passes_by_player",
             "free_skip",
             "vote",
+            "hold",
             "progress",
             "results",
             "awards",
         }
         assert set(view["card"]) == {"id", "kind", "text", "other_id"}
+        assert set(view["hold"]) == {"until", "used", "can_hold"}
         text = dump(view)
-        assert "level" not in text and "used" not in text
+        assert "level" not in text and '"used": [' not in text and "remaining" not in text
 
 
 def test_nothing_changes_its_input():
@@ -808,6 +811,160 @@ def test_the_timer_ends_the_game_after_the_last_turn_and_the_vote_keeps_its_own_
     state = E.tick(state, at(ctx, T0 + 51_000))  # the second player does not choose
     assert E.finished(state) and E.deadline(state) is None
     assert sum(s["timed_out"] for s in state["stats"].values()) == 1
+
+
+# --- hold time of a dare -------------------------------------------------------------------
+
+NO_HOLD = {"until": None, "remaining": None, "used": False}
+
+
+def hold_view(state, ctx, now):
+    return E.view(state, frozenset(), at(ctx, now))["hold"]
+
+
+def test_a_hold_by_the_current_player_keeps_the_time_left():
+    state, ctx = to_card(3, kind="dare", turn_seconds=60, cards=30)
+    cur = state["current"]
+    assert hold_view(state, ctx, T0) == {"until": None, "used": False, "can_hold": True}
+    held = go(state, ctx, cur, "hold", now=T0 + 10_000)
+    assert held["hold"] == {"until": T0 + 310_000, "remaining": 50_000, "used": True}
+    assert held["phase"] == "card" and E.deadline(held) == T0 + 310_000
+    view = E.view(held, frozenset(), at(ctx, T0 + 10_000))
+    assert view["hold"] == {"until": T0 + 310_000, "used": True, "can_hold": False}
+    assert view["progress"]["deadline"] == T0 + 310_000
+    jsonable(held)
+
+
+def test_the_host_or_anybody_the_route_lets_in_can_hold_and_resume():
+    # The engine cannot know the host: the route checks it (test_games_real).
+    state, ctx = to_card(3, kind="dare", turn_seconds=30, cards=30)
+    other = others(state)[0]
+    held = go(state, ctx, other, "hold", now=T0 + 5_000)
+    assert held["hold"]["remaining"] == 25_000
+    back = go(held, ctx, other, "resume", now=T0 + 6_000)
+    assert back["current"] == state["current"] and E.deadline(back) == T0 + 31_000
+
+
+def test_a_second_hold_in_a_turn_is_refused_even_after_the_first_ended():
+    state, ctx = to_card(3, kind="dare", turn_seconds=30, cards=30)
+    cur = state["current"]
+    held = go(state, ctx, cur, "hold", now=T0 + 1_000)
+    refused("hold_used", go, held, ctx, cur, "hold", None, T0 + 2_000)
+    back = go(held, ctx, cur, "resume", now=T0 + 2_000)
+    assert back["hold"] == {"until": None, "remaining": None, "used": True}
+    refused("hold_used", go, back, ctx, cur, "hold", None, T0 + 3_000)
+    assert hold_view(back, ctx, T0 + 3_000)["can_hold"] is False
+
+
+def test_a_hold_on_a_truth_or_in_another_phase_is_refused():
+    state, ctx = to_card(3, kind="truth")
+    refused("wrong_phase", go, state, ctx, state["current"], "hold")
+    assert hold_view(state, ctx, T0)["can_hold"] is False
+    fresh, ctx = new(3)
+    refused("wrong_phase", go, fresh, ctx, fresh["current"], "hold")
+    voting, ctx = to_vote(3)
+    refused("wrong_phase", go, voting, ctx, voting["current"], "hold")
+    assert hold_view(voting, ctx, T0)["can_hold"] is False
+
+
+def test_resume_needs_a_running_hold():
+    state, ctx = to_card(3, kind="dare", turn_seconds=30)
+    refused("wrong_phase", go, state, ctx, state["current"], "resume")
+    fresh, ctx = new(3)
+    refused("wrong_phase", go, fresh, ctx, fresh["current"], "resume")
+
+
+def test_the_hold_ends_by_itself_and_the_turn_timer_goes_on():
+    state, ctx = to_card(3, kind="dare", turn_seconds=60, cards=30)
+    cur = state["current"]
+    held = go(state, ctx, cur, "hold", now=T0 + 20_000)  # 40 s were left
+    assert pure(E.tick, held, at(ctx, T0 + 319_999)) == held
+    out = pure(E.tick, held, at(ctx, T0 + 320_000))
+    assert out["current"] == cur and out["phase"] == "card" and out["card"] == held["card"]
+    assert out["stats"][cur]["timed_out"] == 0 and out["cards_left"] == held["cards_left"]
+    assert out["hold"] == {"until": None, "remaining": None, "used": True}
+    assert E.deadline(out) == T0 + 360_000  # now + the 40 s that were left
+    view = E.view(held, frozenset(), at(ctx, T0 + 320_000))
+    assert view["hold"] == {"until": None, "used": True, "can_hold": False}
+    assert view["progress"]["deadline"] == T0 + 360_000
+    # The turn is lost only when the resumed time is over too.
+    lost = pure(E.tick, out, at(ctx, T0 + 360_000))
+    assert lost["current"] != cur and lost["stats"][cur]["timed_out"] == 1
+
+
+def test_resume_early_gives_back_the_time_that_was_left():
+    state, ctx = to_card(3, kind="dare", turn_seconds=90, cards=30)
+    cur = state["current"]
+    held = go(state, ctx, cur, "hold", now=T0 + 30_000)
+    back = go(held, ctx, cur, "resume", now=T0 + 100_000)
+    assert E.deadline(back) == T0 + 160_000 and back["hold"]["until"] is None
+    assert E.view(back, frozenset(), at(ctx, T0 + 100_000))["progress"]["deadline"] == T0 + 160_000
+
+
+def test_done_during_a_hold_goes_to_the_vote_and_clears_the_hold():
+    state, ctx = to_card(3, kind="dare", turn_seconds=60, cards=30)
+    cur = state["current"]
+    held = go(state, ctx, cur, "hold", now=T0 + 1_000)
+    voting = go(held, ctx, cur, "done", now=T0 + 50_000)
+    assert voting["phase"] == "vote" and E.deadline(voting) == T0 + 70_000
+    assert voting["hold"]["until"] is None and voting["hold"]["remaining"] is None
+    out = pure(E.tick, voting, at(ctx, T0 + 70_000))  # the vote ends as before
+    assert out["phase"] == "choose" and out["stats"][cur]["dares"] == 1
+
+
+def test_the_next_turn_can_hold_again():
+    state, ctx = to_card(2, kind="dare", turn_seconds=30, cards=30)
+    first = state["current"]
+    state = go(state, ctx, first, "hold", now=T0 + 1_000)
+    state = go(state, ctx, first, "done", now=T0 + 2_000)
+    state = go(state, ctx, others(state)[0], "vote", {"agree": True}, now=T0 + 3_000)
+    second = state["current"]
+    assert second != first and state["hold"] == NO_HOLD
+    state = go(state, ctx, second, "choose", {"kind": "dare"}, now=T0 + 4_000)
+    assert hold_view(state, ctx, T0 + 4_000)["can_hold"] is True
+    state = go(state, ctx, second, "hold", now=T0 + 5_000)
+    assert state["hold"]["used"] is True and state["hold"]["remaining"] == 29_000
+    # A pass or a timeout hands over a clean hold too.
+    passed = go(state, ctx, second, "pass", now=T0 + 6_000)
+    assert passed["hold"] == NO_HOLD
+
+
+def test_a_room_without_a_timer_holds_and_resumes_without_a_deadline():
+    state, ctx = to_card(3, kind="dare")
+    cur = state["current"]
+    held = go(state, ctx, cur, "hold", now=T0 + 1_000)
+    assert held["hold"] == {"until": T0 + 301_000, "remaining": None, "used": True}
+    assert E.deadline(held) == T0 + 301_000
+    back = go(held, ctx, cur, "resume", now=T0 + 2_000)
+    assert back["deadline"] is None and E.deadline(back) is None
+    assert E.view(back, frozenset(), at(ctx, T0 + 2_000))["progress"]["deadline"] is None
+    again, _ = to_card(3, kind="dare")
+    held = go(again, ctx, again["current"], "hold", now=T0 + 1_000)
+    out = pure(E.tick, held, at(ctx, T0 + 301_000))  # the hold ends, the turn is not lost
+    assert out["deadline"] is None and out["current"] == again["current"]
+    assert out["stats"][again["current"]]["timed_out"] == 0
+
+
+def test_a_state_without_a_hold_key_keeps_working():
+    state, ctx = to_card(3, kind="dare", turn_seconds=30)
+    old = {k: v for k, v in state.items() if k != "hold"}
+    cur = old["current"]
+    assert E.view(old, frozenset(), ctx)["hold"] == {"until": None, "used": False, "can_hold": True}
+    assert pure(E.tick, old, at(ctx, T0 + 29_999)) == old
+    held = go(old, ctx, cur, "hold", now=T0 + 10_000)
+    assert held["hold"]["remaining"] == 20_000
+    voting = go({k: v for k, v in state.items() if k != "hold"}, ctx, cur, "done")
+    assert voting["phase"] == "vote"
+    timed = pure(E.tick, old, at(ctx, T0 + 30_000))
+    assert timed["stats"][cur]["timed_out"] == 1
+
+
+def test_leave_of_the_current_player_during_a_hold_clears_it():
+    state, ctx = to_card(3, kind="dare", turn_seconds=30, cards=30)
+    cur = state["current"]
+    held = go(state, ctx, cur, "hold", now=T0 + 1_000)
+    out = E.leave(held, cur, at(ctx, T0 + 2_000))
+    assert out["current"] != cur and out["hold"] == NO_HOLD
 
 
 # --- stats, results and awards -------------------------------------------------------------

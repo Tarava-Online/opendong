@@ -54,7 +54,8 @@ class Ctx:
 
 
 class GameError(Exception):
-    """A refused action. ``code``: wrong_phase, not_allowed, invalid_action, not_enough_players."""
+    """A refused action. ``code``: wrong_phase, not_allowed, invalid_action, not_enough_players,
+    hold_used."""
 
     def __init__(self, code: str) -> None:
         super().__init__(code)

@@ -10,7 +10,7 @@ from app.games.engine import Ctx, GameError, PackItem, Player
 from app.games.engines.common import draw, fold, time_ms
 from app.games.registry import ENGINES
 
-CODES = {"wrong_phase", "not_allowed", "invalid_action", "not_enough_players"}
+CODES = {"wrong_phase", "not_allowed", "invalid_action", "not_enough_players", "hold_used"}
 
 
 def make_rng(seed: int) -> random.Random:

@@ -56,6 +56,8 @@ MAX_DATA_BYTES = 8 * 1024
 MAX_DATA_LEVELS = 2
 # Actions of the host only, per game ("" is every game). The engines do not know the host.
 HOST_ACTIONS = {"": frozenset({"confirm", "finish"}), "truth_dare": frozenset({"next"})}
+# Actions of truth_dare that the current player or the host may send.
+HOLD_ACTIONS = frozenset({"hold", "resume"})
 # The SQLSTATE of a row that the insert policy refused.
 _INSUFFICIENT_PRIVILEGE = "42501"
 
@@ -73,7 +75,12 @@ def now_ms() -> int:
 
 
 def game_error(exc: GameError) -> ApiError:
-    status = {"wrong_phase": 409, "not_allowed": 403, "not_enough_players": 409}.get(exc.code)
+    status = {
+        "wrong_phase": 409,
+        "not_allowed": 403,
+        "not_enough_players": 409,
+        "hold_used": 409,
+    }.get(exc.code)
     return ApiError(422, "invalid_action") if status is None else ApiError(status, exc.code)
 
 
@@ -935,6 +942,12 @@ class GameService:
         if entry["left"]:
             raise ApiError(409, "wrong_phase")
         if body.type in HOST_ACTIONS[""] | HOST_ACTIONS.get(room.game, frozenset()):
+            self._need_host(t)
+        elif (
+            room.game == "truth_dare"
+            and body.type in HOLD_ACTIONS
+            and entry["id"] != room.state.get("current")
+        ):  # a hold is for the current player, or for the host
             self._need_host(t)
         action_id = str(body.action_id)
         if action_id in room.recent:  # a repeat changes nothing

@@ -63,6 +63,33 @@ async def test_next_of_truth_dare_belongs_to_the_host(w: World) -> None:
     assert done.status_code == 200, done.text
 
 
+async def test_hold_of_truth_dare_is_for_the_current_player_or_the_host(w: World) -> None:
+    phones = {w.a: w.alice, w.kid: w.alice, w.b: w.bob, w.c: w.carol}
+    room = await play(w, "truth_dare", turn_seconds=60)
+    while phones[room["view"]["player_id"]] is w.alice:  # the host hands the turn to a guest
+        moved = await act(w, w.alice, room, w.a, "next")
+        assert moved.status_code == 200, moved.text
+        room = moved.json()
+    cur = room["view"]["player_id"]
+    other = w.c if cur == w.b else w.b  # neither the host nor the current player
+    chosen = await act(w, phones[cur], room, cur, "choose", {"kind": "dare"})
+    assert chosen.status_code == 200, chosen.text
+    room = chosen.json()
+    assert room["view"]["hold"]["can_hold"] is True
+    refused = await act(w, phones[other], room, other, "hold")
+    assert (refused.status_code, refused.json()["error"]) == (403, "not_allowed")
+    assert (await act(w, phones[other], room, other, "resume")).status_code == 403
+    assert (await get_room(w, phones[other], room)).json()["rev"] == room["rev"]
+    held = await act(w, w.alice, room, w.a, "hold")  # the host, who is not the current player
+    assert held.status_code == 200, held.text
+    assert held.json()["view"]["hold"]["used"] is True
+    again = await act(w, phones[cur], room, cur, "hold")
+    assert (again.status_code, again.json()["error"]) == (409, "hold_used")
+    back = await act(w, phones[cur], room, cur, "resume")  # the current player
+    assert back.status_code == 200, back.text
+    assert back.json()["view"]["hold"]["until"] is None
+
+
 async def test_finish_of_chance_belongs_to_the_host(w: World) -> None:
     room = await play(w, "chance", mode="chore")
     rolled = await act(w, w.bob, room, w.b, "roll")
