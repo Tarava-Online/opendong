@@ -20,15 +20,15 @@ Design: docs/adr/0016-games.md, contract/games.md. Run as ``opendong_owner``.
 
 The downgrade drops the table (and with it every room) and the two functions.
 
-Revision ID: 0025_games
-Revises: 0024_gift_codes
+Revision ID: 0028_games
+Revises: 0027_bearer_consent
 """
 
 # ruff: noqa: S608 - every statement is built only from the constants of this file.
 from alembic import op
 
-revision = "0025_games"
-down_revision = "0024_gift_codes"
+revision = "0028_games"
+down_revision = "0027_bearer_consent"
 branch_labels = None
 depends_on = None
 

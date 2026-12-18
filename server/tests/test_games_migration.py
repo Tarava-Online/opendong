@@ -1,4 +1,4 @@
-"""0025_games as a migration: the downgrade takes the table, its policies and the function away
+"""0028_games as a migration: the downgrade takes the table, its policies and the function away
 (also while rooms exist: they live 24 hours at most), and the upgrade can run again."""
 
 import asyncio
@@ -12,8 +12,8 @@ from tests.test_migrations import _schema
 
 pytestmark = pytest.mark.usefixtures("no_receipts")
 
-BEFORE = "0024_gift_codes"
-HEAD = "0025_games"
+BEFORE = "0027_bearer_consent"
+HEAD = "0028_games"
 # (the table, the functions, the policies, the indexes)
 PRESENT = (1, 2, 5, 3)
 ABSENT = (0, 0, 0, 0)

@@ -1,4 +1,4 @@
-"""The database side of the game rooms (migration 0025): row level security for two tenants as the
+"""The database side of the game rooms (migration 0028): row level security for two tenants as the
 application role, ``games_allowed()`` for every way to hold the right, the insert policy, and the
 shape of the table and of the function."""
 

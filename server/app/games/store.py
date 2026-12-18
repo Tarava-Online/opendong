@@ -1,4 +1,4 @@
-"""The SQL of ``game_rooms`` (migration 0025). Everything runs in a tenant session, so row level
+"""The SQL of ``game_rooms`` (migration 0028). Everything runs in a tenant session, so row level
 security decides what is visible; the statements also name the group or the room.
 
 A room that was not changed for 24 hours is gone for every read here (``updated_at`` is judged by
@@ -15,7 +15,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-# The CHECK on ``game_rooms.state`` in migration 0025_games (MAX_STATE_BYTES there); keep both the
+# The CHECK on ``game_rooms.state`` in migration 0028_games (MAX_STATE_BYTES there); keep both the
 # same. The CHECK measures ``state::text``, and jsonb prints a space after every colon and comma.
 MAX_STATE_BYTES = 256 * 1024
 
