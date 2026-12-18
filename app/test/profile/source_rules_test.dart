@@ -48,7 +48,10 @@ void main() {
     // everyone: colours, a greeting and pictures, nothing of the user.
     // picture_cache.dart keeps loaded pictures in the app's private cache
     // until the session ends (DONG-127).
+    // group_services.dart writes the fal picture (a poem, nothing of the
+    // user) to the temporary folder for the share sheet.
     expect(matching(RegExp(r'writeAs(Bytes|String)|openWrite\(')), [
+      'lib/features/groups/group_services.dart',
       'lib/files/file_platform.dart',
       'lib/files/picture_cache.dart',
       'lib/theme/remote_skin_providers.dart',
