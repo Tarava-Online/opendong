@@ -241,6 +241,8 @@ class ChatService:
                     },
                 )
             ).one()
+            if row.created:
+                await self.access[kind].after_post(s, subject_id, row.message_id)
             message = await self._message(s, kind, subject_id, row.message_id)
         if row.created:
             await self._publish(

@@ -623,7 +623,11 @@ class SuggestionsSection extends ConsumerWidget {
             }
             return Column(
               children: [
-                for (final transfer in data.transfers)
+                // What concerns other people first, the own household last.
+                for (final transfer in [
+                  ...data.transfers.where((t) => !t.household),
+                  ...data.transfers.where((t) => t.household),
+                ])
                   _SuggestionCard(
                     group: group,
                     people: people,
@@ -672,6 +676,7 @@ class _SuggestionCard extends StatelessWidget {
         ? l10n.settlementPaysYou(names.party(from))
         : l10n.settlementMemberToMember(names.party(from), names.party(to));
 
+    final household = transfer.household;
     final (String label, TransferSheetKind sheetKind, String? other)? action =
         iPay && to.kind == PartyKind.member
         ? (l10n.settlementRecordPayment, TransferSheetKind.pay, to.personId)
@@ -693,11 +698,24 @@ class _SuggestionCard extends StatelessWidget {
                 Text(
                   moneyText(l10n, transfer.amount),
                   style: AppTypography.labelLg.copyWith(
-                    color: iPay ? scheme.error : scheme.secondary,
+                    color: household
+                        ? scheme.onSurfaceVariant
+                        : iPay
+                        ? scheme.error
+                        : scheme.secondary,
                   ),
                 ),
               ],
             ),
+            if (household) ...[
+              SizedBox(height: tokens.spaceSm),
+              Text(
+                l10n.settlementHouseholdNote,
+                style: AppTypography.bodyMd.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ],
             if (action != null) ...[
               SizedBox(height: tokens.spaceSm),
               Align(
@@ -705,7 +723,7 @@ class _SuggestionCard extends StatelessWidget {
                 child: FilledButton(
                   // Paying is the main action; recording what others paid
                   // is the quieter one.
-                  style: iPay
+                  style: iPay && !household
                       ? null
                       : FilledButton.styleFrom(
                           backgroundColor: scheme.surfaceContainer,
@@ -725,7 +743,13 @@ class _SuggestionCard extends StatelessWidget {
                       account: iPay || fundPayout ? transfer.payeeAccount : null,
                     ),
                   ),
-                  child: Text(action.$1),
+                  child: Text(
+                    // Who receives confirms at once, so their button keeps
+                    // saying that they record a receipt.
+                    household && iPay
+                        ? l10n.settlementHouseholdRecord
+                        : action.$1,
+                  ),
                 ),
               ),
             ],

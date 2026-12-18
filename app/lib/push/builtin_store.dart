@@ -57,8 +57,15 @@ class BuiltInPushStore {
 
   static const subscriptionKey = 'push_builtin_subscription';
   static const cursorKey = 'push_builtin_cursor';
+  static const instantKey = 'push_builtin_instant';
 
   final SecureKeyValueStore _kv;
+
+  /// Whether the user wants a connection kept open for the subscription.
+  Future<bool> readInstant() async => await _kv.read(instantKey) == 'true';
+
+  Future<void> writeInstant(bool on) =>
+      on ? _kv.write(instantKey, 'true') : _kv.delete(instantKey);
 
   /// Null when there is none, or what is stored is not usable.
   Future<BuiltInSubscription?> read() async {
@@ -105,7 +112,11 @@ class BuiltInPushStore {
     try {
       await _kv.delete(subscriptionKey);
     } finally {
-      await _kv.delete(cursorKey);
+      try {
+        await _kv.delete(cursorKey);
+      } finally {
+        await _kv.delete(instantKey);
+      }
     }
   }
 

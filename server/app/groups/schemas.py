@@ -95,6 +95,32 @@ class GroupOut(BaseModel):
     people_count: int
 
 
+RequestKind = Literal["bearer", "guardian"]
+
+
+class PersonBearerRequestOut(BaseModel):
+    id: uuid.UUID
+    kind: RequestKind
+    to_person_id: uuid.UUID
+    expires_at: datetime
+
+
+class BearerRequestOut(BaseModel):
+    id: uuid.UUID
+    kind: RequestKind
+    person_id: uuid.UUID
+    to_person_id: uuid.UUID
+    requested_by_person_id: uuid.UUID
+    dependent_ids: list[uuid.UUID]
+    created_at: datetime
+    expires_at: datetime
+
+
+class BearerRequestsOut(BaseModel):
+    incoming: list[BearerRequestOut]
+    outgoing: list[BearerRequestOut]
+
+
 class PersonOut(BaseModel):
     id: uuid.UUID
     kind: Literal["member", "dependent"]
@@ -106,6 +132,7 @@ class PersonOut(BaseModel):
     guardian_person_id: uuid.UUID | None
     is_me: bool
     joined_at: datetime
+    bearer_request: PersonBearerRequestOut | None = None
 
 
 class InviteOut(BaseModel):

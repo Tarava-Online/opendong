@@ -5,10 +5,15 @@ import 'package:dongino/api/api_error.dart';
 import 'package:dongino/api/group_models.dart';
 import 'package:dongino/auth/auth_providers.dart';
 import 'package:dongino/auth/session_store.dart';
+import 'package:dongino/features/chat/event_chat_screen.dart';
+import 'package:dongino/features/events/event_files_screen.dart';
 import 'package:dongino/features/profile/notification_section.dart';
 import 'package:dongino/groups/group_providers.dart';
+import 'package:dongino/push/builtin_store.dart';
+import 'package:dongino/push/push_message.dart';
 import 'package:dongino/push/push_platform.dart';
 import 'package:dongino/push/push_registration.dart';
+import 'package:dongino/router/app_router.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -24,7 +29,7 @@ const _put = 'PUT /v1/me/push/subscription';
 const _delete = 'DELETE /v1/me/push/subscription';
 
 SwitchListTile _tile(WidgetTester tester) =>
-    tester.widget<SwitchListTile>(find.byType(SwitchListTile));
+    tester.widget<SwitchListTile>(find.widgetWithText(SwitchListTile, _title));
 
 Future<void> _toggle(WidgetTester tester) =>
     tapVisible(tester, find.text(_title));
@@ -338,6 +343,136 @@ void main() {
       expect(own.scheduler.scheduled, isFalse);
     });
 
+    final instant = find.byKey(const Key('push-instant'));
+    const hint = 'خبر پیام‌ها، عکس‌ها، نهایی شدن دورهمی‌ها و پرداخت‌ها';
+
+    Future<void> toggleInstant(WidgetTester tester) async {
+      await tester.scrollUntilVisible(
+        instant,
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tapVisible(tester, instant);
+    }
+
+    bool instantValue(WidgetTester tester) =>
+        tester.widget<SwitchListTile>(instant).value;
+
+    testWidgets('instant mode is offered only while it is on', (tester) async {
+      await open(tester);
+      expect(instant, findsNothing);
+      await toggle(tester);
+      expect(instant, findsOneWidget);
+      expect(instantValue(tester), isFalse);
+      expect(find.text('اعلان فوری'), findsOneWidget);
+      await toggle(tester);
+      expect(instant, findsNothing);
+    });
+
+    testWidgets('instant mode is not offered with a distributor app', (
+      tester,
+    ) async {
+      await open(
+        tester,
+        subscribed: true,
+        apps: FakeDistributor()..chosen = 'io.heckel.ntfy',
+      );
+      expect(instant, findsNothing);
+    });
+
+    testWidgets('instant mode starts and stops the service', (tester) async {
+      final (_, own) = await open(tester);
+      await toggle(tester);
+      expect(own.service.calls, isNot(contains('start')));
+      expect(find.textContaining(delayed), findsOneWidget);
+
+      await toggleInstant(tester);
+      expect(instantValue(tester), isTrue);
+      expect(own.service.running, isTrue);
+      expect(await own.store.readInstant(), isTrue);
+      expect(find.textContaining(delayed), findsNothing);
+      expect(find.textContaining(hint), findsOneWidget);
+
+      await toggleInstant(tester);
+      expect(instantValue(tester), isFalse);
+      expect(own.service.running, isFalse);
+      expect(find.textContaining(delayed), findsOneWidget);
+    });
+
+    testWidgets('turning notifications off ends instant mode', (tester) async {
+      final (_, own) = await open(tester);
+      await toggle(tester);
+      await toggleInstant(tester);
+      await toggle(tester);
+      expect(own.service.running, isFalse);
+      expect(own.storage.data, isEmpty);
+      await toggle(tester);
+      expect(instantValue(tester), isFalse);
+    });
+
+    testWidgets('logout stops the service', (tester) async {
+      final (_, own) = await open(tester);
+      await toggle(tester);
+      await toggleInstant(tester);
+      await _logout(tester);
+      expect(own.service.running, isFalse);
+      expect(own.storage.data, isEmpty);
+    });
+
+    testWidgets('an expired session stops the service', (tester) async {
+      final (_, own) = await open(tester);
+      await toggle(tester);
+      await toggleInstant(tester);
+      unawaited(
+        containerOf(tester)
+            .read(authControllerProvider.notifier)
+            .sessionExpired(),
+      );
+      await tester.pumpAndSettle();
+      expect(own.service.running, isFalse);
+      expect(own.storage.data, isEmpty);
+    });
+
+    testWidgets('a stored choice is shown and resumed at the start', (
+      tester,
+    ) async {
+      final push = PushFakes()
+        ..subscribed = true
+        ..appServer = pushServer;
+      final own = BuiltInFakes(notifications: push.notifications);
+      // Stored without the distributor: its queue belongs to the test's zone.
+      await own.storage.write(
+        BuiltInPushStore.subscriptionKey,
+        jsonEncode({
+          'origin': pushServer,
+          'topic': 'upAAAAAAAAAAAA',
+          'keys': 'replaced at the registration',
+        }),
+      );
+      await own.storage.write(BuiltInPushStore.instantKey, 'true');
+      await pumpApp(
+        tester,
+        overrides: [
+          ...push.profile.overrides,
+          pushPlatformProvider.overrideWithValue(
+            PushPlatform(
+              distributor: own.distributor,
+              notifications: own.notifications,
+            ),
+          ),
+        ],
+      );
+      await tester.tap(find.text('پروفایل'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        instant,
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      expect(instantValue(tester), isTrue);
+      expect(own.service.running, isTrue);
+    });
+
     testWidgets('coming back to the app looks for messages', (tester) async {
       final (_, own) = await open(tester);
       await toggle(tester);
@@ -458,6 +593,107 @@ void main() {
       expect(tab(tester), 0);
       expect(containerOf(tester).read(currentGroupProvider)!.id, mine);
     });
+
+    const event = '5c1d2e3f-1111-4222-8333-444455556666';
+
+    testWidgets('a chat message opens the chat of its event', (tester) async {
+      final push = PushFakes();
+      await pump(tester, push);
+      push.notifications.onTap!(payload('chat_message', second));
+      // The chat may show a spinner: it never settles.
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+      final chat = tester.widget<EventChatScreen>(find.byType(EventChatScreen));
+      expect(chat.eventId, event);
+      expect(containerOf(tester).read(currentGroupProvider)!.id, second);
+      expect(push.notifications.cancelled, [PushCategory.messages]);
+      // The fake server knows no such event: the usual handling, no crash.
+      expect(tester.takeException(), isNull);
+      containerOf(tester).read(appRouterProvider).pop();
+      await tester.pumpAndSettle();
+      expect(tab(tester), 0);
+    });
+
+    testWidgets('shared files open the gallery of their event', (tester) async {
+      final push = PushFakes();
+      await pump(tester, push);
+      push.notifications.onTap!(payload('event_files', second));
+      await tester.pumpAndSettle();
+      final gallery = tester.widget<EventFilesScreen>(
+        find.byType(EventFilesScreen),
+      );
+      expect(gallery.eventId, event);
+      expect(gallery.groupId, second);
+      expect(push.notifications.cancelled, [PushCategory.files]);
+      expect(tester.takeException(), isNull);
+      containerOf(tester).read(appRouterProvider).pop();
+      await tester.pumpAndSettle();
+      expect(tab(tester), 0);
+    });
+
+    for (final (kind, category) in [
+      ('chat_message', PushCategory.messages),
+      ('event_files', PushCategory.files),
+    ]) {
+      testWidgets('$kind: dismissed on coming back to its open screen', (
+        tester,
+      ) async {
+        // The chat may show a spinner: it never settles.
+        Future<void> frames() async {
+          for (var i = 0; i < 10; i++) {
+            await tester.pump(const Duration(milliseconds: 200));
+          }
+        }
+
+        Future<void> awayAndBack() async {
+          for (final state in [
+            AppLifecycleState.inactive,
+            AppLifecycleState.resumed,
+          ]) {
+            tester.binding.handleAppLifecycleStateChanged(state);
+          }
+          await frames();
+        }
+
+        final push = PushFakes();
+        await pump(tester, push);
+        push.notifications.onTap!(payload(kind, second));
+        await frames();
+        push.notifications.cancelled.clear();
+
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        await frames();
+        expect(push.notifications.cancelled, isEmpty);
+        await awayAndBack();
+        expect(push.notifications.cancelled, [category]);
+
+        containerOf(tester).read(appRouterProvider).pop();
+        await frames();
+        push.notifications.cancelled.clear();
+        await awayAndBack();
+        expect(push.notifications.cancelled, isEmpty);
+      });
+    }
+
+    for (final kind in ['chat_message', 'event_files']) {
+      testWidgets('$kind of an unknown group shows the events', (tester) async {
+        final push = PushFakes();
+        await pump(tester, push);
+        await tester.tap(find.text('پروفایل'));
+        await tester.pumpAndSettle();
+        push.notifications.onTap!(
+          payload(kind, '9c9a6a3e-6b0e-4a39-9f0d-0f3f6a1c2d99'),
+        );
+        await tester.pumpAndSettle();
+        expect(tab(tester), 0);
+        expect(find.byType(EventChatScreen), findsNothing);
+        expect(find.byType(EventFilesScreen), findsNothing);
+        expect(push.notifications.cancelled, isEmpty);
+      });
+    }
 
     testWidgets('signed out: the login screen, no crash', (tester) async {
       final push = PushFakes()

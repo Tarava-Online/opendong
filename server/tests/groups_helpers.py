@@ -73,6 +73,41 @@ class User:
     async def person(self, group: dict, person_id: str, **changes) -> httpx.Response:
         return await self.patch(f"/v1/groups/{group['id']}/people/{person_id}", changes)
 
+    async def accept(self, group: dict, request_id: str) -> httpx.Response:
+        return await self.post(f"/v1/groups/{group['id']}/bearer-requests/{request_id}/accept")
+
+    async def decline(self, group: dict, request_id: str) -> httpx.Response:
+        return await self.post(f"/v1/groups/{group['id']}/bearer-requests/{request_id}/decline")
+
+    async def cancel(self, group: dict, request_id: str) -> httpx.Response:
+        return await self.delete(f"/v1/groups/{group['id']}/bearer-requests/{request_id}")
+
+    async def requests(self, group: dict) -> dict[str, list[dict]]:
+        r = await self.get(f"/v1/groups/{group['id']}/bearer-requests")
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    async def ask(self, group: dict, person_id: str, by: "User", **changes: object) -> dict:
+        """A change of bearer or guardian that needs consent (ADR-0017): the caller asks and
+        ``by`` accepts. Returns the person as the caller sees them afterwards."""
+        r = await self.person(group, person_id, **changes)
+        assert r.status_code == 200, r.text
+        request = r.json()["bearer_request"]
+        assert request is not None, r.text
+        accepted = await by.accept(group, request["id"])
+        assert accepted.status_code == 204, accepted.text
+        return (await self.people(group))[person_id]
+
+    async def dependent_for(
+        self, group: dict, guardian: "User", guardian_id: str, name: str = "Child"
+    ) -> dict:
+        """A dependent the caller (an admin) creates for another member, after that member
+        accepted it."""
+        made = await self.dependent(group, name, guardian_person_id=guardian_id)
+        accepted = await guardian.accept(group, made["bearer_request"]["id"])
+        assert accepted.status_code == 204, accepted.text
+        return (await self.people(group))[made["id"]]
+
     async def leave(self, group: dict) -> httpx.Response:
         return await self.post(f"/v1/groups/{group['id']}/leave")
 

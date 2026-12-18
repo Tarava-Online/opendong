@@ -78,10 +78,27 @@ async def _setup_roles(admin_url: str, owner_pw: str, app_pw: str) -> None:
 
 
 RESET_STATEMENTS = [
-    # 0025_games.
+    # 0028_games.
     "DROP TABLE IF EXISTS game_rooms CASCADE",
     "DROP FUNCTION IF EXISTS games_allowed()",
     "DROP FUNCTION IF EXISTS games_purge_expired()",
+    # 0027_bearer_consent; the triggers go with their functions.
+    "DROP TABLE IF EXISTS bearer_consents CASCADE",
+    "DROP FUNCTION IF EXISTS bearer_consent_people_guard() CASCADE",
+    "DROP FUNCTION IF EXISTS bearer_consent_override_guard() CASCADE",
+    "DROP FUNCTION IF EXISTS bearer_request_create(text, uuid, uuid)",
+    "DROP FUNCTION IF EXISTS bearer_request_accept(uuid)",
+    "DROP FUNCTION IF EXISTS bearer_request_decline(uuid)",
+    "DROP FUNCTION IF EXISTS bearer_request_cancel(uuid)",
+    "DROP FUNCTION IF EXISTS bearer_withdraw(uuid)",
+    "DROP FUNCTION IF EXISTS my_bearer_request_export()",
+    "DROP FUNCTION IF EXISTS push_enqueue_bearer_request(uuid)",
+    "DROP FUNCTION IF EXISTS push_enqueue_bearer_ended(uuid)",
+    "DROP FUNCTION IF EXISTS push_enqueue_bearer_added(uuid)",
+    # 0026_activity_push.
+    "DROP FUNCTION IF EXISTS push_enqueue_chat_message(uuid)",
+    "DROP FUNCTION IF EXISTS push_enqueue_event_file(uuid)",
+    "DROP FUNCTION IF EXISTS push_event_visible(uuid, uuid, uuid)",
     # 0024_gift_codes.
     "DROP TABLE IF EXISTS gift_redemptions, gift_codes CASCADE",
     "DROP FUNCTION IF EXISTS gift_redeem(text)",

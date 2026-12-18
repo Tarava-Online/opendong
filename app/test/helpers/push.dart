@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:dongino/push/push_message.dart';
 import 'package:dongino/push/push_platform.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 
@@ -61,7 +62,9 @@ class FakeDistributor implements PushDistributor {
 class FakeNotifications implements PushNotifications {
   bool allowed = true;
   int permissionRequests = 0;
+  /// The payloads of what was shown.
   final shown = <String>[];
+  final cancelled = <PushCategory>[];
   int cancels = 0;
 
   /// The payload of the notification that started the app.
@@ -75,7 +78,10 @@ class FakeNotifications implements PushNotifications {
   }
 
   @override
-  Future<void> show(String payload) async => shown.add(payload);
+  Future<void> show(PushNotice notice) async => shown.add(notice.toPayload());
+
+  @override
+  Future<void> cancel(PushCategory category) async => cancelled.add(category);
 
   @override
   Future<String?> listen(void Function(String? payload) onTap) async {

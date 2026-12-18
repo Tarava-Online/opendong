@@ -36,9 +36,12 @@ void main() {
     // outlives a logout on purpose (ADR-0009: no second download).
     // fal_store.dart keeps the numbers of the poems already shown and the last
     // known right to open the fal, no name and no text of the user.
+    // gallery_seen_store.dart keeps ids and times for the "new" badges until
+    // the session ends.
     expect(matching(RegExp(r'_kv\.write\(')), [
       'lib/auth/session_store.dart',
       'lib/features/fal/fal_store.dart',
+      'lib/files/gallery_seen_store.dart',
       'lib/files/saved_files.dart',
       'lib/push/builtin_store.dart',
     ]);

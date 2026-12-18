@@ -34,7 +34,7 @@ Future<void> handlePushMessage(
   final notice = PushNotice.parse(content);
   if (notice == null) return;
   try {
-    await notifications.show(notice.toPayload());
+    await notifications.show(notice);
   } on Object {
     // Delivery is best effort.
   }

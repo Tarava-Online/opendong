@@ -77,6 +77,7 @@ def row(world: World, sender: str | None, to: str, amount: int, payee: str | Non
         },
         "to": {"kind": "member", "person_id": world.pid[to]},
         "amount": amount,
+        "household": False,
         "payee_account": None if payee is None else account(payee),
     }
 
@@ -130,6 +131,43 @@ async def test_each_member_sees_only_their_own_transfers(
         assert seen == {"balance": balance, "deposit": 0, "transfers": [transfer]}, name
         pair = {"alice": ("alice", "bob"), "bob": ("alice", "bob")}.get(name, ("carol", "dan"))
         assert_only(world, seen, *pair)
+
+
+async def _set_bearer(world: World, person: str, bearer: str) -> None:
+    pid = world.pid
+    await getattr(world, person).ask(
+        world.group, pid[person], getattr(world, bearer), bearer_person_id=pid[bearer]
+    )
+
+
+async def test_a_transfer_inside_a_household_is_marked(world: World, app_sessionmaker: Sm) -> None:
+    await _set_bearer(world, "bob", "alice")
+    await debt(world, app_sessionmaker, "dan", "dan", "bob", 600)
+    await debt(world, app_sessionmaker, "alice", "alice", "bob", 150)
+    inside = {**row(world, "alice", "bob", 150, payee="bob"), "household": True}
+    alice = await settlement(world.alice, world)
+    assert alice == {"balance": -150, "deposit": 0, "transfers": [inside]}
+    assert_only(world, alice, "alice", "bob")
+    assert (await settlement(world.bob, world))["transfers"] == [
+        row(world, "dan", "bob", 600),
+        {**inside, "payee_account": None},
+    ]
+    # Recorded like any other payment, it leaves only the other one.
+    await pay(world, app_sessionmaker, "bob", "alice", "bob", 150)
+    assert (await settlement(world.alice, world))["transfers"] == []
+    assert (await settlement(world.bob, world))["transfers"] == [row(world, "dan", "bob", 600)]
+
+
+async def test_naming_a_bearer_does_not_steer_the_plan(world: World, app_sessionmaker: Sm) -> None:
+    """Also with the consent of the bearer (ADR-0017), a debtor who names a creditor must not be
+    paired with them: that would show the creditor's balance and card."""
+    await debt(world, app_sessionmaker, "dan", "dan", "alice", 500)
+    await debt(world, app_sessionmaker, "bob", "bob", "carol", 263)
+    before = {name: await settlement(getattr(world, name), world) for name in MEMBERS}
+    pid = world.pid
+    await world.dan.ask(world.group, pid["dan"], world.carol, bearer_person_id=pid["carol"])
+    assert {name: await settlement(getattr(world, name), world) for name in MEMBERS} == before
+    assert_only(world, before["dan"], "dan", "alice")
 
 
 async def test_an_admin_who_takes_no_part_sees_nothing(world: World, app_sessionmaker: Sm) -> None:

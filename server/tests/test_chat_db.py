@@ -358,11 +358,12 @@ async def test_event_visible_to_answers_as_the_body_of_0006(world: World, db_env
                 "start_date": day(),
                 "attendees": [
                     {"person_id": world.pid["alice"]},
-                    {"person_id": world.pid["carol"], "bearer_person_id": world.pid["bob"]},
+                    {"person_id": world.pid["carol"]},
                 ],
             },
         )
     ).json()
+    await world.stored_override(household, "carol", "bob")
     assert (await alice.post(world.url(household, "/publish"))).status_code == 200
     events.append(household)
     never = await world.event(alice, ("alice",), status="draft")

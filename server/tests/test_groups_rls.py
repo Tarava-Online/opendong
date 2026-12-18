@@ -339,7 +339,10 @@ async def test_security_definer_functions(db_env: DbEnv) -> None:
     # are replaced, not added, and the truncate guard is an invoker) and 0022 (2:
     # media_gate_reason as a helper and media_upload_reason for the app); those of 0017 and 0023
     # (the 4 file functions for the app) are in FUNCTIONS. 0024 adds 5 (gift_redeem, gift_state
-    # and media_gift_room for the app, media_unlimited and media_gift_grant as helpers).
-    # 0025 adds 2 (games_allowed and games_purge_expired, for the app).
+    # and media_gift_room for the app, media_unlimited and media_gift_grant as helpers). 0026
+    # adds 3 (push_enqueue_chat_message and push_enqueue_event_file for the app,
+    # push_event_visible as a helper). 0027 adds 11 (5 request and withdraw functions, the
+    # export and 3 push functions for the app, and 2 trigger functions). 0028 adds 2
+    # (games_allowed and games_purge_expired, for the app).
     earlier = 4 + 3 + 2 + 3 + 8 + 6 + 12 + 4 + 7 + 2 + 9 + 28 + 13 + 8 + 2
-    assert total == len(FUNCTIONS) + earlier + 5 + 2
+    assert total == len(FUNCTIONS) + earlier + 5 + 3 + 11 + 2

@@ -38,6 +38,7 @@ class PushState {
     this.servers = const [],
     this.receivers = const [],
     this.builtIn = false,
+    this.instant = false,
     this.problem,
     this.error,
   });
@@ -55,6 +56,10 @@ class PushState {
 
   /// The app receives by itself (meaningful while [on]).
   final bool builtIn;
+
+  /// The built-in receiver keeps a connection open (meaningful while [on] and
+  /// [builtIn]).
+  final bool instant;
   final PushProblem? problem;
   final ApiException? error;
 }
@@ -120,6 +125,7 @@ class PushController extends Notifier<PushState>
     List<String>? servers,
     List<String>? receivers,
     bool? builtIn,
+    bool? instant,
     PushProblem? problem,
     ApiException? error,
   }) {
@@ -130,6 +136,7 @@ class PushController extends Notifier<PushState>
       servers: servers ?? state.servers,
       receivers: receivers ?? state.receivers,
       builtIn: builtIn ?? state.builtIn,
+      instant: instant ?? state.instant,
       problem: problem,
       error: error,
     );
@@ -150,6 +157,34 @@ class PushController extends Notifier<PushState>
     } on Exception {
       return false;
     }
+  }
+
+  Future<bool> _usesInstant() async {
+    if (_platform.distributor case final BuiltInReceiver own) {
+      try {
+        return await own.instant();
+      } on Exception {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  /// The connection that is kept open, for the built-in receiver only.
+  Future<void> setInstant(bool on) async {
+    if (!state.on || !state.builtIn || state.busy) return;
+    final distributor = _platform.distributor;
+    if (distributor is! BuiltInReceiver) return;
+    final own = distributor as BuiltInReceiver;
+    final epoch = _epoch;
+    _set(busy: true);
+    try {
+      await own.setInstant(on);
+    } on Exception {
+      // What is stored says how it ended.
+    }
+    final instant = await _usesInstant();
+    if (_isCurrent(epoch)) _set(instant: instant);
   }
 
   /// The built-in receiver looks for messages while the app is open too.
@@ -186,6 +221,7 @@ class PushController extends Notifier<PushState>
       }
       final receivers = await _receivers();
       final builtIn = await _usesBuiltIn();
+      final instant = builtIn && await _usesInstant();
       if (!_isCurrent(epoch) || state.busy) return;
       _set(
         availability: PushAvailability.ready,
@@ -193,6 +229,7 @@ class PushController extends Notifier<PushState>
         servers: status.servers,
         receivers: receivers,
         builtIn: builtIn,
+        instant: instant,
         problem: status.subscribed ? null : state.problem,
       );
       if (status.subscribed) {
@@ -307,6 +344,7 @@ class PushController extends Notifier<PushState>
         on: stored,
         receivers: installed,
         builtIn: chosen == builtInDistributorName,
+        instant: false,
       );
     } on ApiException catch (e) {
       if (!_isCurrent(epoch)) return;
@@ -341,14 +379,14 @@ class PushController extends Notifier<PushState>
       return;
     }
     await registration.release(deleteSubscription: false);
-    if (_isCurrent(epoch)) _set(on: false);
+    if (_isCurrent(epoch)) _set(on: false, instant: false);
   }
 
   Future<void> _switchOff(PushProblem? problem) async {
     final epoch = _epoch;
     _set(busy: true);
     await _registration.release(deleteSubscription: true);
-    if (_isCurrent(epoch)) _set(on: false, problem: problem);
+    if (_isCurrent(epoch)) _set(on: false, instant: false, problem: problem);
   }
 
   void _complete(PushEndpointData? endpoint) {

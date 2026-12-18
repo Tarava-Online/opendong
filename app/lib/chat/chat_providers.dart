@@ -1,11 +1,14 @@
 import 'dart:async';
 
 import 'package:chat_kit/chat_kit.dart';
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../auth/auth_providers.dart';
 import '../config/app_config.dart';
+import '../core/foreground_tick.dart';
+import '../groups/group_providers.dart';
 import 'chat_auth.dart';
 import 'chat_socket.dart';
 import 'chat_transport.dart';
@@ -221,7 +224,23 @@ final chatControllerProvider = Provider.autoDispose
         sockets: session.sockets,
         evictor: session.evictor,
       );
-      ref.onDispose(controller.dispose);
+      final container = ref.container;
+      ref.onDispose(() {
+        // What was just read is sent first, then the badges are counted again.
+        final flushed = controller.flushRead();
+        controller.dispose();
+        unawaited(
+          flushed.whenComplete(() {
+            try {
+              if (container.read(chatUnreadProvider.exists)) {
+                unawaited(container.read(chatUnreadProvider.notifier).refresh());
+              }
+            } on StateError {
+              // The app is closing.
+            }
+          }),
+        );
+      });
       unawaited(controller.open().catchError((Object _) {}));
       return controller;
     });
@@ -229,3 +248,50 @@ final chatControllerProvider = Provider.autoDispose
 /// The chat of an event of [groupId].
 ConversationRef eventConversation(String groupId, String eventId) =>
     ConversationRef(tenantId: groupId, kind: 'event', subjectId: eventId);
+
+/// Unread messages per event of the current group, only events that have any.
+/// Counted by the server: own, deleted and hidden messages do not count.
+final chatUnreadProvider =
+    NotifierProvider<ChatUnreadController, Map<String, int>>(
+      ChatUnreadController.new,
+    );
+
+class ChatUnreadController extends Notifier<Map<String, int>> {
+  /// Changes with account, group and refresh: older answers are dropped.
+  int _epoch = 0;
+  String? _groupId;
+
+  @override
+  Map<String, int> build() {
+    // Another account never sees what this one fetched.
+    ref.watch(authControllerProvider.select((auth) => auth.user?.id));
+    _groupId = ref.watch(currentGroupProvider.select((g) => g?.id));
+    _epoch++;
+    ref.listen(foregroundTickProvider, (_, _) => unawaited(refresh()));
+    if (_groupId != null) Future.microtask(refresh);
+    return const {};
+  }
+
+  /// A failure keeps what is shown: the badge is a hint, not worth an error.
+  Future<void> refresh() async {
+    if (!ref.mounted) return;
+    final groupId = _groupId;
+    if (groupId == null) return;
+    final epoch = ++_epoch;
+    Map<String, int> next;
+    try {
+      final chats = await ref.read(chatTransportProvider).summaries(groupId);
+      next = {
+        for (final chat in chats)
+          if (chat.kind == 'event' && chat.unread > 0)
+            chat.subjectId: chat.unread,
+      };
+    } on ChatFailure catch (e) {
+      // No longer in the group, or a server without chat.
+      if (!e.isNotFound) return;
+      next = const {};
+    }
+    if (!ref.mounted || epoch != _epoch || mapEquals(next, state)) return;
+    state = next;
+  }
+}

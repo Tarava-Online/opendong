@@ -5,6 +5,7 @@ import asyncio
 import pytest
 
 from tests.conftest import AuthApi
+from tests.expenses_helpers import as_replica
 from tests.groups_helpers import UNKNOWN, User, Users, error
 from tests.test_profile_avatar import png_with_metadata
 
@@ -30,6 +31,7 @@ PERSON_KEYS = {
     "guardian_person_id",
     "is_me",
     "joined_at",
+    "bearer_request",
 }
 NOT_FOUND = (404, "not_found")
 NOT_ADMIN = (403, "not_admin")
@@ -275,8 +277,7 @@ async def test_permissions_on_members(users: Users) -> None:
     for extra in ({"weight_permille": 500}, {"role": "admin"}):
         assert error(await bob.person(group, b, bearer_person_id=c, **extra)) == NOT_ADMIN
     assert (await admin.people(group))[b]["bearer_person_id"] == b
-    r = await bob.person(group, b, bearer_person_id=c)
-    assert r.status_code == 200 and r.json()["bearer_person_id"] == c
+    assert (await bob.ask(group, b, cleo, bearer_person_id=c))["bearer_person_id"] == c
 
     r = await admin.person(group, b, weight_permille=250, role="admin", bearer_person_id=b)
     assert r.status_code == 200
@@ -290,7 +291,7 @@ async def test_permissions_on_members(users: Users) -> None:
 
 @pytest.mark.parametrize("payer", ["the admin", "a third member"])
 async def test_an_admin_names_no_payer_for_another_member(users: Users, payer: str) -> None:
-    admin, bob, _, group, a, b, c = await _household(users)
+    admin, bob, cleo, group, a, b, c = await _household(users)
     bearer = a if payer == "the admin" else c
     refused = (403, "bearer_not_allowed")
     assert error(await admin.person(group, b, bearer_person_id=bearer)) == refused
@@ -306,7 +307,7 @@ async def test_an_admin_names_no_payer_for_another_member(users: Users, payer: s
     )
     # With a payer chosen by the member the admin still names no other one; the reset to self
     # is written.
-    assert (await bob.person(group, b, bearer_person_id=c)).status_code == 200
+    await bob.ask(group, b, cleo, bearer_person_id=c)
     assert error(await admin.person(group, b, bearer_person_id=a)) == refused
     r = await admin.person(group, b, bearer_person_id=b)
     assert r.status_code == 200 and r.json()["bearer_person_id"] == b
@@ -318,7 +319,7 @@ async def test_the_bearer_of_a_dependent(users: Users, actor: str) -> None:
     user = bob if actor == "guardian" else admin
     refused = (403, "bearer_not_allowed")
     # Bob is paid by Cleo, so a child of Bob starts with Cleo.
-    assert (await bob.person(group, b, bearer_person_id=c)).status_code == 200
+    await bob.ask(group, b, cleo, bearer_person_id=c)
     kid = (await bob.dependent(group))["id"]
     for bearer in (a, kid, UNKNOWN):
         assert error(await user.person(group, kid, bearer_person_id=bearer)) == refused
@@ -334,8 +335,8 @@ async def test_the_bearer_of_a_dependent(users: Users, actor: str) -> None:
 
 
 async def test_a_new_guardian_becomes_the_bearer(users: Users) -> None:
-    admin, _, cleo, group, a, b, c = await _household(users)
-    kid = (await admin.dependent(group, guardian_person_id=b))["id"]
+    admin, bob, cleo, group, a, b, c = await _household(users)
+    kid = (await admin.dependent_for(group, bob, b))["id"]
 
     async def state() -> tuple[str, str]:
         person = (await admin.people(group))[kid]
@@ -348,23 +349,28 @@ async def test_a_new_guardian_becomes_the_bearer(users: Users) -> None:
     r = await admin.person(group, kid, guardian_person_id=c, bearer_person_id=b)
     assert error(r) == (403, "bearer_not_allowed")
     assert await state() == (b, b)
-    assert (await admin.person(group, kid, guardian_person_id=c)).status_code == 200
+    await admin.ask(group, kid, cleo, guardian_person_id=c)
     assert await state() == (c, c)
     # Under a new guardian who is paid by someone else the default is that payer.
-    assert (await admin.person(group, kid, guardian_person_id=b)).status_code == 200
+    await admin.ask(group, kid, bob, guardian_person_id=b)
     dan = await users.new("dan")
     d = (await dan.join(admin, group))["my_person_id"]
-    assert (await cleo.person(group, c, bearer_person_id=d)).status_code == 200
-    assert (await admin.person(group, kid, guardian_person_id=c)).status_code == 200
+    await cleo.ask(group, c, dan, bearer_person_id=d)
+    await admin.ask(group, kid, cleo, guardian_person_id=c)
     assert await state() == (c, d)
     # Naming the guardian instead of their payer would make a chain.
-    assert (await admin.person(group, kid, guardian_person_id=b)).status_code == 200
+    await admin.ask(group, kid, bob, guardian_person_id=b)
     r = await admin.person(group, kid, guardian_person_id=c, bearer_person_id=c)
     assert error(r) == (409, "bearer_chain")
     assert await state() == (b, b)
-    r = await admin.person(group, kid, guardian_person_id=c, bearer_person_id=d)
-    assert r.status_code == 200
+    await admin.ask(group, kid, cleo, guardian_person_id=c, bearer_person_id=d)
     assert await state() == (c, d)
+
+
+async def _leftover(api: AuthApi, bearer: str, dependent: str) -> None:
+    """A stored value that the rules no longer allow to be written."""
+    update = "UPDATE group_people SET bearer_person_id = :b WHERE id = :d"
+    await as_replica(api.db_env, (update, {"b": bearer, "d": dependent}))
 
 
 async def _bearers(viewer: User, group: dict, *ids: str) -> list[str]:
@@ -378,12 +384,11 @@ async def test_the_household_follows_its_payer(users: Users) -> None:
     first = (await bob.dependent(group, "one"))["id"]
     second = (await bob.dependent(group, "two"))["id"]
     others = (await cleo.dependent(group, "other"))["id"]
-    r = await bob.person(group, b, bearer_person_id=c)
-    assert r.status_code == 200, r.text
+    await bob.ask(group, b, cleo, bearer_person_id=c)
     assert await _bearers(admin, group, b, first, second, others) == [c, c, c, c]
     assert await _bearers(admin, group, c) == [c]
     # From one payer straight to another.
-    assert (await bob.person(group, b, bearer_person_id=a)).status_code == 200
+    await bob.ask(group, b, admin, bearer_person_id=a)
     assert await _bearers(admin, group, b, first, second, others) == [a, a, a, c]
     # Repeating the value moves nothing; the reset brings the own children back.
     assert (await bob.person(group, b, bearer_person_id=a)).status_code == 200
@@ -397,7 +402,7 @@ async def test_a_reset_moves_only_the_guarded_dependents(users: Users) -> None:
     mine = (await bob.dependent(group, "mine"))["id"]
     theirs = (await cleo.dependent(group, "theirs"))["id"]
     for user, person in ((bob, b), (cleo, c)):
-        assert (await user.person(group, person, bearer_person_id=a)).status_code == 200
+        await user.ask(group, person, admin, bearer_person_id=a)
     assert (await bob.person(group, b, bearer_person_id=b)).status_code == 200
     assert await _bearers(admin, group, mine, theirs) == [b, a]
 
@@ -407,7 +412,7 @@ async def test_an_admins_reset_brings_the_guarded_dependents_back(users: Users) 
     mine = (await bob.dependent(group, "mine"))["id"]
     theirs = (await cleo.dependent(group, "theirs"))["id"]
     for user, person in ((bob, b), (cleo, c)):
-        assert (await user.person(group, person, bearer_person_id=a)).status_code == 200
+        await user.ask(group, person, admin, bearer_person_id=a)
     assert (await admin.person(group, b, bearer_person_id=b)).status_code == 200
     assert await _bearers(admin, group, b, mine, c, theirs) == [b, b, a, a]
 
@@ -416,11 +421,7 @@ async def test_a_dependent_of_another_guardian_does_not_move(api: AuthApi, users
     """Only a leftover value makes a member pay for it without paying for its guardian."""
     admin, bob, cleo, group, a, b, c = await _household(users)
     theirs = (await cleo.dependent(group))["id"]
-    await api.sql(
-        "UPDATE group_people SET bearer_person_id = CAST(:b AS uuid) WHERE id = CAST(:d AS uuid)",
-        b=b,
-        d=theirs,
-    )
+    await _leftover(api, b, theirs)
     assert error(await bob.person(group, b, bearer_person_id=a)) == (409, "bearer_chain")
     assert await _bearers(admin, group, b, theirs) == [b, b]
 
@@ -428,7 +429,7 @@ async def test_a_dependent_of_another_guardian_does_not_move(api: AuthApi, users
 async def test_an_admin_hands_no_dependent_to_their_own_household(users: Users) -> None:
     admin, bob, cleo, group, a, b, c = await _household(users)
     kid = (await bob.dependent(group))["id"]
-    assert (await cleo.person(group, c, bearer_person_id=a)).status_code == 200
+    await cleo.ask(group, c, admin, bearer_person_id=a)
     refused = (403, "guardian_not_allowed")
     for extra in ({}, {"bearer_person_id": a}, {"display_name": "Mine"}):
         assert error(await admin.person(group, kid, guardian_person_id=c, **extra)) == refused
@@ -439,11 +440,10 @@ async def test_an_admin_hands_no_dependent_to_their_own_household(users: Users) 
         "Child",
     )
     # The guardian's own choice is not refused, also when the guardian is an admin.
-    r = await bob.person(group, kid, guardian_person_id=c)
-    assert r.status_code == 200, r.text
+    await bob.ask(group, kid, cleo, guardian_person_id=c)
     assert await _bearers(admin, group, kid) == [a]
     own = (await admin.dependent(group))["id"]
-    assert (await admin.person(group, own, guardian_person_id=c)).status_code == 200
+    await admin.ask(group, own, cleo, guardian_person_id=c)
     assert await _bearers(admin, group, own) == [a]
 
 
@@ -456,15 +456,11 @@ async def test_the_dependents_of_a_gone_payer_go_to_the_guardians_payer(
     d = (await dan.join(admin, group))["my_person_id"]
     # Cleo and the child are paid by Bob.
     cleos = (await cleo.dependent(group, "ck"))["id"]
-    assert (await cleo.person(group, c, bearer_person_id=b)).status_code == 200
+    await cleo.ask(group, c, bob, bearer_person_id=b)
     # Dan is paid by the admin; a leftover value still has Dan's child paid by Bob.
     dans = (await dan.dependent(group, "dk"))["id"]
-    assert (await dan.person(group, d, bearer_person_id=a)).status_code == 200
-    await api.sql(
-        "UPDATE group_people SET bearer_person_id = CAST(:b AS uuid) WHERE id = CAST(:d AS uuid)",
-        b=b,
-        d=dans,
-    )
+    await dan.ask(group, d, admin, bearer_person_id=a)
+    await _leftover(api, b, dans)
     if how == "leave":
         assert (await bob.leave(group)).status_code == 204
     elif how == "removal":
@@ -477,15 +473,15 @@ async def test_the_dependents_of_a_gone_payer_go_to_the_guardians_payer(
 async def test_a_member_who_pays_for_a_member_still_cannot_name_a_payer(users: Users) -> None:
     admin, bob, cleo, group, a, b, c = await _household(users)
     kid = (await bob.dependent(group))["id"]
-    assert (await cleo.person(group, c, bearer_person_id=b)).status_code == 200
+    await cleo.ask(group, c, bob, bearer_person_id=b)
     assert error(await bob.person(group, b, bearer_person_id=a)) == (409, "bearer_chain")
     assert await _bearers(admin, group, b, c, kid) == [b, b, b]  # nothing moved
 
 
 async def test_an_admin_repeating_a_payer_changes_nothing(users: Users) -> None:
-    admin, bob, _, group, _, b, c = await _household(users)
+    admin, bob, cleo, group, _, b, c = await _household(users)
     kid = (await bob.dependent(group))["id"]
-    assert (await bob.person(group, b, bearer_person_id=c)).status_code == 200
+    await bob.ask(group, b, cleo, bearer_person_id=c)
     r = await admin.person(group, b, bearer_person_id=c)
     assert r.status_code == 200 and r.json()["bearer_person_id"] == c
     r = await admin.person(group, b, bearer_person_id=c, weight_permille=750)
@@ -508,12 +504,11 @@ async def test_an_admin_never_takes_over_as_guardian(users: Users) -> None:
         "Child",
     )
     # Handing the dependent to someone else stays an admin's right.
-    assert (await admin.person(group, kid, guardian_person_id=c)).status_code == 200
+    await admin.ask(group, kid, cleo, guardian_person_id=c)
     assert error(await bob.person(group, kid, guardian_person_id=b)) == NOT_ADMIN
     # The guardian hands over, also to the admin, and may not take it back.
-    r = await cleo.person(group, kid, guardian_person_id=a)
-    assert r.status_code == 200, r.text
-    assert (r.json()["guardian_person_id"], r.json()["bearer_person_id"]) == (a, a)
+    handed = await cleo.ask(group, kid, admin, guardian_person_id=a)
+    assert (handed["guardian_person_id"], handed["bearer_person_id"]) == (a, a)
     assert error(await cleo.person(group, kid, guardian_person_id=c)) == NOT_ADMIN
     # An admin who is the guardian may say so again.
     assert (await admin.person(group, kid, guardian_person_id=a)).status_code == 200
@@ -540,8 +535,8 @@ async def test_permissions_on_dependents(users: Users) -> None:
         assert error(await user.person(group, pid, role="member")) == (400, "invalid_field")
     assert error(await bob.person(group, pid, display_name="  ")) == (400, "invalid_display_name")
     # The admin.
-    r = await admin.person(group, pid, guardian_person_id=c, display_name="Dina")
-    assert r.status_code == 200 and r.json()["guardian_person_id"] == c
+    handed = await admin.ask(group, pid, cleo, guardian_person_id=c, display_name="Dina")
+    assert handed["guardian_person_id"] == c
     assert error(await bob.person(group, pid, weight_permille=1)) == NOT_ADMIN
     for bad in (pid, UNKNOWN):
         assert error(await admin.person(group, pid, guardian_person_id=bad)) == (
@@ -578,12 +573,17 @@ async def test_person_update_schema(users: Users, body: dict) -> None:
 
 
 async def test_dependent_create_rules(users: Users) -> None:
-    admin, bob, _, group, a, b, c = await _household(users)
+    admin, bob, cleo, group, a, b, c = await _household(users)
     url = f"/v1/groups/{group['id']}/dependents"
     base = {"display_name": "Kid", "weight_permille": 500}
     assert error(await bob.post(url, {**base, "guardian_person_id": c})) == NOT_ADMIN
     assert (await bob.dependent(group, guardian_person_id=b))["guardian_person_id"] == b
-    assert (await admin.dependent(group, guardian_person_id=c))["guardian_person_id"] == c
+    # For another member it waits under the admin until that member accepts.
+    waiting = await admin.dependent(group, guardian_person_id=c)
+    assert waiting["guardian_person_id"] == waiting["bearer_person_id"] == a
+    assert waiting["bearer_request"]["to_person_id"] == c
+    assert (await cleo.accept(group, waiting["bearer_request"]["id"])).status_code == 204
+    assert (await admin.people(group))[waiting["id"]]["guardian_person_id"] == c
     kid = await admin.dependent(group)
     assert kid["guardian_person_id"] == kid["bearer_person_id"] == a
     for guardian in (kid["id"], UNKNOWN):
@@ -596,14 +596,14 @@ async def test_dependent_create_rules(users: Users) -> None:
     # A guardian whose share someone else pays: the child's goes to the same payer, no chain.
     dan = await users.new("dan")
     d = (await dan.join(admin, group))["my_person_id"]
-    assert (await dan.person(group, d, bearer_person_id=a)).status_code == 200
+    await dan.ask(group, d, admin, bearer_person_id=a)
     kid = await dan.dependent(group)
     assert (kid["guardian_person_id"], kid["bearer_person_id"]) == (d, a)
 
 
 async def test_an_admin_creates_no_dependent_they_would_pay_for(users: Users) -> None:
     admin, bob, cleo, group, a, b, c = await _household(users)
-    assert (await bob.person(group, b, bearer_person_id=a)).status_code == 200
+    await bob.ask(group, b, admin, bearer_person_id=a)
     before = await admin.people(group)
     url = f"/v1/groups/{group['id']}/dependents"
     body = {"display_name": "Kid", "weight_permille": 500, "guardian_person_id": b}
@@ -613,7 +613,7 @@ async def test_an_admin_creates_no_dependent_they_would_pay_for(users: Users) ->
     kid = await bob.dependent(group, "Kid")
     assert (kid["guardian_person_id"], kid["bearer_person_id"]) == (b, a)
     # A guardian the admin does not pay for.
-    kid = await admin.dependent(group, guardian_person_id=c)
+    kid = await admin.dependent_for(group, cleo, c)
     assert (kid["guardian_person_id"], kid["bearer_person_id"]) == (c, c)
 
 
@@ -622,13 +622,13 @@ async def test_bearer_rules(users: Users) -> None:
     kid = await admin.dependent(group)
     chain = (409, "bearer_chain")
     # b is paid by c.
-    assert (await bob.person(group, b, bearer_person_id=c)).status_code == 200
+    await bob.ask(group, b, cleo, bearer_person_id=c)
     # a would be paid by b, who does not pay their own share.
     assert error(await admin.person(group, a, bearer_person_id=b)) == chain
     # c pays b, so c cannot get another bearer.
     assert error(await cleo.person(group, c, bearer_person_id=a)) == chain
     # a pays only the own child, who moves along and back.
-    assert (await admin.person(group, a, bearer_person_id=c)).status_code == 200
+    await admin.ask(group, a, cleo, bearer_person_id=c)
     assert await _bearers(admin, group, a, kid["id"]) == [c, c]
     assert (await admin.person(group, a, bearer_person_id=a)).status_code == 200
     for bad in (kid["id"], UNKNOWN):
@@ -642,11 +642,17 @@ async def test_bearer_rules(users: Users) -> None:
 
 
 async def test_parallel_bearer_changes_make_no_chain(users: Users) -> None:
-    _, bob, cleo, group, _, b, c = await _household(users)
-    results = await asyncio.gather(
-        bob.person(group, b, bearer_person_id=c), cleo.person(group, c, bearer_person_id=b)
-    )
-    assert sorted(r.status_code for r in results) == [200, 409]
+    admin, bob, cleo, group, _, b, c = await _household(users)
+    asked = [
+        await bob.person(group, b, bearer_person_id=c),
+        await cleo.person(group, c, bearer_person_id=b),
+    ]
+    assert [r.status_code for r in asked] == [200, 200]
+    bobs, cleos = (r.json()["bearer_request"]["id"] for r in asked)
+    results = await asyncio.gather(cleo.accept(group, bobs), bob.accept(group, cleos))
+    assert sorted(r.status_code for r in results) == [204, 409]
+    stored = sorted(await _bearers(admin, group, b, c))
+    assert stored in ([b, b], [c, c])
 
 
 # ---------------------------------------------------------------- last admin, leaving, removal
@@ -693,12 +699,12 @@ async def test_leave_and_removal_cascade(api: AuthApi, users: Users, by_removal:
     admin, bob, cleo, group, a, b, c = await _household(users)
     bobs_kid = await bob.dependent(group, "bk")
     # Bob pays for Cleo, for Cleo's child and for Dan.
-    assert (await cleo.person(group, c, bearer_person_id=b)).status_code == 200
+    await cleo.ask(group, c, bob, bearer_person_id=b)
     cleos_kid = await cleo.dependent(group, "ck")
     assert cleos_kid["bearer_person_id"] == b
     dan = await users.new("dan")
     d = (await dan.join(admin, group))["my_person_id"]
-    assert (await dan.person(group, d, bearer_person_id=b)).status_code == 200
+    await dan.ask(group, d, bob, bearer_person_id=b)
     await admin.patch(f"/v1/groups/{group['id']}", {"custodian_person_id": b})
 
     if by_removal:
@@ -724,7 +730,7 @@ async def test_leave_and_removal_cascade(api: AuthApi, users: Users, by_removal:
 async def test_account_deletion_leaves_groups_and_promotes(api: AuthApi, users: Users) -> None:
     admin, bob, cleo, group, a, b, c = await _household(users)
     kid = await admin.dependent(group)
-    assert (await bob.person(group, b, bearer_person_id=a)).status_code == 200
+    await bob.ask(group, b, admin, bearer_person_id=a)
     solo = await admin.create_group("solo")
     theirs = await cleo.create_group("cleo's")
     await admin.join(cleo, theirs)

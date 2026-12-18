@@ -5,6 +5,7 @@ import 'package:dongino/push/builtin_distributor.dart';
 import 'package:dongino/push/builtin_job.dart';
 import 'package:dongino/push/builtin_poller.dart';
 import 'package:dongino/push/builtin_store.dart';
+import 'package:dongino/push/instant_service.dart';
 import 'package:webpush_encryption/webpush_encryption.dart';
 
 import 'fakes.dart';
@@ -29,6 +30,19 @@ class FakeScheduler implements PushJobScheduler {
   }
 }
 
+class FakeInstantService implements InstantService {
+  /// `start` and `stop`, in order.
+  final calls = <String>[];
+
+  bool get running => calls.lastOrNull == 'start';
+
+  @override
+  Future<void> start() async => calls.add('start');
+
+  @override
+  Future<void> stop() async => calls.add('stop');
+}
+
 /// The real combined distributor over a fake phone: no distributor app unless
 /// [apps] says so.
 class BuiltInFakes {
@@ -42,6 +56,7 @@ class BuiltInFakes {
   final FakeNotifications notifications;
   final storage = MemoryKeyValueStore();
   final scheduler = FakeScheduler();
+  final service = FakeInstantService();
 
   /// What the push server holds: one JSON line each.
   final lines = <String>[];
@@ -63,6 +78,7 @@ class BuiltInFakes {
     store: store,
     poller: poller,
     scheduler: scheduler,
+    service: service,
   );
 }
 

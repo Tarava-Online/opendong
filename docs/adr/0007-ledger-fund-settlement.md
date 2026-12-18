@@ -303,6 +303,24 @@ A person who left or deleted their account with an open balance stays in the net
 deleted account is shown as "deleted member"). The active side settles with them by the rule
 for inactive sides above.
 
+Amended 2026-12-16 (DONG-134): **households in the answer.** Shares go to the bearer, but a
+payer's amount and a personal debt stay with the named person, so two people of one household
+can be on opposite sides and the plan can pair them. `settlementMine` marks such a transfer
+`household` (both sides are active members with the same live bearer). The app shows it last
+and says that no money may need to move. It is recorded as an ordinary payment with the
+ordinary confirmation; nothing is posted by itself.
+
+- **The mark is never an input of the plan.** A member names their bearer alone, without the
+  other's consent (ADR-0004, R1). A first version set households off before everyone else; its
+  security review showed that a debtor could name any creditor as bearer, be paired with them,
+  and read their exact balance and card. Pairing by household needs a consent step first.
+  Amended 2026-12-16 (DONG-135, [ADR-0017](0017-bearer-consent.md)): a bearer now accepts, but
+  that is consent to pay, not to show a balance or a card. The mark stays a label.
+- Rejected: one merged balance per household, paid to the bearer. The journal, the pending
+  adjustment, the payee check and the open-state guard are all per person, so a payment to a
+  bearer who is in debt would leave both people open and neither could leave the group.
+  Merging in the journal would show a personal debt to the bearer.
+
 ### Who sees what
 
 | data | the member | custodian | admin | other members |
@@ -612,6 +630,9 @@ rules, limits and object key rules of ADR-0006.
   happens outside the app, and the offer is visible to members.
 - Naming a member as payer or bearer still needs no consent; now it also moves balances at
   finalize. Reopen is the remedy.
+  Amended 2026-12-16 (DONG-135, [ADR-0017](0017-bearer-consent.md)): a member's live bearer and a
+  dependent's guardian now change only when the named person accepts. Finalize itself still asks
+  nobody, and a guest's sponsor needs no consent.
 - Leaving a group now needs a zero balance, so one member's open item can delay another's
   leaving until it is confirmed, rejected or cancelled.
 

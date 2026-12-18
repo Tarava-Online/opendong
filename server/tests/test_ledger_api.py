@@ -311,8 +311,9 @@ async def test_a_deleted_account_blocks_the_reopen(world: World, std: Standard) 
 async def test_a_reopen_that_takes_the_view_away_stands(db_env: DbEnv, world: World) -> None:
     """Dan, an admin, sees the event as the bearer of Carol at the finalize. By the reopen
     Carol bears her own share again, so Dan may not see it: the answer is 204 without a body."""
-    r = await world.carol.person(world.group, world.pid["carol"], bearer_person_id=world.pid["dan"])
-    assert r.status_code == 200, r.text
+    await world.carol.ask(
+        world.group, world.pid["carol"], world.dan, bearer_person_id=world.pid["dan"]
+    )
     event = await world.event(world.alice, ("alice", "carol"))
     await add(world.alice, world, event, lump(world, {"alice": 100}))
     await ok(await world.alice.post(world.url(event, "/finalize")))

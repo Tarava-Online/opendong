@@ -742,13 +742,23 @@ from source through the hook for every shipped ABI at `minSdk` 26; the licence f
 
 Residual: flash storage may keep old encrypted blocks; they are useless without the key.
 
-### Push (phase 3, extension points only)
+### Push (phase 3)
 
-A new notice kind `chat_message` in the outbox of ADR-0008, with `id` = the subject id, content
-free as all payloads. Coalesced to one pending notice per session and conversation (the existing
-unique key), and not queued for a session that has an open socket (the gateway's presence set in
-Redis). Recipients come from `chat_audience`, minus the sender. Mute settings, the enqueue
-function and timing are designed with phase 3.
+Built 2026-12-16 with migration `0026_activity_push`. A notice of kind `chat_message` in the outbox
+of ADR-0008, with `id` = the subject id (the event), content free as all payloads. Coalesced to one
+row per session and conversation (the existing unique key). Recipients come from `chat_audience`,
+minus the sender. Functions, timing and merging are in ADR-0008.
+
+The module knows nothing of push: `ChatService.send` calls `ChatAccess.after_post` in the
+transaction of a send that stored a new message, and the host's adapter for `event` queues the
+notice. An edit, a delete, a reaction and a replayed send queue nothing.
+
+The server does not look at open sockets. A notice waits 5 seconds, and the sender drops it when
+the recipient has nothing unread in the conversation any more: whoever is reading the chat has
+marked it read by then. This also covers reading on another device.
+
+There is no mute setting on the server. A user mutes chat notifications on the phone, through
+their Android notification channel.
 
 ### Reuse and licence
 

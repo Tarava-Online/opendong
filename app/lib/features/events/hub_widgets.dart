@@ -58,8 +58,16 @@ class HubTabs extends StatelessWidget {
     required this.onMap,
     this.onChat,
     this.onGallery,
+    this.unreadMessages = 0,
+    this.newFiles = 0,
     super.key,
   });
+
+  /// Messages not read yet, on the chat tab.
+  final int unreadMessages;
+
+  /// Shared files not seen yet, on the gallery tab.
+  final int newFiles;
 
   /// Null keeps the gallery tab disabled ("coming soon").
   final VoidCallback? onGallery;
@@ -88,6 +96,9 @@ class HubTabs extends StatelessWidget {
             'chat',
             l10n.chatTile,
             note: onChat == null ? l10n.comingSoon : null,
+            badge: unreadMessages == 0
+                ? null
+                : NewsBadge.messages(unreadMessages),
             onTap: onChat,
           ),
           _tab(
@@ -95,6 +106,7 @@ class HubTabs extends StatelessWidget {
             'gallery',
             l10n.galleryTile,
             note: onGallery == null ? l10n.comingSoon : null,
+            badge: newFiles == 0 ? null : NewsBadge.files(newFiles),
             onTap: onGallery,
           ),
           _tab(context, 'map', l10n.tabMap, onTap: onMap),
@@ -109,6 +121,7 @@ class HubTabs extends StatelessWidget {
     String label, {
     bool selected = false,
     String? note,
+    Widget? badge,
     VoidCallback? onTap,
   }) {
     final scheme = Theme.of(context).colorScheme;
@@ -138,9 +151,18 @@ class HubTabs extends StatelessWidget {
                 children: [
                   FittedBox(
                     fit: BoxFit.scaleDown,
-                    child: Text(
-                      label,
-                      style: AppTypography.labelSm.copyWith(color: color),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          label,
+                          style: AppTypography.labelSm.copyWith(color: color),
+                        ),
+                        if (badge != null) ...[
+                          SizedBox(width: tokens.spaceXs),
+                          badge,
+                        ],
+                      ],
                     ),
                   ),
                   if (note != null)

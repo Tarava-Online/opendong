@@ -74,9 +74,9 @@ class NotificationSection extends ConsumerWidget {
     };
   }
 
-  /// The app delivers by itself, or would do so without asking.
+  /// The app delivers by itself and late, or would do so without asking.
   bool _delayed(PushState push) => push.on
-      ? push.builtIn
+      ? push.builtIn && !push.instant
       : push.receivers.length == 1 &&
             push.receivers.single == builtInDistributorName;
 
@@ -113,20 +113,40 @@ class NotificationSection extends ConsumerWidget {
                 subtitle: Text(l10n.pushStatusFailed),
                 onTap: controller.refresh,
               )
-            : SwitchListTile(
-                secondary: icon,
-                title: title,
-                subtitle: Text(_description(l10n, push)),
-                value: push.on,
-                onChanged: enabled
-                    ? (value) {
-                        if (value) {
-                          controller.turnOn((list) => _pick(context, list));
-                        } else {
-                          controller.turnOff();
-                        }
-                      }
-                    : null,
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SwitchListTile(
+                    secondary: icon,
+                    title: title,
+                    subtitle: Text(_description(l10n, push)),
+                    value: push.on,
+                    onChanged: enabled
+                        ? (value) {
+                            if (value) {
+                              controller.turnOn((list) => _pick(context, list));
+                            } else {
+                              controller.turnOff();
+                            }
+                          }
+                        : null,
+                  ),
+                  if (push.availability == PushAvailability.ready &&
+                      push.on &&
+                      push.builtIn)
+                    SwitchListTile(
+                      key: const Key('push-instant'),
+                      // In line with the text of the switch above.
+                      secondary: const SizedBox.square(dimension: 24),
+                      title: Text(
+                        l10n.pushInstantTitle,
+                        style: AppTypography.bodyMd,
+                      ),
+                      subtitle: Text(l10n.pushInstantHint),
+                      value: push.instant,
+                      onChanged: enabled ? controller.setInstant : null,
+                    ),
+                ],
               ),
       ),
     );
