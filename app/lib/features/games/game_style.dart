@@ -21,6 +21,183 @@ abstract final class GameColors {
   static const danger = Color(0xFFB3261E);
 }
 
+/// What a game screen paints with, in one brightness. Every colour of the
+/// restyled screens comes from here and nowhere else.
+class GameTone {
+  const GameTone({
+    required this.ink,
+    required this.onInk,
+    required this.accent,
+    required this.accentSoft,
+    required this.onAccentSoft,
+    required this.second,
+    required this.series,
+  });
+
+  /// The strong colour: main button, ring, big text. Readable on the page.
+  final Color ink;
+
+  /// Text on [ink].
+  final Color onInk;
+
+  /// The decorative gold, saffron, brass or rose: rims, ticks, bars. Not text.
+  final Color accent;
+
+  /// A chip in the accent, and the text on it.
+  final Color accentSoft;
+  final Color onAccentSoft;
+
+  /// The second hue (indigo, plum, brown, tea red); readable as text.
+  final Color second;
+
+  /// Three distinct colours for the parts of a chart.
+  final List<Color> series;
+}
+
+/// The palette of each game, in ONE place: a [GameTone] per brightness. The
+/// light hexes are the owner's mockups; the dark ones are lighter variants so
+/// that text keeps a contrast of 4.5 on the dark surfaces.
+abstract final class GamePalette {
+  /// The palette of the results (the end of every game).
+  static const results = 'results';
+
+  /// Dark text for anything painted on an `accent` (it is always light).
+  static const onAccent = Color(0xFF2A1A12);
+
+  static const _pantomime = (
+    light: GameTone(
+      ink: Color(0xFF1B3434),
+      onInk: Color(0xFFFFFFFF),
+      accent: Color(0xFFE8B931),
+      accentSoft: Color(0xFFFFE08F),
+      onAccentSoft: Color(0xFF432A1E),
+      second: Color(0xFF432A1E),
+      series: [Color(0xFFE8B931), Color(0xFF1B3434), Color(0xFF8A6A55)],
+    ),
+    dark: GameTone(
+      ink: Color(0xFFB6D4D3),
+      onInk: Color(0xFF1B3434),
+      accent: Color(0xFFE8B931),
+      accentSoft: Color(0xFF4A3B0C),
+      onAccentSoft: Color(0xFFFFE08F),
+      second: Color(0xFFE6BEAD),
+      series: [Color(0xFFE8B931), Color(0xFFB6D4D3), Color(0xFFC9A38F)],
+    ),
+  );
+
+  static const _esmFamil = (
+    light: GameTone(
+      ink: Color(0xFF432A1E),
+      onInk: Color(0xFFFFFFFF),
+      accent: Color(0xFFC9A227),
+      accentSoft: Color(0xFFF6E7B0),
+      onAccentSoft: Color(0xFF432A1E),
+      second: Color(0xFF2F3E7A),
+      series: [Color(0xFFC9A227), Color(0xFF2F3E7A), Color(0xFF8A6A55)],
+    ),
+    dark: GameTone(
+      ink: Color(0xFFE6BEAD),
+      onInk: Color(0xFF3A2218),
+      accent: Color(0xFFE3C04F),
+      accentSoft: Color(0xFF4A3D10),
+      onAccentSoft: Color(0xFFFFE9A8),
+      second: Color(0xFFB4BFF2),
+      series: [Color(0xFFE3C04F), Color(0xFFB4BFF2), Color(0xFFC9A38F)],
+    ),
+  );
+
+  static const _results = (
+    light: GameTone(
+      ink: Color(0xFF432A1E),
+      onInk: Color(0xFFFFFFFF),
+      accent: Color(0xFFC9A227),
+      accentSoft: Color(0xFFFFE08F),
+      onAccentSoft: Color(0xFF432A1E),
+      second: Color(0xFF3B1E3F),
+      series: [Color(0xFFC9A227), Color(0xFF76527A), Color(0xFFD9A38F)],
+    ),
+    dark: GameTone(
+      ink: Color(0xFFE6BEAD),
+      onInk: Color(0xFF3A2218),
+      accent: Color(0xFFE3C04F),
+      accentSoft: Color(0xFF4A3D10),
+      onAccentSoft: Color(0xFFFFE9A8),
+      second: Color(0xFFE3BDEA),
+      series: [Color(0xFFE3C04F), Color(0xFFC99BD0), Color(0xFFE8B5A2)],
+    ),
+  );
+
+  // For the truth-or-dare screen (a later step): plum, brown, rose.
+  static const _truthDare = (
+    light: GameTone(
+      ink: Color(0xFF3B1E3F),
+      onInk: Color(0xFFFFFFFF),
+      accent: Color(0xFFD9A38F),
+      accentSoft: Color(0xFFF6DCD2),
+      onAccentSoft: Color(0xFF3B1E3F),
+      second: Color(0xFF432A1E),
+      series: [Color(0xFFD9A38F), Color(0xFF76527A), Color(0xFF8A6A55)],
+    ),
+    dark: GameTone(
+      ink: Color(0xFFE3BDEA),
+      onInk: Color(0xFF2E1631),
+      accent: Color(0xFFE8B5A2),
+      accentSoft: Color(0xFF4A2E3E),
+      onAccentSoft: Color(0xFFFFDFD3),
+      second: Color(0xFFE6BEAD),
+      series: [Color(0xFFE8B5A2), Color(0xFFC99BD0), Color(0xFFC9A38F)],
+    ),
+  );
+
+  // For the chance and qahvechi screens (a later step): brown, brass, tea red.
+  static const _chance = (
+    light: GameTone(
+      ink: Color(0xFF432A1E),
+      onInk: Color(0xFFFFFFFF),
+      accent: Color(0xFFC9A227),
+      accentSoft: Color(0xFFF6E7B0),
+      onAccentSoft: Color(0xFF432A1E),
+      second: Color(0xFF8E1630),
+      series: [Color(0xFFC9A227), Color(0xFF8E1630), Color(0xFF8A6A55)],
+    ),
+    dark: GameTone(
+      ink: Color(0xFFE6BEAD),
+      onInk: Color(0xFF3A2218),
+      accent: Color(0xFFE3C04F),
+      accentSoft: Color(0xFF4A3D10),
+      onAccentSoft: Color(0xFFFFE9A8),
+      second: Color(0xFFFFB3BE),
+      series: [Color(0xFFE3C04F), Color(0xFFFFB3BE), Color(0xFFC9A38F)],
+    ),
+  );
+
+  /// Every palette id: the game ids and [results].
+  static const ids = [
+    GameIds.pantomime,
+    GameIds.esmFamil,
+    results,
+    GameIds.truthDare,
+    GameIds.chance,
+  ];
+
+  /// The tone of [id] (a game id, or [results]) in [brightness]. An unknown
+  /// id gets the results palette.
+  static GameTone of(String id, Brightness brightness) {
+    final pair = switch (id) {
+      GameIds.pantomime => _pantomime,
+      GameIds.esmFamil => _esmFamil,
+      GameIds.truthDare => _truthDare,
+      GameIds.chance => _chance,
+      _ => _results,
+    };
+    return brightness == Brightness.dark ? pair.dark : pair.light;
+  }
+
+  /// The tone of [id] for the theme of [context].
+  static GameTone at(BuildContext context, String id) =>
+      of(id, Theme.of(context).brightness);
+}
+
 /// The names of the tiles in `assets/games/tiles`.
 abstract final class GameTiles {
   static const fal = 'fal';

@@ -7,6 +7,7 @@ import '../../games/room_controller.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
+import 'game_pieces.dart';
 import 'game_style.dart';
 import 'game_widgets.dart';
 import 'games_text.dart';
@@ -130,47 +131,160 @@ class _EsmFamilScreenState extends State<EsmFamilScreen> {
     };
   }
 
+  /// One ruled line of the notebook: the column, the input, a gold tick once
+  /// something is written.
+  Widget _ruledRow(
+    AppLocalizations l10n,
+    EsmFamilView view,
+    RoomPlayer player,
+    String col,
+    GameTone tone, {
+    required bool last,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final controller = _field(view, player.id, col);
+    final filled = controller.text.trim().isNotEmpty;
+    return Container(
+      key: Key('ef-row-line-${player.id}-$col'),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      decoration: BoxDecoration(
+        border: last
+            ? null
+            : Border(bottom: BorderSide(color: scheme.outlineVariant)),
+      ),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 76,
+            child: Text(
+              columnName(l10n, col),
+              style: AppTypography.titleMd.copyWith(color: scheme.onSurface),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: TextField(
+              key: Key('ef-field-${player.id}-$col'),
+              controller: controller,
+              maxLength: 40,
+              textInputAction: TextInputAction.next,
+              onChanged: (_) {
+                setState(() {});
+                _changed(player.id);
+              },
+              style: AppTypography.bodyMd.copyWith(
+                color: scheme.onSurface,
+                fontSize: 16,
+              ),
+              decoration: InputDecoration(
+                hintText: l10n.gamesEfHint(view.letter),
+                hintStyle: AppTypography.bodyMd.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+                counterText: '',
+                filled: false,
+                border: UnderlineInputBorder(
+                  borderSide: BorderSide(color: scheme.outlineVariant),
+                ),
+                enabledBorder: UnderlineInputBorder(
+                  borderSide: BorderSide(color: scheme.outlineVariant),
+                ),
+                focusedBorder: UnderlineInputBorder(
+                  borderSide: BorderSide(color: tone.second, width: 2),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          SizedBox(
+            width: 28,
+            child: filled
+                ? Icon(
+                    Icons.check_circle_outline,
+                    key: Key('ef-tick-${player.id}-$col'),
+                    color: tone.accent,
+                    size: 26,
+                  )
+                : null,
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _write(BuildContext context, EsmFamilView view) {
     final l10n = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     final tokens = Theme.of(context).extension<AppTokens>()!;
+    final tone = GamePalette.at(context, GameIds.esmFamil);
     final room = widget.room;
-    return GameShell(
-      room: room,
-      controller: widget.controller,
+    final deadline = room.deadline;
+    final line = roundLine(l10n, room);
+    return GamePage(
       children: [
-        Countdown(
-          controller: widget.controller,
-          deadline: room.deadline,
-          size: 40,
-        ),
-        BigPanel(
-          color: scheme.primaryContainer,
-          child: Column(
-            children: [
-              Text(
-                l10n.gamesEfLetter,
-                style: AppTypography.labelLg.copyWith(
-                  color: scheme.onPrimaryContainer,
-                ),
+        Row(
+          children: [
+            Container(
+              width: 88,
+              height: 88,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: cardColor(scheme),
+                borderRadius: BorderRadius.circular(22),
+                border: Border.all(color: tone.accent, width: 3),
+                boxShadow: softShadow,
               ),
-              Text(
+              child: Text(
                 view.letter,
                 key: const Key('ef-letter'),
                 style: AppTypography.displayLg.copyWith(
-                  fontSize: 64,
-                  color: scheme.onPrimaryContainer,
+                  fontSize: 52,
+                  height: 1.2,
+                  color: tone.ink,
                 ),
               ),
-            ],
-          ),
+            ),
+            SizedBox(width: tokens.spaceMd),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    l10n.gamesEfLetter,
+                    style: AppTypography.bodySm.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                  if (line != null)
+                    Text(
+                      line,
+                      key: const Key('ef-round'),
+                      style: AppTypography.titleMd,
+                    ),
+                ],
+              ),
+            ),
+            if (deadline != null)
+              PaletteRing(
+                controller: widget.controller,
+                deadline: deadline,
+                tone: tone,
+                color: tone.second,
+                totalMs: roomTotalMs(room),
+                size: 84,
+                fontSize: 20,
+              ),
+          ],
         ),
         for (final player in room.mine) ...[
-          SizedBox(height: tokens.spaceMd),
+          SizedBox(height: tokens.spaceLg),
           if (room.mine.length > 1)
-            Text(
-              l10n.gamesEfFor(player.name),
-              style: AppTypography.titleMd,
+            Padding(
+              padding: EdgeInsets.only(bottom: tokens.spaceSm),
+              child: Text(
+                l10n.gamesEfFor(player.name),
+                style: AppTypography.titleMd,
+              ),
             ),
           if (view.submitted.contains(player.id))
             Padding(
@@ -179,30 +293,47 @@ class _EsmFamilScreenState extends State<EsmFamilScreen> {
                 l10n.gamesEfSent,
                 key: Key('ef-sent-${player.id}'),
                 textAlign: TextAlign.center,
-                style: AppTypography.bodyMd.copyWith(color: scheme.primary),
+                style: AppTypography.bodyMd.copyWith(color: tone.second),
               ),
             )
           else ...[
-            for (final col in view.columns)
-              Padding(
-                padding: EdgeInsets.only(top: tokens.spaceSm),
-                child: TextField(
-                  key: Key('ef-field-${player.id}-$col'),
-                  controller: _field(view, player.id, col),
-                  maxLength: 40,
-                  textInputAction: TextInputAction.next,
-                  onChanged: (_) => _changed(player.id),
-                  decoration: InputDecoration(
-                    labelText: columnName(l10n, col),
-                    counterText: '',
-                  ),
-                ),
+            Container(
+              key: Key('ef-notebook-${player.id}'),
+              decoration: BoxDecoration(
+                color: cardColor(scheme),
+                borderRadius: BorderRadius.circular(24),
+                border: Border.all(color: scheme.outlineVariant),
+                boxShadow: softShadow,
               ),
-            SizedBox(height: tokens.spaceMd),
-            BigButton(
-              key: Key('ef-submit-${player.id}'),
+              child: Column(
+                children: [
+                  for (final (i, col) in view.columns.indexed)
+                    _ruledRow(
+                      l10n,
+                      view,
+                      player,
+                      col,
+                      tone,
+                      last: i == view.columns.length - 1,
+                    ),
+                ],
+              ),
+            ),
+            SizedBox(height: tokens.spaceLg),
+            PillButton(
+              buttonKey: Key('ef-submit-${player.id}'),
+              tone: tone,
+              icon: Icons.back_hand_outlined,
               label: l10n.gamesEfSubmit,
               onPressed: () => _submit(view, player.id),
+            ),
+            SizedBox(height: tokens.spaceSm),
+            Text(
+              l10n.gamesEfSubmitHint,
+              textAlign: TextAlign.center,
+              style: AppTypography.bodySm.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
             ),
           ],
         ],
@@ -240,9 +371,8 @@ class _EsmFamilScreenState extends State<EsmFamilScreen> {
     final me = firstMine(room, (_) => true);
     const nameWidth = 110.0;
     const cellWidth = 120.0;
-    return GameShell(
-      room: room,
-      controller: widget.controller,
+    final tone = GamePalette.at(context, GameIds.esmFamil);
+    return GamePage(
       children: [
         Text(
           l10n.gamesEfCheckTitle,
@@ -289,8 +419,9 @@ class _EsmFamilScreenState extends State<EsmFamilScreen> {
         ),
         SizedBox(height: tokens.spaceLg),
         if (room.isHost && me != null)
-          BigButton(
-            key: const Key('ef-confirm'),
+          PillButton(
+            buttonKey: const Key('ef-confirm'),
+            tone: tone,
             label: l10n.gamesEfConfirm,
             onPressed: () =>
                 sendAction(context, widget.controller, me.id, 'confirm'),

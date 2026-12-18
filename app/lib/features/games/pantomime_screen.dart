@@ -5,8 +5,88 @@ import '../../games/room_controller.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
+import 'game_pieces.dart';
 import 'game_style.dart';
 import 'game_widgets.dart';
+
+String _levelName(AppLocalizations l10n, String level) => switch (level) {
+  'easy' => l10n.gamesPtEasy,
+  'medium' => l10n.gamesPtMedium,
+  _ => l10n.gamesPtHard,
+};
+
+/// «سخت · ۳۰ امتیاز»: the level is told by the points of the word.
+String _worthText(AppLocalizations l10n, int points) {
+  final level = PantomimeChoice.levelPoints.entries
+      .where((e) => e.value == points)
+      .map((e) => e.key)
+      .firstOrNull;
+  final text = l10n.gamesPoints(points);
+  return level == null ? text : '${_levelName(l10n, level)} · $text';
+}
+
+/// A white rounded card with a soft shadow.
+class _Card extends StatelessWidget {
+  const _Card({required this.child, this.minHeight = 0, this.cardKey});
+
+  final Widget child;
+  final double minHeight;
+  final Key? cardKey;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final tokens = Theme.of(context).extension<AppTokens>()!;
+    return Container(
+      key: cardKey,
+      constraints: BoxConstraints(minHeight: minHeight),
+      padding: EdgeInsets.all(tokens.spaceLg),
+      margin: EdgeInsets.symmetric(vertical: tokens.spaceSm),
+      decoration: BoxDecoration(
+        color: cardColor(scheme),
+        borderRadius: BorderRadius.circular(32),
+        boxShadow: softShadow,
+      ),
+      child: child,
+    );
+  }
+}
+
+/// The category chip and the difficulty / points chip of the card in play.
+class _CardChips extends StatelessWidget {
+  const _CardChips({required this.category, required this.points});
+
+  final String? category;
+  final int? points;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final tone = GamePalette.at(context, GameIds.pantomime);
+    return Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        if (category != null)
+          InfoChip(
+            textKey: const Key('pt-category'),
+            text: category!,
+            background: scheme.surfaceContainerHigh,
+            foreground: scheme.onSurface,
+          ),
+        if (points != null)
+          InfoChip(
+            textKey: const Key('pt-worth'),
+            text: _worthText(l10n, points!),
+            background: tone.accentSoft,
+            foreground: tone.onAccentSoft,
+          ),
+      ],
+    );
+  }
+}
 
 /// All phases of pantomime (contract section 4.1).
 class PantomimeScreen extends StatelessWidget {
@@ -23,32 +103,63 @@ class PantomimeScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final view = room.view;
     if (view is! PantomimeView) return const GamePage(children: [WaitingCard()]);
+    final l10n = AppLocalizations.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final tone = GamePalette.at(context, GameIds.pantomime);
     final tokens = Theme.of(context).extension<AppTokens>()!;
-    final gap = SizedBox(height: tokens.spaceMd);
-    return GameShell(
-      room: room,
-      controller: controller,
+    final deadline = room.deadline;
+    final big = view.phase == PantomimeView.acting;
+    final line = roundLine(l10n, room);
+    return GamePage(
       children: [
-        TeamScores(scores: view.teamScores, active: view.team),
-        gap,
-        ..._phase(context, view),
+        if (deadline != null &&
+            (big ||
+                view.phase == PantomimeView.result ||
+                view.phase == PantomimeView.voting)) ...[
+          Center(
+            child: PaletteRing(
+              controller: controller,
+              deadline: deadline,
+              tone: tone,
+              totalMs: big ? roomTotalMs(room) : null,
+              size: big ? 168 : 96,
+              fontSize: big ? 44 : 26,
+            ),
+          ),
+          SizedBox(height: tokens.spaceMd),
+        ],
+        TeamChips(scores: view.teamScores, active: view.team, tone: tone),
+        if (line != null)
+          Padding(
+            padding: EdgeInsets.only(top: tokens.spaceSm),
+            child: Text(
+              line,
+              key: const Key('pt-round'),
+              textAlign: TextAlign.center,
+              style: AppTypography.bodyMd.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        SizedBox(height: tokens.spaceMd),
+        ..._phase(context, view, tone),
       ],
     );
   }
 
-  List<Widget> _phase(BuildContext context, PantomimeView view) =>
+  List<Widget> _phase(BuildContext context, PantomimeView view, GameTone tone) =>
       switch (view.phase) {
-        PantomimeView.ready => _ready(context, view),
-        PantomimeView.acting => _acting(context, view),
-        PantomimeView.result => _result(context, view),
-        PantomimeView.voting => _vote(context, view),
+        PantomimeView.ready => _ready(context, view, tone),
+        PantomimeView.acting => _acting(context, view, tone),
+        PantomimeView.result => _result(context, view, tone),
+        PantomimeView.voting => _vote(context, view, tone),
         _ => const [WaitingCard()],
       };
 
   String _actorName(PantomimeView view) =>
       room.player(view.actorId)?.name ?? '';
 
-  List<Widget> _ready(BuildContext context, PantomimeView view) {
+  List<Widget> _ready(BuildContext context, PantomimeView view, GameTone tone) {
     final l10n = AppLocalizations.of(context);
     final actor = view.actorId;
     final name = _actorName(view);
@@ -60,7 +171,7 @@ class PantomimeScreen extends StatelessWidget {
           textAlign: TextAlign.center,
           style: AppTypography.titleMd,
         ),
-      BigPanel(
+      _Card(
         child: Text(
           mine ? l10n.gamesPtHandTo(name) : l10n.gamesPtWaitFor(name),
           key: const Key('pt-ready-text'),
@@ -70,8 +181,9 @@ class PantomimeScreen extends StatelessWidget {
       ),
       if (mine && actor != null)
         if (view.choices.isEmpty)
-          BigButton(
-            key: const Key('pt-begin'),
+          PillButton(
+            buttonKey: const Key('pt-begin'),
+            tone: tone,
             label: l10n.gamesPtBegin,
             onPressed: () => sendAction(context, controller, actor, 'begin'),
           )
@@ -86,7 +198,7 @@ class PantomimeScreen extends StatelessWidget {
     ];
   }
 
-  List<Widget> _acting(BuildContext context, PantomimeView view) {
+  List<Widget> _acting(BuildContext context, PantomimeView view, GameTone tone) {
     final l10n = AppLocalizations.of(context);
     final tokens = Theme.of(context).extension<AppTokens>()!;
     final actor = view.actorId;
@@ -95,50 +207,52 @@ class PantomimeScreen extends StatelessWidget {
       room,
       (p) => p.team != null && p.team != view.team && p.id != actor,
     );
+    final chips = _CardChips(category: view.category, points: view.points);
+    final hasChips = view.category != null || view.points != null;
     return [
-      Countdown(controller: controller, deadline: room.deadline),
-      SizedBox(height: tokens.spaceMd),
-      if (view.points != null)
-        Text(
-          [
-            ?view.category,
-            l10n.gamesPoints(view.points!),
-          ].join(' · '),
-          key: const Key('pt-worth'),
-          textAlign: TextAlign.center,
-          style: AppTypography.titleMd,
-        ),
       if (room.controls(actor) && actor != null) ...[
         if (secret != null)
           HoldToReveal(
             text: secret.text,
             hint: l10n.gamesPtHold,
             cover: l10n.gamesPtSecretCover,
+            caption: l10n.gamesPtOnlyActor,
+            header: hasChips ? chips : null,
           )
         else
           const WaitingCard(),
-        BigButton(
-          key: const Key('pt-skip'),
+        SizedBox(height: tokens.spaceSm),
+        PillButton(
+          buttonKey: const Key('pt-skip'),
+          tone: tone,
+          kind: PillKind.tonal,
           label: l10n.gamesPtSkip,
-          kind: BigButtonKind.outlined,
           onPressed: () => sendAction(context, controller, actor, 'skip'),
         ),
       ] else ...[
-        Text(
-          l10n.gamesPtActorWatch(_actorName(view)),
-          textAlign: TextAlign.center,
-          style: AppTypography.headlineMd,
-        ),
-        if (judge == null)
-          Padding(
-            padding: EdgeInsets.only(top: tokens.spaceMd),
-            child: Text(
-              l10n.gamesPtGuess,
-              key: const Key('pt-guess'),
-              textAlign: TextAlign.center,
-              style: AppTypography.titleMd,
-            ),
+        _Card(
+          child: Column(
+            children: [
+              if (hasChips) chips,
+              SizedBox(height: tokens.spaceMd),
+              Text(
+                l10n.gamesPtActorWatch(_actorName(view)),
+                textAlign: TextAlign.center,
+                style: AppTypography.headlineMd,
+              ),
+              if (judge == null)
+                Padding(
+                  padding: EdgeInsets.only(top: tokens.spaceMd),
+                  child: Text(
+                    l10n.gamesPtGuess,
+                    key: const Key('pt-guess'),
+                    textAlign: TextAlign.center,
+                    style: AppTypography.titleMd,
+                  ),
+                ),
+            ],
           ),
+        ),
       ],
       // Also on the phone of the actor when it plays for the other team too
       // (guests on one phone): nobody else could end the turn.
@@ -149,17 +263,25 @@ class PantomimeScreen extends StatelessWidget {
           textAlign: TextAlign.center,
           style: AppTypography.labelLg,
         ),
-        BigButton(
-          key: const Key('pt-correct'),
-          label: l10n.gamesPtCorrect,
-          onPressed: () =>
-              sendAction(context, controller, judge.id, 'correct'),
-        ),
-        BigButton(
-          key: const Key('pt-foul'),
-          label: l10n.gamesPtFoul,
-          kind: BigButtonKind.tonal,
-          onPressed: () => sendAction(context, controller, judge.id, 'foul'),
+        SizedBox(height: tokens.spaceSm),
+        PillRow(
+          children: [
+            PillButton(
+              buttonKey: const Key('pt-correct'),
+              tone: tone,
+              label: l10n.gamesPtCorrect,
+              onPressed: () =>
+                  sendAction(context, controller, judge.id, 'correct'),
+            ),
+            PillButton(
+              buttonKey: const Key('pt-foul'),
+              tone: tone,
+              kind: PillKind.tonal,
+              label: l10n.gamesPtFoul,
+              onPressed: () =>
+                  sendAction(context, controller, judge.id, 'foul'),
+            ),
+          ],
         ),
       ],
     ];
@@ -189,7 +311,7 @@ class PantomimeScreen extends StatelessWidget {
     final l10n = AppLocalizations.of(context);
     final last = view.last;
     final word = last?.word ?? view.word;
-    return BigPanel(
+    return _Card(
       child: Column(
         children: [
           if (last != null)
@@ -214,7 +336,7 @@ class PantomimeScreen extends StatelessWidget {
     );
   }
 
-  List<Widget> _result(BuildContext context, PantomimeView view) {
+  List<Widget> _result(BuildContext context, PantomimeView view, GameTone tone) {
     final l10n = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     final last = view.last;
@@ -228,20 +350,20 @@ class PantomimeScreen extends StatelessWidget {
         !view.objection &&
         view.objectionsLeft[losing] > 0;
     return [
-      Countdown(controller: controller, deadline: room.deadline, size: 40),
       _lastCard(context, view),
       if (view.objection)
         Text(
           l10n.gamesPtObjectionOpen,
           key: const Key('pt-objection-open'),
           textAlign: TextAlign.center,
-          style: AppTypography.bodyMd.copyWith(color: scheme.primary),
+          style: AppTypography.bodyMd.copyWith(color: tone.ink),
         ),
       if (canObject) ...[
-        BigButton(
-          key: const Key('pt-object'),
+        PillButton(
+          buttonKey: const Key('pt-object'),
+          tone: tone,
+          kind: PillKind.tonal,
           label: l10n.gamesPtObject,
-          kind: BigButtonKind.outlined,
           onPressed: () =>
               sendAction(context, controller, objector.id, 'object'),
         ),
@@ -254,12 +376,12 @@ class PantomimeScreen extends StatelessWidget {
     ];
   }
 
-  List<Widget> _vote(BuildContext context, PantomimeView view) {
+  List<Widget> _vote(BuildContext context, PantomimeView view, GameTone tone) {
     final l10n = AppLocalizations.of(context);
     return [
-      Countdown(controller: controller, deadline: room.deadline, size: 40),
       _lastCard(context, view),
       VotePanel(
+        tone: tone,
         question: l10n.gamesPtVoteQuestion,
         room: room,
         vote: view.vote,
@@ -292,16 +414,11 @@ class WordPicker extends StatefulWidget {
 class _WordPickerState extends State<WordPicker> {
   String? _category;
 
-  String _levelName(AppLocalizations l10n, String level) => switch (level) {
-    'easy' => l10n.gamesPtEasy,
-    'medium' => l10n.gamesPtMedium,
-    _ => l10n.gamesPtHard,
-  };
-
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final tokens = Theme.of(context).extension<AppTokens>()!;
+    final tone = GamePalette.at(context, GameIds.pantomime);
     final picked = widget.choices
         .where((c) => c.category == _category)
         .firstOrNull;
@@ -324,15 +441,17 @@ class _WordPickerState extends State<WordPicker> {
                 ActionChip(
                   key: Key('pt-category-$i'),
                   label: Text(c.category),
+                  shape: const StadiumBorder(),
                   onPressed: () => setState(() => _category = c.category),
                 ),
             ],
           ),
-          SizedBox(height: tokens.spaceSm),
-          BigButton(
-            key: const Key('pt-random'),
+          SizedBox(height: tokens.spaceMd),
+          PillButton(
+            buttonKey: const Key('pt-random'),
+            tone: tone,
+            kind: PillKind.tonal,
             label: l10n.gamesPtRandom,
-            kind: BigButtonKind.outlined,
             onPressed: () => widget.onBegin(const {}),
           ),
         ] else ...[
@@ -342,24 +461,33 @@ class _WordPickerState extends State<WordPicker> {
             textAlign: TextAlign.center,
             style: AppTypography.titleMd,
           ),
+          SizedBox(height: tokens.spaceSm),
           // The clock starts with this button.
           for (final level in picked.levels)
-            BigButton(
-              key: Key('pt-level-$level'),
-              label: l10n.gamesPtLevelWorth(
-                _levelName(l10n, level),
-                PantomimeChoice.levelPoints[level]!,
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: PillButton(
+                buttonKey: Key('pt-level-$level'),
+                tone: tone,
+                label: l10n.gamesPtLevelWorth(
+                  _levelName(l10n, level),
+                  PantomimeChoice.levelPoints[level]!,
+                ),
+                onPressed: () => widget.onBegin({
+                  'category': picked.category,
+                  'level': level,
+                }),
               ),
-              onPressed: () => widget.onBegin({
-                'category': picked.category,
-                'level': level,
-              }),
             ),
-          BigButton(
-            key: const Key('pt-other-category'),
-            label: l10n.gamesPtOtherCategory,
-            kind: BigButtonKind.outlined,
-            onPressed: () => setState(() => _category = null),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: PillButton(
+              buttonKey: const Key('pt-other-category'),
+              tone: tone,
+              kind: PillKind.tonal,
+              label: l10n.gamesPtOtherCategory,
+              onPressed: () => setState(() => _category = null),
+            ),
           ),
         ],
       ],
@@ -374,6 +502,8 @@ class HoldToReveal extends StatefulWidget {
     required this.text,
     required this.hint,
     required this.cover,
+    this.caption,
+    this.header,
     super.key,
   });
 
@@ -384,6 +514,12 @@ class HoldToReveal extends StatefulWidget {
 
   /// The screen reader text of the cover.
   final String cover;
+
+  /// A small line at the foot of the card.
+  final String? caption;
+
+  /// The chips at the top of the card.
+  final Widget? header;
 
   @override
   State<HoldToReveal> createState() => _HoldToRevealState();
@@ -399,40 +535,51 @@ class _HoldToRevealState extends State<HoldToReveal> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final tokens = Theme.of(context).extension<AppTokens>()!;
+    final tone = GamePalette.at(context, GameIds.pantomime);
     return Listener(
       onPointerDown: (_) => _set(true),
       onPointerUp: (_) => _set(false),
       onPointerCancel: (_) => _set(false),
       child: Semantics(
         label: _held ? null : widget.cover,
-        child: Container(
-          key: const Key('secret-card'),
-          constraints: const BoxConstraints(minHeight: 200),
-          alignment: Alignment.center,
-          padding: EdgeInsets.all(tokens.spaceLg),
-          margin: EdgeInsets.symmetric(vertical: tokens.spaceSm),
-          decoration: BoxDecoration(
-            color: _held ? scheme.tertiaryContainer : scheme.primaryContainer,
-            borderRadius: BorderRadius.circular(tokens.radiusXl),
-          ),
-          child: _held
-              ? Text(
+        child: _Card(
+          cardKey: const Key('secret-card'),
+          minHeight: 280,
+          child: Column(
+            children: [
+              ?widget.header,
+              const SizedBox(height: 24),
+              if (_held)
+                Text(
                   widget.text,
                   key: const Key('secret-text'),
                   textAlign: TextAlign.center,
                   style: AppTypography.displayLgMobile.copyWith(
-                    color: scheme.onTertiaryContainer,
+                    color: tone.ink,
                   ),
                 )
-              : Text(
+              else
+                Text(
                   widget.hint,
                   key: const Key('secret-hint'),
                   textAlign: TextAlign.center,
                   style: AppTypography.titleMd.copyWith(
-                    color: scheme.onPrimaryContainer,
+                    color: scheme.onSurfaceVariant,
                   ),
                 ),
+              if (widget.caption != null) ...[
+                const SizedBox(height: 24),
+                Text(
+                  widget.caption!,
+                  key: const Key('pt-only-actor'),
+                  textAlign: TextAlign.center,
+                  style: AppTypography.bodySm.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ],
+          ),
         ),
       ),
     );

@@ -7,6 +7,8 @@ import '../../games/room_controller.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
+import 'game_pieces.dart';
+import 'game_style.dart';
 import 'games_text.dart';
 
 /// Sends an action of [playerId] and shows the error, if there is one.
@@ -284,6 +286,7 @@ class VotePanel extends StatelessWidget {
     this.yesKey = const Key('vote-yes'),
     this.noKey = const Key('vote-no'),
     this.doneKey = const Key('vote-done'),
+    this.tone,
     super.key,
   });
 
@@ -297,6 +300,10 @@ class VotePanel extends StatelessWidget {
   final Key yesKey;
   final Key noKey;
   final Key doneKey;
+
+  /// When given, the buttons are pills of this palette, as wide as their
+  /// text; else they are the big full-width buttons.
+  final GameTone? tone;
 
   @override
   Widget build(BuildContext context) {
@@ -325,23 +332,45 @@ class VotePanel extends StatelessWidget {
               textAlign: TextAlign.center,
               style: AppTypography.titleMd,
             ),
-          BigButton(
-            key: yesKey,
-            label: yesLabel ?? l10n.gamesVoteYes,
-            onPressed: () => onVote(next.id, true),
-          ),
-          BigButton(
-            key: noKey,
-            label: noLabel ?? l10n.gamesVoteNo,
-            kind: BigButtonKind.tonal,
-            onPressed: () => onVote(next.id, false),
-          ),
+          if (tone case final t?)
+            PillRow(
+              children: [
+                PillButton(
+                  buttonKey: yesKey,
+                  tone: t,
+                  label: yesLabel ?? l10n.gamesVoteYes,
+                  onPressed: () => onVote(next.id, true),
+                ),
+                PillButton(
+                  buttonKey: noKey,
+                  tone: t,
+                  kind: PillKind.tonal,
+                  label: noLabel ?? l10n.gamesVoteNo,
+                  onPressed: () => onVote(next.id, false),
+                ),
+              ],
+            )
+          else ...[
+            BigButton(
+              key: yesKey,
+              label: yesLabel ?? l10n.gamesVoteYes,
+              onPressed: () => onVote(next.id, true),
+            ),
+            BigButton(
+              key: noKey,
+              label: noLabel ?? l10n.gamesVoteNo,
+              kind: BigButtonKind.tonal,
+              onPressed: () => onVote(next.id, false),
+            ),
+          ],
         ] else if (voters.isNotEmpty)
           Text(
             l10n.gamesVoted,
             key: doneKey,
             textAlign: TextAlign.center,
-            style: AppTypography.bodyMd.copyWith(color: scheme.primary),
+            style: AppTypography.bodyMd.copyWith(
+              color: tone?.ink ?? scheme.primary,
+            ),
           ),
         SizedBox(height: tokens.spaceSm),
         Text(

@@ -138,7 +138,8 @@ void main() {
         mine: ['p3'],
       ),
     );
-    expect(textOf(tester, const Key('pt-worth')), 'حیوان · ۳۰ امتیاز');
+    expect(textOf(tester, const Key('pt-category')), 'حیوان');
+    expect(textOf(tester, const Key('pt-worth')), 'سخت · ۳۰ امتیاز');
   });
 
   testWidgets('ready: another phone only waits', (tester) async {

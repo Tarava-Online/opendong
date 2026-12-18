@@ -25,20 +25,27 @@ typedef SendImage = Future<void> Function(Uint8List png, String text);
 /// Opens the Android share sheet with a PNG picture. The picture goes through
 /// a file in the temp directory; when that cannot be written the bytes are
 /// handed over directly.
-final shareImageProvider = Provider<SendImage>((ref) {
-  return (png, text) async {
-    XFile file;
-    try {
-      final dir = await getTemporaryDirectory();
-      final path = '${dir.path}/fal.png';
-      await File(path).writeAsBytes(png, flush: true);
-      file = XFile(path, mimeType: 'image/png', name: 'fal.png');
-    } on Exception {
-      file = XFile.fromData(png, mimeType: 'image/png', name: 'fal.png');
-    }
-    await SharePlus.instance.share(ShareParams(text: text, files: [file]));
-  };
-});
+final shareImageProvider = Provider<SendImage>(
+  (ref) => (png, text) => _sharePng(png, text, 'fal.png'),
+);
+
+/// The same, for the results card of a game: the file is `results.png`.
+final shareResultsImageProvider = Provider<SendImage>(
+  (ref) => (png, text) => _sharePng(png, text, 'results.png'),
+);
+
+Future<void> _sharePng(Uint8List png, String text, String name) async {
+  XFile file;
+  try {
+    final dir = await getTemporaryDirectory();
+    final path = '${dir.path}/$name';
+    await File(path).writeAsBytes(png, flush: true);
+    file = XFile(path, mimeType: 'image/png', name: name);
+  } on Exception {
+    file = XFile.fromData(png, mimeType: 'image/png', name: name);
+  }
+  await SharePlus.instance.share(ShareParams(text: text, files: [file]));
+}
 
 /// Opens a web address in the browser; false when nothing took it.
 typedef OpenLink = Future<bool> Function(Uri uri);

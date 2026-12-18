@@ -328,31 +328,33 @@ void main() {
       expect(find.byKey(const Key('podium-1')), findsOneWidget);
       expect(find.byKey(const Key('podium-2')), findsOneWidget);
       expect(find.byKey(const Key('podium-3')), findsOneWidget);
-      // The first card is open.
-      expect(find.text('حقیقت گفت: ۴ × ۱ = ۴'), findsOneWidget);
-      expect(find.text('جرئت انجام داد: ۵ × ۲ = ۱۰'), findsOneWidget);
-      expect(find.text('رد کرد: ۱'), findsOneWidget);
+      // The stacked bars and their legend.
       expect(find.byKey(const Key('end-stacked-bar')), findsOneWidget);
+      expect(find.byKey(const Key('end-bar-p1')), findsOneWidget);
+      expect(find.text('حقیقت گفت'), findsOneWidget);
+      expect(find.text('جرئت انجام داد'), findsOneWidget);
       // An unknown key shows nothing and does not crash.
       expect(find.textContaining('mystery'), findsNothing);
-      // The cards that are closed carry chips.
-      expect(find.text('۲ بار انجام نداد'), findsOneWidget);
-      expect(find.text('۲ رد'), findsOneWidget);
       expect(find.text('شجاع‌ترین: سارا'), findsOneWidget);
       expect(find.text('راستگوترین: مینا'), findsOneWidget);
       expect(find.byKey(const Key('award-something_new')), findsNothing);
+      expect(find.byKey(const Key('end-share')), findsOneWidget);
       expect(find.byKey(const Key('end-again')), findsOneWidget);
-      expect(find.text('دوباره بازی کنیم'), findsOneWidget);
+      expect(find.text('یک دست دیگر'), findsOneWidget);
+      expect(find.text('اشتراک به‌صورت عکس'), findsOneWidget);
       expect(find.text('برگشت به بازی‌ها'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('a card opens on tap', (tester) async {
+    testWidgets('a bar opens its lines on tap', (tester) async {
       await pumpEnd(tester, _td(finished()));
-      expect(find.byKey(const Key('end-breakdown-p2')), findsNothing);
-      await tapKey(tester, const Key('end-toggle-p2'));
-      expect(find.byKey(const Key('end-breakdown-p2')), findsOneWidget);
-      expect(find.text('حقیقت گفت: ۳'), findsOneWidget);
+      expect(find.byKey(const Key('end-breakdown-p1')), findsNothing);
+      await tester.ensureVisible(find.byKey(const Key('end-toggle-p1')));
+      await tapKey(tester, const Key('end-toggle-p1'));
+      expect(find.byKey(const Key('end-breakdown-p1')), findsOneWidget);
+      expect(find.text('حقیقت گفت: ۴ × ۱ = ۴'), findsOneWidget);
+      expect(find.text('جرئت انجام داد: ۵ × ۲ = ۱۰'), findsOneWidget);
+      expect(find.text('رد کرد: ۱'), findsOneWidget);
     });
 
     testWidgets('an old server without results shows the score list', (
