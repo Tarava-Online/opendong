@@ -26,7 +26,33 @@ void main() {
     expect(poems, hasLength(110));
     expect({for (final p in poems) p['id']}, hasLength(110));
     for (final p in poems) {
-      expect(p.keys.toSet(), {'id', 'number', 'verses', 'meaning'});
+      // The four that always exist, and Ganjoor's meanings, which may not.
+      expect(p.keys.toSet().containsAll({'id', 'number', 'verses', 'meaning'}), isTrue);
+      expect(
+        p.keys.toSet().difference({
+          'id',
+          'number',
+          'verses',
+          'meaning',
+          'summary',
+          'couplets',
+          'source_url',
+          'summary_by',
+          'couplets_by',
+        }),
+        isEmpty,
+        reason: '${p['id']}',
+      );
+      final couplets = p['couplets'] as List?;
+      if (couplets != null) {
+        expect(couplets, hasLength((p['verses']! as List).length));
+        final coupletsBy = p['couplets_by'] as List?;
+        if (coupletsBy != null) expect(coupletsBy, hasLength(couplets.length));
+      }
+      final source = p['source_url'];
+      if (source != null) expect(source, startsWith('/'));
+      final by = p['summary_by'];
+      if (by != null) expect(['ai', 'users'], contains(by));
       final verses = p['verses']! as List;
       expect(verses, isNotEmpty);
       for (final v in verses) {

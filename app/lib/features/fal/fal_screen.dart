@@ -1,6 +1,8 @@
 import 'dart:math';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -19,12 +21,16 @@ import '../groups/group_services.dart';
 import '../groups/group_widgets.dart';
 import '../profile/profile_widgets.dart';
 import 'fal_access.dart';
+import 'fal_author.dart';
 import 'fal_deck.dart';
+import 'fal_frame.dart';
 import 'fal_providers.dart';
+import 'fal_share.dart';
 import 'hafez.dart';
 
 /// Hafez fal: make a wish, turn the page, read the ghazal and a short reading
-/// of it. Works without a network once open.
+/// of it. Works without a network once open. The screen is a themed scene
+/// (lapis, gold, ivory) that stays the same in light and dark mode.
 class FalScreen extends ConsumerWidget {
   const FalScreen({super.key});
 
@@ -40,11 +46,54 @@ class FalScreen extends ConsumerWidget {
             ? const _FalBody()
             : const Center(child: CircularProgressIndicator()),
     };
-    return Scaffold(
-      appBar: AppBar(title: Text(l10n.falTitle)),
-      body: SafeArea(child: body),
+    return Theme(
+      data: falTheme(Theme.of(context)),
+      child: Scaffold(
+        appBar: AppBar(title: Text(l10n.falTitle)),
+        body: SafeArea(child: body),
+      ),
     );
   }
+}
+
+/// The fixed dark scene of both fal screens.
+ThemeData falTheme(ThemeData base) {
+  final scheme = base.colorScheme.copyWith(
+    brightness: Brightness.dark,
+    primary: falGold,
+    onPrimary: falLapis,
+    surface: falLapis,
+    onSurface: falIvory,
+    onSurfaceVariant: falIvory.withValues(alpha: 0.78),
+    outline: falGold.withValues(alpha: 0.7),
+    outlineVariant: falGold.withValues(alpha: 0.35),
+    surfaceContainer: falLapisDeep,
+    surfaceContainerLow: falLapisDeep,
+  );
+  return base.copyWith(
+    brightness: Brightness.dark,
+    colorScheme: scheme,
+    scaffoldBackgroundColor: falLapis,
+    canvasColor: falLapis,
+    appBarTheme: base.appBarTheme.copyWith(
+      backgroundColor: scheme.surface,
+      foregroundColor: scheme.onSurface,
+      iconTheme: IconThemeData(color: scheme.onSurface),
+      titleTextStyle: AppTypography.titleMd.copyWith(color: scheme.onSurface),
+      surfaceTintColor: Colors.transparent,
+      systemOverlayStyle: SystemUiOverlayStyle.light,
+    ),
+    textTheme: base.textTheme.apply(bodyColor: falIvory, displayColor: falIvory),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        foregroundColor: falGold,
+        side: BorderSide(color: falGold.withValues(alpha: 0.7)),
+      ),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(foregroundColor: falIvory),
+    ),
+  );
 }
 
 /// The closed state: the way to the purchase or to a gift code.
@@ -126,6 +175,9 @@ class _FalBodyState extends ConsumerState<_FalBody>
   /// Who the fal is for; a title only, never stored.
   String? _forName;
 
+  /// The couplets whose meaning is open on the page now.
+  final Set<int> _openCouplets = {};
+
   /// The ids shown in this round: read once, then kept here, so a phone whose
   /// storage fails still does not repeat a poem while the screen is open.
   List<String>? _shown;
@@ -155,7 +207,10 @@ class _FalBodyState extends ConsumerState<_FalBody>
       final poem = poems.firstWhere((p) => p.id == pick.id);
       final duration = AppMotion.resolve(context, _turnDuration);
       if (duration == Duration.zero) {
-        setState(() => _poem = poem);
+        setState(() {
+          _poem = poem;
+          _openCouplets.clear();
+        });
         return;
       }
       setState(() => _incoming = poem);
@@ -165,6 +220,7 @@ class _FalBodyState extends ConsumerState<_FalBody>
       setState(() {
         _poem = poem;
         _incoming = null;
+        _openCouplets.clear();
       });
       _turn.value = 0;
     } finally {
@@ -198,18 +254,52 @@ class _FalBodyState extends ConsumerState<_FalBody>
     if (choice != null && mounted) setState(() => _forName = choice.name);
   }
 
-  Future<void> _share(FalPoem poem) async {
-    final l10n = AppLocalizations.of(context);
-    final name = _forName;
-    final text = falShareText(
-      heading: l10n.falShareHeading(toPersianDigits('${poem.number}')),
-      forLine: name == null ? null : l10n.falForTitle(name),
-      poem: poem,
-    );
+  String _text(AppLocalizations l10n, FalPoem poem) => falShareText(
+    heading: l10n.falShareHeading(toPersianDigits('${poem.number}')),
+    forLine: _forName == null ? null : l10n.falForTitle(_forName!),
+    poem: poem,
+  );
+
+  Future<void> _shareText(FalPoem poem) async {
+    final text = _text(AppLocalizations.of(context), poem);
     try {
       await ref.read(shareTextProvider)(text);
     } on Exception {
       // The share sheet is the platform's; nothing to show here.
+    }
+  }
+
+  /// The fal as a picture; when the picture cannot be made or handed over,
+  /// the text is shared instead.
+  Future<void> _shareImage(FalPoem poem) async {
+    final l10n = AppLocalizations.of(context);
+    final text = _text(l10n, poem);
+    final name = _forName;
+    setState(() => _busy = true);
+    try {
+      ui.Image? frame;
+      try {
+        frame = await ref
+            .read(falFrameProvider.future)
+            .timeout(const Duration(seconds: 3));
+      } on Object {
+        frame = null; // the card then has a plain border
+      }
+      if (!mounted) return;
+      final card = FalShareCard(
+        poem: poem,
+        heading: l10n.falTitle,
+        forLine: name == null ? null : l10n.falForTitle(name),
+        meaningTitle: l10n.falMeaningTitle,
+        footer: l10n.falShareFooter,
+        image: frame,
+      );
+      final png = await ref.read(falCaptureProvider)(context, card);
+      await ref.read(shareImageProvider)(png, text);
+    } on Object {
+      if (mounted) await _shareText(poem);
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -241,63 +331,163 @@ class _FalBodyState extends ConsumerState<_FalBody>
     final current = _poem;
     return SingleChildScrollView(
       padding: EdgeInsets.all(tokens.pageMargin),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (name != null) ...[
-            Text(
-              l10n.falForTitle(name),
-              key: const Key('fal-for-title'),
-              textAlign: TextAlign.center,
-              style: AppTypography.titleMd,
-            ),
-            SizedBox(height: tokens.spaceMd),
-          ],
-          _page(context, list),
-          SizedBox(height: tokens.spaceLg),
-          Wrap(
-            alignment: WrapAlignment.center,
-            spacing: tokens.spaceSm,
-            runSpacing: tokens.spaceSm,
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (current != null) ...[
-                FilledButton.icon(
-                  key: const Key('fal-new'),
-                  onPressed: _busy ? null : () => _draw(list),
-                  icon: const Icon(Icons.refresh),
-                  label: Text(l10n.falNewButton),
+              const FalAuthorSelector(current: FalAuthor.hafez),
+              SizedBox(height: tokens.spaceMd),
+              if (name != null) ...[
+                Text(
+                  l10n.falForTitle(name),
+                  key: const Key('fal-for-title'),
+                  textAlign: TextAlign.center,
+                  style: AppTypography.titleMd.copyWith(color: falGold),
                 ),
-                OutlinedButton.icon(
-                  key: const Key('fal-share'),
-                  onPressed: _busy ? null : () => _share(current),
-                  icon: const Icon(AppIcons.share),
-                  label: Text(l10n.falShareButton),
-                ),
+                SizedBox(height: tokens.spaceMd),
               ],
-              OutlinedButton.icon(
-                key: const Key('fal-for'),
-                onPressed: _busy ? null : _pickPerson,
-                icon: const Icon(AppIcons.group),
-                label: Text(l10n.falForGroupButton),
+              _page(context, list),
+              if (current != null) ..._readings(context, current),
+              SizedBox(height: tokens.spaceLg),
+              Wrap(
+                alignment: WrapAlignment.center,
+                spacing: tokens.spaceSm,
+                runSpacing: tokens.spaceSm,
+                children: [
+                  if (current != null) ...[
+                    FilledButton.icon(
+                      key: const Key('fal-new'),
+                      onPressed: _busy ? null : () => _draw(list),
+                      icon: const Icon(Icons.refresh),
+                      label: Text(l10n.falNewButton),
+                    ),
+                    OutlinedButton.icon(
+                      key: const Key('fal-share'),
+                      onPressed: _busy ? null : () => _shareImage(current),
+                      icon: const Icon(AppIcons.share),
+                      label: Text(l10n.falShareButton),
+                    ),
+                  ],
+                  OutlinedButton.icon(
+                    key: const Key('fal-for'),
+                    onPressed: _busy ? null : _pickPerson,
+                    icon: const Icon(AppIcons.group),
+                    label: Text(l10n.falForGroupButton),
+                  ),
+                ],
+              ),
+              if (current != null)
+                Center(
+                  child: TextButton(
+                    key: const Key('fal-share-text'),
+                    onPressed: _busy ? null : () => _shareText(current),
+                    child: Text(
+                      l10n.falShareTextButton,
+                      style: AppTypography.bodySm,
+                    ),
+                  ),
+                ),
+              SizedBox(height: tokens.spaceMd),
+              Text(
+                l10n.falDisclaimer,
+                key: const Key('fal-disclaimer'),
+                textAlign: TextAlign.center,
+                style: AppTypography.bodySm.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
               ),
             ],
           ),
-          SizedBox(height: tokens.spaceLg),
-          Text(
-            l10n.falDisclaimer,
-            key: const Key('fal-disclaimer'),
-            textAlign: TextAlign.center,
-            style: AppTypography.bodySm.copyWith(
-              color: scheme.onSurfaceVariant,
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
 
+  /// The three readings under the page: the hint to tap a couplet, the
+  /// reading for the person, and Ganjoor's meaning of the ghazal. A part whose
+  /// data is missing is left out.
+  List<Widget> _readings(BuildContext context, FalPoem poem) {
+    final l10n = AppLocalizations.of(context);
+    final tokens = Theme.of(context).extension<AppTokens>()!;
+    final scheme = Theme.of(context).colorScheme;
+    final summary = poem.summary;
+    final url = poem.sourceUrl;
+    final hasCouplets = poem.coupletMeanings?.any((m) => m.isNotEmpty) ?? false;
+    return [
+      if (hasCouplets) ...[
+        SizedBox(height: tokens.spaceSm),
+        Text(
+          l10n.falCoupletHint,
+          key: const Key('fal-couplet-hint'),
+          textAlign: TextAlign.center,
+          style: AppTypography.bodySm.copyWith(color: scheme.onSurfaceVariant),
+        ),
+      ],
+      SizedBox(height: tokens.spaceLg),
+      FalSection(
+        title: l10n.falMeaningTitle,
+        child: Text(
+          poem.meaning,
+          key: const Key('fal-meaning'),
+          textAlign: TextAlign.center,
+          style: AppTypography.bodyMd.copyWith(height: 1.8),
+        ),
+      ),
+      if (summary != null) ...[
+        SizedBox(height: tokens.spaceMd),
+        FalSection(
+          title: l10n.falSummaryTitle,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                summary,
+                key: const Key('fal-summary'),
+                textAlign: TextAlign.center,
+                style: AppTypography.bodyMd.copyWith(height: 1.8),
+              ),
+              SizedBox(height: tokens.spaceSm),
+              Text(
+                poem.summaryByAi
+                    ? l10n.falSummaryByAi
+                    : l10n.falSummaryByUsers,
+                key: const Key('fal-summary-by'),
+                textAlign: TextAlign.center,
+                style: AppTypography.bodySm.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              if (url != null && url.startsWith('/'))
+                Center(
+                  child: TextButton(
+                    key: const Key('fal-source-link'),
+                    onPressed: () =>
+                        ref.read(openLinkProvider)(Uri.https('ganjoor.net', url)),
+                    child: Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: Text(
+                        l10n.falSourceLink(url),
+                        style: AppTypography.bodySm.copyWith(
+                          color: falGold,
+                          decoration: TextDecoration.underline,
+                          decorationColor: falGold,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    ];
+  }
+
   /// The page, folding around its spine (the start edge) when it turns.
   Widget _page(BuildContext context, List<FalPoem> poems) {
+    final frame = ref.watch(falFrameProvider).value;
     return AnimatedBuilder(
       animation: _turn,
       builder: (context, _) {
@@ -312,66 +502,52 @@ class _FalBodyState extends ConsumerState<_FalBody>
             ..setEntry(3, 2, 0.001)
             ..rotateY(angle),
           child: poem == null
-              ? _WishPage(onDraw: _busy ? null : () => _draw(poems))
-              : _PoemPage(poem: poem),
+              ? _WishPage(
+                  image: frame,
+                  onDraw: _busy ? null : () => _draw(poems),
+                )
+              : _PoemPage(
+                  poem: poem,
+                  image: frame,
+                  open: _openCouplets,
+                  onToggle: (i) => setState(() {
+                    if (!_openCouplets.add(i)) _openCouplets.remove(i);
+                  }),
+                ),
         );
       },
     );
   }
 }
 
-/// A page with a calm border: the colours come from the theme, so a seasonal
-/// skin changes them without any code here.
-class _PageSurface extends StatelessWidget {
-  const _PageSurface({required this.child, super.key});
+/// A reading under the page: a title and its text on a soft ivory panel.
+class FalSection extends StatelessWidget {
+  const FalSection({required this.title, required this.child, super.key});
 
+  final String title;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final tokens = Theme.of(context).extension<AppTokens>()!;
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: scheme.surfaceContainer,
-        border: Border.all(color: scheme.outlineVariant),
+        color: falIvory.withValues(alpha: 0.07),
+        border: Border.all(color: falGold.withValues(alpha: 0.35)),
         borderRadius: BorderRadius.circular(tokens.radiusLg),
       ),
-      child: Padding(padding: EdgeInsets.all(tokens.spaceLg), child: child),
-    );
-  }
-}
-
-class _WishPage extends StatelessWidget {
-  const _WishPage({required this.onDraw});
-
-  final VoidCallback? onDraw;
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
-    final scheme = Theme.of(context).colorScheme;
-    final tokens = Theme.of(context).extension<AppTokens>()!;
-    return _PageSurface(
-      key: const Key('fal-wish'),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 240),
+      child: Padding(
+        padding: EdgeInsets.all(tokens.spaceLg),
         child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Icon(AppIcons.events, size: 48, color: scheme.primary),
-            SizedBox(height: tokens.spaceLg),
             Text(
-              l10n.falWishLine,
+              title,
               textAlign: TextAlign.center,
-              style: AppTypography.headlineMd,
+              style: AppTypography.labelLg.copyWith(color: falGold),
             ),
-            SizedBox(height: tokens.spaceXl),
-            FilledButton(
-              key: const Key('fal-draw'),
-              onPressed: onDraw,
-              child: Text(l10n.falDrawButton),
-            ),
+            SizedBox(height: tokens.spaceSm),
+            child,
           ],
         ),
       ),
@@ -379,19 +555,63 @@ class _WishPage extends StatelessWidget {
   }
 }
 
-class _PoemPage extends StatelessWidget {
-  const _PoemPage({required this.poem});
+class _WishPage extends StatelessWidget {
+  const _WishPage({required this.onDraw, this.image});
 
-  final FalPoem poem;
+  final VoidCallback? onDraw;
+  final ui.Image? image;
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final scheme = Theme.of(context).colorScheme;
     final tokens = Theme.of(context).extension<AppTokens>()!;
-    final verseStyle = AppTypography.bodyMd.copyWith(fontSize: 16, height: 1.9);
-    return _PageSurface(
+    return FalFrame(
+      key: const Key('fal-wish'),
+      image: image,
+      minAspect: 1.1,
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          const Icon(AppIcons.events, size: 48, color: falGold),
+          SizedBox(height: tokens.spaceLg),
+          Text(
+            l10n.falWishLine,
+            textAlign: TextAlign.center,
+            style: AppTypography.headlineMd.copyWith(color: falInk),
+          ),
+          SizedBox(height: tokens.spaceXl),
+          FilledButton(
+            key: const Key('fal-draw'),
+            onPressed: onDraw,
+            child: Text(l10n.falDrawButton),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PoemPage extends StatelessWidget {
+  const _PoemPage({
+    required this.poem,
+    required this.open,
+    required this.onToggle,
+    this.image,
+  });
+
+  final FalPoem poem;
+  final ui.Image? image;
+  final Set<int> open;
+  final void Function(int index) onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final tokens = Theme.of(context).extension<AppTokens>()!;
+    return FalFrame(
       key: const Key('fal-poem'),
+      image: image,
+      minAspect: 1.1,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -399,77 +619,15 @@ class _PoemPage extends StatelessWidget {
             l10n.falPoemNumber(toPersianDigits('${poem.number}')),
             key: const Key('fal-poem-number'),
             textAlign: TextAlign.center,
-            style: AppTypography.labelLg.copyWith(
-              color: scheme.onSurfaceVariant,
-            ),
-          ),
-          SizedBox(height: tokens.spaceMd),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final two = falTwoColumns(
-                constraints.maxWidth,
-                MediaQuery.textScalerOf(context).scale(1),
-              );
-              return Column(
-                key: Key(two ? 'fal-two-columns' : 'fal-stacked'),
-                children: [
-                  for (final verse in poem.verses)
-                    Padding(
-                      padding: EdgeInsets.symmetric(vertical: tokens.spaceSm),
-                      child: two
-                          ? Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    verse.first,
-                                    textAlign: TextAlign.center,
-                                    style: verseStyle,
-                                  ),
-                                ),
-                                SizedBox(width: tokens.spaceLg),
-                                Expanded(
-                                  child: Text(
-                                    verse.second,
-                                    textAlign: TextAlign.center,
-                                    style: verseStyle,
-                                  ),
-                                ),
-                              ],
-                            )
-                          : Column(
-                              children: [
-                                Text(
-                                  verse.first,
-                                  textAlign: TextAlign.center,
-                                  style: verseStyle,
-                                ),
-                                Text(
-                                  verse.second,
-                                  textAlign: TextAlign.center,
-                                  style: verseStyle,
-                                ),
-                              ],
-                            ),
-                    ),
-                ],
-              );
-            },
-          ),
-          Divider(height: tokens.spaceXl, color: scheme.outlineVariant),
-          Text(
-            l10n.falMeaningTitle,
-            textAlign: TextAlign.center,
-            style: AppTypography.labelLg.copyWith(
-              color: scheme.onSurfaceVariant,
-            ),
+            style: AppTypography.labelLg.copyWith(color: falInkMuted),
           ),
           SizedBox(height: tokens.spaceSm),
-          Text(
-            poem.meaning,
-            key: const Key('fal-meaning'),
-            textAlign: TextAlign.center,
-            style: AppTypography.bodyMd,
+          FalVerses(
+            poem: poem,
+            fontSize: 16,
+            expanded: open,
+            onToggle: onToggle,
+            aiTag: l10n.falAiTag,
           ),
         ],
       ),

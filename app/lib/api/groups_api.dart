@@ -63,6 +63,22 @@ class GroupsApi {
   Future<void> removePerson(String groupId, String personId) =>
       _empty('DELETE', _person(groupId, personId));
 
+  /// The caller's pending payer and guardian requests, both directions.
+  Future<BearerRequests> listBearerRequests(String groupId) => _object(
+    'GET',
+    '${_group(groupId)}/bearer-requests',
+    BearerRequests.fromJson,
+  );
+
+  Future<void> acceptBearerRequest(String groupId, String requestId) =>
+      _empty('POST', '${_bearerRequest(groupId, requestId)}/accept');
+
+  Future<void> declineBearerRequest(String groupId, String requestId) =>
+      _empty('POST', '${_bearerRequest(groupId, requestId)}/decline');
+
+  Future<void> cancelBearerRequest(String groupId, String requestId) =>
+      _empty('DELETE', _bearerRequest(groupId, requestId));
+
   /// Active invites, newest first (admins only).
   Future<List<Invite>> invites(String groupId) =>
       _list('${_group(groupId)}/invites', Invite.fromJson);
@@ -113,6 +129,9 @@ class GroupsApi {
 
   static String _person(String groupId, String personId) =>
       '${_group(groupId)}/people/${Uri.encodeComponent(personId)}';
+
+  static String _bearerRequest(String groupId, String requestId) =>
+      '${_group(groupId)}/bearer-requests/${Uri.encodeComponent(requestId)}';
 
   Future<T> _object<T>(
     String method,

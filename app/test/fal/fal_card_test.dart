@@ -7,7 +7,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/groups.dart';
-import '../helpers/profile.dart';
 import '../helpers/test_app.dart';
 import 'fal_helpers.dart';
 
@@ -105,7 +104,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('is on the group screen and opens the fal there', (tester) async {
+  testWidgets('is no longer on the group screen: the fal is in the games', (
+    tester,
+  ) async {
     final fakes = GroupsFakes((r) => null);
     await pumpApp(
       tester,
@@ -115,10 +116,7 @@ void main() {
       ],
     );
     await openGroupScreen(tester);
-    expect(find.byKey(_card), findsOneWidget);
-    await tapVisible(tester, find.byKey(_card));
-    // The fal opens: nothing is known about the right to open it, so it does.
-    expect(find.text('نیت کن و بزن'), findsOneWidget);
-    expect(find.byKey(const Key('fal-draw')), findsOneWidget);
+    expect(find.byKey(_card), findsNothing);
+    expect(find.byKey(const Key('group-games')), findsOneWidget);
   });
 }

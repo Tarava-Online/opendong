@@ -107,6 +107,9 @@ class GroupsFakes {
   List<Map<String, Object?>> invites;
   List<Map<String, Object?>> people;
 
+  /// The payer and guardian requests that wait for the caller.
+  List<Map<String, Object?>> incoming = [];
+
   final MemoryKeyValueStore kv;
   late final FakeAdapter adapter = FakeAdapter(
     (r) => handler(r) ?? _default(r),
@@ -124,6 +127,9 @@ class GroupsFakes {
         final base = '/v1/groups/${group['id']}';
         if (r.path == base) return jsonBody(200, group);
         if (r.path == '$base/people') return jsonBody(200, people);
+        if (r.path == '$base/bearer-requests') {
+          return jsonBody(200, {'incoming': incoming, 'outgoing': <Object>[]});
+        }
         if (r.path == '$base/invites') return jsonBody(200, <Object>[]);
         if (r.path == '$base/events') return jsonBody(200, <Object>[]);
       }

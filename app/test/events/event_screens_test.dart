@@ -363,16 +363,95 @@ void main() {
         find.widgetWithText(DropdownMenuItem<String>, 'سارا'),
         findsNothing,
       );
+      // Reza is neither Nika's guardian or payer nor the caller.
+      expect(
+        find.widgetWithText(DropdownMenuItem<String>, 'رضا'),
+        findsNothing,
+      );
       // The menu's copy of the item; only its text takes the tap.
-      await tester.tap(find.text('رضا').last);
+      await tester.tap(find.text('علی').last);
       await tester.pumpAndSettle();
       await tapVisible(tester, find.text('ذخیره'));
 
       expect(server.writes.single.path, '$_base/e1/attendees/p4');
       expect(server.writes.single.body, {
         'weight_permille': 250,
-        'bearer_person_id': 'p2',
+        'bearer_person_id': 'p1',
       });
+    });
+
+    testWidgets('an override from before the rule stays and saves', (
+      tester,
+    ) async {
+      final server = _Server(
+        event: eventJson(
+          attendees: [
+            attendeeJson('p1', name: 'علی'),
+            attendeeJson(
+              'p4',
+              name: 'نیکا',
+              kind: 'dependent',
+              weight: 500,
+              bearer: 'p2',
+              bearerOverride: 'p2',
+            ),
+          ],
+        ),
+        handler: (r) => r.method == 'PATCH'
+            ? jsonBody(200, attendeeJson('p4'))
+            : null,
+      );
+      await server.openEvent(tester);
+      await tapVisible(tester, find.byKey(const Key('event-household-p2')));
+      await tapVisible(tester, find.byKey(const Key('attendee-p4')));
+
+      final picker = tester.widget<DropdownButton<String>>(
+        find.descendant(
+          of: find.byKey(const Key('event-bearer-picker')),
+          matching: find.byType(DropdownButton<String>),
+        ),
+      );
+      expect(picker.value, 'p2');
+      expect(picker.items!.map((i) => i.value), ['', 'p1', 'p2']);
+
+      await tapVisible(tester, find.text('ضریب ویژه این دورهمی'));
+      await tapVisible(tester, find.textContaining('خردسال'));
+      await tapVisible(tester, find.text('ذخیره'));
+      expect(server.writes.single.body, {'weight_permille': 250});
+    });
+
+    testWidgets('a refused override in the attendee list says so', (
+      tester,
+    ) async {
+      final server = _Server(
+        handler: (r) =>
+            r.method == 'PUT' ? errorBody(403, 'bearer_not_allowed') : null,
+      );
+      await server.openEvent(tester);
+      await tapVisible(tester, find.text('ویرایش حاضرین'));
+      await tapVisible(tester, find.text('ذخیره'));
+      expect(
+        find.text('این شخص را نمی‌شود پرداخت‌کننده این نفر گذاشت.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a refused override says so', (tester) async {
+      final server = _Server(
+        handler: (r) =>
+            r.method == 'PATCH' ? errorBody(403, 'bearer_not_allowed') : null,
+      );
+      await server.openEvent(tester);
+      await tapVisible(tester, find.byKey(const Key('event-household-p1')));
+      await tapVisible(tester, find.byKey(const Key('attendee-p4')));
+      await tapVisible(tester, find.byKey(const Key('event-bearer-picker')));
+      await tester.tap(find.text('علی').last);
+      await tester.pumpAndSettle();
+      await tapVisible(tester, find.text('ذخیره'));
+      expect(
+        find.text('این شخص را نمی‌شود پرداخت‌کننده این نفر گذاشت.'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('replacing attendees keeps the overrides', (tester) async {

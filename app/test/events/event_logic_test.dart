@@ -177,6 +177,28 @@ void main() {
       expect(eligibleEventBearers(people).map((p) => p.id), ['p1', 'p2']);
     });
 
+    for (final (title, person, me, current, offered) in [
+      ('a dependent: guardian and payer', 'p4', 'p1', null, ['p1']),
+      ('a dependent: and the caller', 'p4', 'p2', null, ['p1', 'p2']),
+      ('a member paid for: the payer', 'p3', 'p3', null, ['p1']),
+      ('a member: themself', 'p2', 'p3', null, ['p2']),
+      ('a member: themself and the caller', 'p2', 'p1', null, ['p1', 'p2']),
+      ('the stored override stays', 'p2', 'p3', 'p1', ['p1', 'p2']),
+      ('also one who cannot bear a share', 'p2', 'p2', 'p3', ['p2', 'p3']),
+    ]) {
+      test('override bearers, $title', () {
+        expect(
+          overrideBearers(
+            people,
+            personId: person,
+            myPersonId: me,
+            current: current,
+          ).map((p) => p.id),
+          offered,
+        );
+      });
+    }
+
     test('sponsors must also attend', () {
       expect(eligibleSponsors(people, event).map((p) => p.id), ['p1']);
     });

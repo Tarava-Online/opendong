@@ -15,6 +15,9 @@ import '../features/events/event_form_screen.dart';
 import '../features/events/event_hub_screen.dart';
 import '../features/events/events_screen.dart';
 import '../features/fal/fal_screen.dart';
+import '../features/fal/iraj_fal_screen.dart';
+import '../features/games/games_home_screen.dart';
+import '../features/games/room_screen.dart';
 import '../features/groups/create_group.dart';
 import '../features/groups/gift_screen.dart';
 import '../features/groups/group_screen.dart';
@@ -56,6 +59,10 @@ abstract final class AppRoutes {
   static const groupInvites = '/group/invites';
   static const groupGift = '/group/gift';
   static const groupFal = '/group/fal';
+  static const groupFalIraj = '/group/fal/iraj';
+  static const groupGames = '/group/games';
+  static String groupGame(String roomId) =>
+      '$groupGames/${Uri.encodeComponent(roomId)}';
   static const groupNew = '/groups/new';
   static const groupJoin = '/groups/join';
   static const pendingInvites = '/groups/invites';
@@ -177,6 +184,22 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: AppRoutes.groupFal,
         redirect: needsGroup,
         builder: (context, state) => const FalScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.groupFalIraj,
+        redirect: needsGroup,
+        builder: (context, state) => const IrajFalScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.groupGames,
+        redirect: needsGroup,
+        builder: (context, state) => const GamesHomeScreen(),
+      ),
+      GoRoute(
+        path: '${AppRoutes.groupGames}/:roomId',
+        redirect: needsGroup,
+        builder: (context, state) =>
+            RoomScreen(roomId: state.pathParameters['roomId']!),
       ),
       // `new` before the id pattern, which would match it too.
       GoRoute(

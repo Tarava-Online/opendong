@@ -9,6 +9,7 @@ import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
 import '../auth/auth_widgets.dart';
 import '../profile/profile_edit_screen.dart' show displayNameValidator;
+import '../profile/profile_widgets.dart' show showMessage;
 import 'group_widgets.dart';
 import 'permissions.dart';
 
@@ -63,11 +64,21 @@ class _SheetForm extends StatelessWidget {
   }
 }
 
-/// A new person without an account; the caller becomes the guardian.
+/// A new person without an account; the caller becomes the guardian. An admin
+/// may name another member, who has to accept first (ADR-0017).
 class AddDependentSheet extends ConsumerStatefulWidget {
-  const AddDependentSheet({required this.groupId, super.key});
+  const AddDependentSheet({
+    required this.groupId,
+    required this.people,
+    required this.myPersonId,
+    required this.isAdmin,
+    super.key,
+  });
 
   final String groupId;
+  final List<Person> people;
+  final String myPersonId;
+  final bool isAdmin;
 
   @override
   ConsumerState<AddDependentSheet> createState() => _AddDependentSheetState();
@@ -77,6 +88,7 @@ class _AddDependentSheetState extends ConsumerState<AddDependentSheet>
     with AuthFormState<AddDependentSheet> {
   final _name = TextEditingController();
   int? _weight = kDefaultWeight;
+  late String _guardian = widget.myPersonId;
 
   @override
   void dispose() {
@@ -84,16 +96,39 @@ class _AddDependentSheetState extends ConsumerState<AddDependentSheet>
     super.dispose();
   }
 
+  /// The caller and the members they may ask: the server refuses a guardian
+  /// whom the caller pays for.
+  List<Person> get _guardians => [
+    for (final person in activeMembers(widget.people))
+      if (person.id == widget.myPersonId ||
+          person.bearerPersonId != widget.myPersonId)
+        person,
+  ];
+
   Future<void> _add() async {
     final api = ref.read(groupsApiProvider);
+    final l10n = AppLocalizations.of(context);
+    Person? added;
     final ok = await submit(() async {
-      await api.createDependent(
+      added = await api.createDependent(
         widget.groupId,
         displayName: _name.text.trim(),
         weightPermille: _weight!,
+        guardianPersonId: _guardian == widget.myPersonId ? null : _guardian,
       );
     });
-    if (ok && mounted) Navigator.of(context).pop();
+    if (!ok || !mounted) return;
+    final request = added?.bearerRequest;
+    if (request != null) {
+      showMessage(
+        context,
+        l10n.dependentHandoverSent(
+          personName(l10n, added!),
+          personNameById(l10n, widget.people, request.toPersonId),
+        ),
+      );
+    }
+    Navigator.of(context).pop();
   }
 
   @override
@@ -113,6 +148,32 @@ class _AddDependentSheetState extends ConsumerState<AddDependentSheet>
           initialValue: kDefaultWeight,
           onChanged: (value) => _weight = value,
         ),
+        if (widget.isAdmin && _guardians.length > 1)
+          DropdownButtonFormField<String>(
+            key: const Key('new-guardian-picker'),
+            isExpanded: true,
+            initialValue: _guardian,
+            decoration: InputDecoration(labelText: l10n.guardianLabel),
+            items: [
+              for (final person in _guardians)
+                DropdownMenuItem(
+                  value: person.id,
+                  child: Text(
+                    personName(l10n, person),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+            ],
+            onChanged: (id) {
+              if (id != null) setState(() => _guardian = id);
+            },
+          ),
+        if (_guardian != widget.myPersonId)
+          Text(
+            l10n.guardianRequestNote(
+              personNameById(l10n, widget.people, _guardian),
+            ),
+          ),
         if (error != null) AuthErrorBanner(error: error!),
         AuthSubmitButton(
           label: l10n.addDependentButton,
@@ -177,18 +238,11 @@ class _EditPersonSheetState extends ConsumerState<EditPersonSheet>
     guardianPersonId: _guardian,
   );
 
-  /// A new guardian takes the share over, as the server does; when they do not
-  /// pay their own, their bearer does.
+  /// A hand-over takes the new guardian's payer on accept, so no payer is
+  /// chosen or sent with it; undoing it starts from the stored one again.
   void _setGuardian(String id) => setState(() {
     _guardian = id;
-    if (!_guardianChanged) {
-      _bearer = widget.person.bearerPersonId;
-      return;
-    }
-    final options = _bearers;
-    _bearer = options.any((p) => p.id == id) || options.isEmpty
-        ? id
-        : options.first.id;
+    _bearer = widget.person.bearerPersonId;
   });
 
   Map<String, Object> _changes() {
@@ -201,8 +255,8 @@ class _EditPersonSheetState extends ConsumerState<EditPersonSheet>
       if (may.weight && _weight != person.weightPermille)
         'weight_permille': _weight!,
       // Only a real change: an admin may not repeat another member's bearer.
-      // Without one, a new guardian's payer takes over on the server.
-      if (may.bearer && _bearer != person.bearerPersonId)
+      // Never with a hand-over: the new guardian's payer applies on accept.
+      if (may.bearer && !_guardianChanged && _bearer != person.bearerPersonId)
         'bearer_person_id': _bearer,
       if (may.role && role != person.role) 'role': role.name,
       if (_guardianChanged) 'guardian_person_id': _guardian!,
@@ -211,12 +265,47 @@ class _EditPersonSheetState extends ConsumerState<EditPersonSheet>
 
   Future<void> _save() async {
     final api = ref.read(groupsApiProvider);
+    final l10n = AppLocalizations.of(context);
+    PersonBearerRequest? sent;
     final ok = await submit(() async {
       final changes = _changes();
       // The server refuses an empty change.
       if (changes.isEmpty) return;
-      await api.updatePerson(widget.groupId, widget.person.id, changes);
+      final person = await api.updatePerson(
+        widget.groupId,
+        widget.person.id,
+        changes,
+      );
+      // These two answer with the old value and the request that was made.
+      if (_asksFor(changes)) sent = person.bearerRequest;
     });
+    if (!ok || !mounted) return;
+    final request = sent;
+    if (request != null) {
+      showMessage(
+        context,
+        l10n.bearerRequestSent(
+          personNameById(l10n, widget.people, request.toPersonId),
+        ),
+      );
+    }
+    Navigator.of(context).pop();
+  }
+
+  /// Whether [changes] needs another member's consent (ADR-0017).
+  bool _asksFor(Map<String, Object> changes) {
+    if (changes.containsKey('guardian_person_id')) return true;
+    final bearer = changes['bearer_person_id'];
+    return widget.person.isMember &&
+        bearer != null &&
+        bearer != widget.person.id;
+  }
+
+  Future<void> _cancel(PersonBearerRequest request) async {
+    final api = ref.read(groupsApiProvider);
+    final ok = await submit(
+      () => api.cancelBearerRequest(widget.groupId, request.id),
+    );
     if (ok && mounted) Navigator.of(context).pop();
   }
 
@@ -250,10 +339,23 @@ class _EditPersonSheetState extends ConsumerState<EditPersonSheet>
     final l10n = AppLocalizations.of(context);
     final person = widget.person;
     final may = widget.permissions;
+    final pending = person.bearerRequest;
     return _SheetForm(
       formKey: formKey,
       title: l10n.editPersonTitle(personName(l10n, person)),
       children: [
+        if (pending != null)
+          Row(
+            children: [
+              Expanded(
+                child: Text(waitingText(l10n, pending, widget.people)),
+              ),
+              TextButton(
+                onPressed: busy ? null : () => _cancel(pending),
+                child: Text(l10n.cancelBearerRequest),
+              ),
+            ],
+          ),
         if (may.name)
           AuthTextField(
             label: l10n.personNameLabel,
@@ -266,22 +368,32 @@ class _EditPersonSheetState extends ConsumerState<EditPersonSheet>
             initialValue: person.weightPermille,
             onChanged: (value) => _weight = value,
           ),
-        if (may.bearer) ...[
-          // A new guardian brings other options: start the field afresh.
-          KeyedSubtree(
-            key: ValueKey(_guardian),
-            child: _picker(
-              key: const Key('bearer-picker'),
-              label: l10n.bearerLabel,
-              value: _bearer,
-              options: _bearers,
-              text: (p) =>
-                  p.id == person.id ? l10n.bearerSelf : personName(l10n, p),
-              onChanged: (id) => _bearer = id,
-            ),
+        if (may.bearer && !_guardianChanged) ...[
+          _picker(
+            key: const Key('bearer-picker'),
+            label: l10n.bearerLabel,
+            value: _bearer,
+            options: _bearers,
+            text: (p) =>
+                p.id == person.id ? l10n.bearerSelf : personName(l10n, p),
+            onChanged: (id) => setState(() => _bearer = id),
           ),
           if (bearsMembers(person, widget.people)) Text(l10n.bearerLocked),
+          if (person.isMember &&
+              _bearer != person.id &&
+              _bearer != person.bearerPersonId)
+            Text(
+              l10n.bearerRequestNote(
+                personNameById(l10n, widget.people, _bearer),
+              ),
+            ),
         ],
+        if (_guardianChanged)
+          Text(
+            l10n.guardianRequestNote(
+              personNameById(l10n, widget.people, _guardian!),
+            ),
+          ),
         if (may.guardian)
           _picker(
             key: const Key('guardian-picker'),

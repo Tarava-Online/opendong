@@ -114,6 +114,81 @@ void main() {
       _expectRequest('DELETE', '/v1/groups/g1/people/p2');
     });
 
+    Map<String, Object?> requestJson(String id, {String kind = 'bearer'}) => {
+      'id': id,
+      'kind': kind,
+      'person_id': 'p2',
+      'to_person_id': 'p1',
+      'requested_by_person_id': 'p2',
+      'dependent_ids': ['p6'],
+      'created_at': '2026-12-16T08:00:00Z',
+      'expires_at': '2026-12-30T08:00:00Z',
+    };
+
+    test('groupBearerRequestsList, without rows of an unknown kind', () async {
+      final api = _api(
+        (r) => jsonBody(200, {
+          'incoming': [requestJson('r1'), requestJson('r2', kind: 'loan')],
+          'outgoing': [
+            requestJson('r3', kind: 'guardian'),
+            {'id': 'r4', 'kind': 'loan'},
+          ],
+        }),
+      );
+      final requests = await api.listBearerRequests('g1');
+      _expectRequest('GET', '/v1/groups/g1/bearer-requests');
+      expect(requests.incoming.single.id, 'r1');
+      expect(requests.incoming.single.dependentIds, ['p6']);
+      expect(requests.outgoing.single.kind, BearerRequestKind.guardian);
+    });
+
+    test('groupBearerRequestAccept', () async {
+      final api = _api((r) => jsonBody(204, null));
+      await api.acceptBearerRequest('g1', 'r1');
+      _expectRequest('POST', '/v1/groups/g1/bearer-requests/r1/accept');
+    });
+
+    test('groupBearerRequestDecline', () async {
+      final api = _api((r) => jsonBody(204, null));
+      await api.declineBearerRequest('g1', 'r1');
+      _expectRequest('POST', '/v1/groups/g1/bearer-requests/r1/decline');
+    });
+
+    test('groupBearerRequestCancel', () async {
+      final api = _api((r) => jsonBody(204, null));
+      await api.cancelBearerRequest('g1', 'r1');
+      _expectRequest('DELETE', '/v1/groups/g1/bearer-requests/r1');
+    });
+
+    test('a person parses with and without a pending request', () {
+      expect(Person.fromJson(personJson('p2')).bearerRequest, isNull);
+      expect(
+        Person.fromJson({...personJson('p2'), 'bearer_request': null})
+            .bearerRequest,
+        isNull,
+      );
+      final asked = Person.fromJson({
+        ...personJson('p2'),
+        'bearer_request': {
+          'id': 'r1',
+          'kind': 'bearer',
+          'to_person_id': 'p1',
+          'expires_at': '2026-12-30T08:00:00Z',
+        },
+      }).bearerRequest!;
+      expect(asked.id, 'r1');
+      expect(asked.kind, BearerRequestKind.bearer);
+      expect(asked.toPersonId, 'p1');
+      expect(asked.expiresAt, DateTime.utc(2026, 12, 30, 8));
+      expect(
+        Person.fromJson({
+          ...personJson('p2'),
+          'bearer_request': {'id': 'r1', 'kind': 'loan'},
+        }).bearerRequest,
+        isNull,
+      );
+    });
+
     test('groupInvitesList', () async {
       final api = _api(
         (r) => jsonBody(200, [
@@ -221,6 +296,8 @@ void main() {
       (409, 'last_admin', ApiErrorCode.lastAdmin),
       (409, 'bearer_chain', ApiErrorCode.bearerChain),
       (409, 'limit_reached', ApiErrorCode.limitReached),
+      (409, 'request_closed', ApiErrorCode.requestClosed),
+      (409, 'request_declined', ApiErrorCode.requestDeclined),
       (409, 'balance_not_zero', ApiErrorCode.balanceNotZero),
       (429, 'rate_limited', ApiErrorCode.rateLimited),
       (503, 'unavailable', ApiErrorCode.unavailable),

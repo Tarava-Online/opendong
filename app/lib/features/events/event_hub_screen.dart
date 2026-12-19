@@ -446,6 +446,7 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
         name: nameOf(attendee.personId),
         bearerName: nameOf(attendee.bearerPersonId),
         people: _people,
+        myPersonId: ref.read(currentGroupProvider)?.myPersonId,
       ),
     );
   }
@@ -661,6 +662,13 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
         onGallery: () => _push(
           EventFilesScreen(groupId: _groupId, eventId: event.id),
         ),
+      ),
+      SizedBox(height: tokens.spaceSm),
+      OutlinedButton.icon(
+        key: const Key('hub-games'),
+        onPressed: () => context.push(AppRoutes.groupGames),
+        icon: const Icon(AppIcons.entertainment),
+        label: Text(l10n.gamesTitle),
       ),
       SizedBox(height: tokens.spaceMd),
       EventFacts(
