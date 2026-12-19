@@ -122,9 +122,10 @@ async def _sees(world: World, sm: Sm, name: str, event: dict) -> bool:
 
 
 async def _pays_carol(world: World, name: str) -> None:
-    """Carol names her live bearer; nobody else may."""
-    r = await world.carol.person(world.group, world.pid["carol"], bearer_person_id=world.pid[name])
-    assert r.status_code == 200, r.text
+    """Carol asks for her live bearer and that member accepts."""
+    await world.carol.ask(
+        world.group, world.pid["carol"], getattr(world, name), bearer_person_id=world.pid[name]
+    )
 
 
 async def _borne_event(world: World, how: str, status: str) -> dict:
@@ -132,13 +133,13 @@ async def _borne_event(world: World, how: str, status: str) -> dict:
     if how == "live":
         await _pays_carol(world, "bob")
     attendee = {"person_id": world.pid["carol"]}
-    if how == "override":
-        attendee["bearer_person_id"] = world.pid["bob"]
     r = await world.alice.post(
         world.base, {"name": "n", "start_date": day(), "attendees": [attendee]}
     )
     assert r.status_code == 201, r.text
     event = r.json()
+    if how == "override":
+        await world.stored_override(event, "carol", "bob")
     await world.guest(world.alice, event)
     steps = {"draft": (), "scheduled": ("publish",), "finalized": ("publish", "finalize")}
     for step in steps[status]:
@@ -176,9 +177,7 @@ async def test_an_override_replaces_the_live_bearer(world: World, app_sessionmak
     event = await world.event(world.alice, ("carol",))
     await world.guest(world.alice, event)
     assert await _sees(world, app_sessionmaker, "bob", event)
-    url = world.url(event, f"/attendees/{world.pid['carol']}")
-    r = await world.alice.patch(url, {"bearer_person_id": world.pid["dan"]})
-    assert r.status_code == 200, r.text
+    await world.stored_override(event, "carol", "dan")
     assert await _sees(world, app_sessionmaker, "dan", event)
     assert not await _sees(world, app_sessionmaker, "bob", event)
 
@@ -253,8 +252,12 @@ async def test_the_events_of_a_dependent_follow_the_household_payer(
     await world.guest(world.alice, event)
     assert await _sees(world, app_sessionmaker, "bob", event)
     for payer, seeing, blind in (("carol", "carol", "bob"), ("bob", "bob", "carol")):
-        r = await world.bob.person(world.group, world.pid["bob"], bearer_person_id=world.pid[payer])
-        assert r.status_code == 200, r.text
+        bob, change = world.pid["bob"], {"bearer_person_id": world.pid[payer]}
+        if payer == "bob":
+            r = await world.bob.person(world.group, bob, **change)
+            assert r.status_code == 200, r.text
+        else:
+            await world.bob.ask(world.group, bob, world.carol, **change)
         assert await _sees(world, app_sessionmaker, seeing, event)
         assert not await _sees(world, app_sessionmaker, blind, event)
 
@@ -291,8 +294,7 @@ async def test_the_payer_of_a_household_loses_and_the_guardian_regains_the_event
     event = await world.event(world.alice, ("child",))
     await world.guest(world.alice, event)
     bob = world.pid["bob"]
-    r = await world.bob.person(world.group, bob, bearer_person_id=world.pid["carol"])
-    assert r.status_code == 200, r.text
+    await world.bob.ask(world.group, bob, world.carol, bearer_person_id=world.pid["carol"])
     assert await _sees(world, app_sessionmaker, "carol", event)
     assert not await _sees(world, app_sessionmaker, "bob", event)
     if how == "reset":

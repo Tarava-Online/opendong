@@ -74,6 +74,18 @@ class World:
             event = r.json()
         return event
 
+    async def stored_override(self, event: dict, who: str, bearer: str) -> None:
+        """An override that is stored already, from before only the allowed people could be
+        named (ADR-0017). Written past the triggers."""
+        from tests.expenses_helpers import as_replica
+
+        statement = (
+            "UPDATE event_attendees SET bearer_override_person_id = :b "
+            "WHERE event_id = :e AND person_id = :p"
+        )
+        params = {"b": self.pid[bearer], "e": event["id"], "p": self.pid[who]}
+        await as_replica(self.alice.api.db_env, (statement, params))
+
     async def guest(self, organizer: User, event: dict, **fields: object) -> dict:
         body = {"display_name": "Guest", "weight_permille": 1000, "mode": "self"} | fields
         r = await organizer.post(self.url(event, "/guests"), body)

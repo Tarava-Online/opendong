@@ -13,8 +13,11 @@ import '../../files/downloads.dart';
 import '../../files/file_name.dart';
 import '../../files/file_platform.dart';
 import '../../files/files_providers.dart';
+import '../../files/gallery_seen.dart';
 import '../../files/upload_queue.dart';
 import '../../l10n/gen/app_localizations.dart';
+import '../../push/push_message.dart';
+import '../../push/push_platform.dart';
 import '../../router/app_router.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/app_tokens.dart';
@@ -96,6 +99,7 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    dismissPushNotification(ref.read(pushPlatformProvider), PushCategory.files);
     _load();
   }
 
@@ -107,8 +111,10 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    dismissPushNotification(ref.read(pushPlatformProvider), PushCategory.files);
     // A saved file may have been deleted in another app meanwhile.
-    if (state == AppLifecycleState.resumed) _check();
+    _check();
   }
 
   void _check() {
@@ -144,6 +150,13 @@ class _EventFilesScreenState extends ConsumerState<EventFilesScreen>
         _arrived.forEach(_insert);
       });
       _check();
+      if (page.files.firstOrNull case final newest?) {
+        unawaited(
+          ref
+              .read(gallerySeenProvider.notifier)
+              .markSeen(widget.groupId, widget.eventId, newest.createdAt),
+        );
+      }
     } on ApiException catch (e) {
       if (!mounted || epoch != _epoch) return;
       setState(() {

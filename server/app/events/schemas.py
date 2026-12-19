@@ -173,6 +173,7 @@ class EventSummaryOut(BaseModel):
     weight_total_permille: int
     attendee_preview: list[EventAttendeePreviewOut]
     my_net: int | None
+    recent_file_times: list[datetime]
 
     @model_validator(mode="before")
     @classmethod

@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from app.auth.deps import current_auth, request_ip
 from app.auth.service import AuthContext
 from app.groups.schemas import (
+    BearerRequestsOut,
     DependentCreateIn,
     GroupCreateIn,
     GroupOut,
@@ -134,6 +135,46 @@ async def person_update(
 )
 async def person_remove(person_id: uuid.UUID, svc: Service, member: Member) -> Response:
     await svc.remove_person(member, person_id)
+    return Response(status_code=204)
+
+
+# ---------------------------------------------------------------- payer and guardian requests
+@router.get(
+    "/groups/{group_id}/bearer-requests",
+    operation_id="groupBearerRequestsList",
+    response_model=BearerRequestsOut,
+)
+async def bearer_requests_list(svc: Service, member: Member) -> dict:
+    return await svc.list_bearer_requests(member)
+
+
+@router.post(
+    "/groups/{group_id}/bearer-requests/{request_id}/accept",
+    operation_id="groupBearerRequestAccept",
+    status_code=204,
+)
+async def bearer_request_accept(request_id: uuid.UUID, svc: Service, member: Member) -> Response:
+    await svc.answer_bearer_request(member, request_id, "accept")
+    return Response(status_code=204)
+
+
+@router.post(
+    "/groups/{group_id}/bearer-requests/{request_id}/decline",
+    operation_id="groupBearerRequestDecline",
+    status_code=204,
+)
+async def bearer_request_decline(request_id: uuid.UUID, svc: Service, member: Member) -> Response:
+    await svc.answer_bearer_request(member, request_id, "decline")
+    return Response(status_code=204)
+
+
+@router.delete(
+    "/groups/{group_id}/bearer-requests/{request_id}",
+    operation_id="groupBearerRequestCancel",
+    status_code=204,
+)
+async def bearer_request_cancel(request_id: uuid.UUID, svc: Service, member: Member) -> Response:
+    await svc.answer_bearer_request(member, request_id, "cancel")
     return Response(status_code=204)
 
 

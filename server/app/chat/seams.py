@@ -36,6 +36,12 @@ class ChatAccess(Protocol):
         stores the chat unlock). It must not decide anything: the database function does."""
         ...
 
+    async def after_post(self, session: Any, subject_id: uuid.UUID, message_id: uuid.UUID) -> None:
+        """Called in the transaction of a send that stored a new message, not for a replay. The
+        host may queue what follows from it (the event kind queues push notices). It must not
+        make the send fail."""
+        ...
+
 
 class ChatIdentity(Protocol):
     async def authenticate(self, request: Request) -> ChatCaller:

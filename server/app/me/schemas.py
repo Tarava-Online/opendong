@@ -32,6 +32,10 @@ class MeUpdateIn(Strict):
         return self
 
 
+class AdultConfirmIn(Strict):
+    confirm: Literal[True]
+
+
 class AccountDeleteIn(Strict):
     password: str = Field(min_length=1, max_length=128)
     confirm_balance: StrictBool = False
@@ -141,6 +145,19 @@ class ExportDebtOut(BaseModel):
     decided_at: datetime | None
 
 
+class ExportBearerRequestOut(BaseModel):
+    id: uuid.UUID
+    group_id: uuid.UUID
+    kind: Literal["bearer", "guardian"]
+    direction: Literal["sent", "received"]
+    status: Literal["pending", "accepted", "declined", "cancelled", "ended"]
+    basis: Literal["accepted", "before_consent"]
+    created_at: datetime
+    expires_at: datetime
+    decided_at: datetime | None
+    ended_at: datetime | None
+
+
 class ExportFileOut(BaseModel):
     group_id: uuid.UUID
     event_id: uuid.UUID
@@ -162,5 +179,6 @@ class ExportOut(BaseModel):
     ledger_lines: list[ExportLedgerLineOut]
     transfers: list[ExportTransferOut]
     debts: list[ExportDebtOut]
+    bearer_requests: list[ExportBearerRequestOut]
     chat_messages: list[ExportChatMessageOut]
     files_uploaded: list[ExportFileOut]

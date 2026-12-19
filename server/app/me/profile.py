@@ -19,12 +19,13 @@ from app.chat.export import export_chat_messages
 from app.errors import ApiError, unauthenticated
 from app.events.files import export_files
 from app.expenses.export import export_expenses
-from app.groups.membership import export_groups, leave_all_groups
+from app.groups.membership import export_bearer_requests, export_groups, leave_all_groups
 from app.ledger.export import export_ledger
 from app.me.balance import BalanceGuard
 from app.me.images import ImageDecoder, process_avatar
 from app.me.schemas import AccountDeleteIn, MeUpdateIn
 from app.me.validation import clean_iban, clean_payment_card
+from app.push.notices import PushNotices
 from app.storage import ObjectStore
 from app.storage.outbox import ObjectDeleteQueue, enqueue, own_key
 from app.storage.upload import stored_object
@@ -33,10 +34,18 @@ logger = logging.getLogger("opendong.profile")
 
 EXPORT_PER_USER = (5, 3600)
 AVATAR_PER_USER = (10, 3600)
+ADULT_PER_USER = (20, 3600)
 AVATAR_PREFIX = "avatars/"  # the form of the key is a CHECK of migration 0009
 
 _LOCK_LIVE_USER = text(
     "SELECT avatar_key FROM users WHERE id = :id AND deleted_at IS NULL FOR NO KEY UPDATE"
+)
+_CONFIRM_ADULT = text(
+    "UPDATE users SET adult_confirmed_at = COALESCE(adult_confirmed_at, now()) "
+    "WHERE id = :id AND deleted_at IS NULL RETURNING id"
+)
+_WITHDRAW_ADULT = text(
+    "UPDATE users SET adult_confirmed_at = NULL WHERE id = :id AND deleted_at IS NULL RETURNING id"
 )
 _SET_AVATAR = text("UPDATE users SET avatar_key = :key, updated_at = now() WHERE id = :id")
 
@@ -49,8 +58,10 @@ class ProfileService:
         guard: BalanceGuard,
         deletes: ObjectDeleteQueue,
         decoder: ImageDecoder,
+        notices: PushNotices | None = None,
     ) -> None:
         self.auth = auth
+        self.notices = notices or PushNotices()
         self.store = store
         self.deletes = deletes
         self.guard = guard
@@ -90,6 +101,20 @@ class ProfileService:
                         "set_iban": "iban" in sent,
                         "iban": iban,
                     },
+                )
+            ).first()
+        if done is None:
+            raise unauthenticated()
+        return await self.auth.me(ctx)
+
+    # ------------------------------------------------------------------ 18+ confirmation
+    async def set_adult(self, ctx: AuthContext, confirmed: bool) -> dict[str, Any]:
+        """Confirm (keeping the first time) or withdraw the user's own 18+ confirmation."""
+        await self.auth.limiter.hit("adult:usr", str(ctx.user_id), *ADULT_PER_USER)
+        async with self.auth._user(ctx.user_id) as s:
+            done = (
+                await s.execute(
+                    _CONFIRM_ADULT if confirmed else _WITHDRAW_ADULT, {"id": ctx.user_id}
                 )
             ).first()
         if done is None:
@@ -164,6 +189,7 @@ class ProfileService:
                 .all()
             )
             groups = await export_groups(s)
+            bearer_requests = await export_bearer_requests(s)
             expenses = await export_expenses(s)
             ledger = await export_ledger(s)
             chat_messages = await export_chat_messages(s)
@@ -173,6 +199,7 @@ class ProfileService:
             "user": dict(user),
             "sessions": [dict(r) for r in sessions],
             "groups": groups,
+            "bearer_requests": bearer_requests,
             **expenses,
             **ledger,
             "chat_messages": chat_messages,
@@ -187,7 +214,7 @@ class ProfileService:
             if row is None:
                 raise unauthenticated()
             # Under the user row lock, in the same transaction (ADR-0004).
-            is_open = await leave_all_groups(s, ctx.user_id, self.guard.is_open)
+            is_open = await leave_all_groups(s, ctx.user_id, self.guard.is_open, self.notices)
             # Raised only now: the payer rules of ADR-0006, which refuse while leaving, come
             # first and cannot be confirmed away. The refusal rolls everything back.
             if is_open and not body.confirm_balance:
@@ -199,7 +226,8 @@ class ProfileService:
                     "UPDATE users SET phone_e164 = NULL, password_hash = NULL, "
                     "display_name = NULL, email = NULL, email_verified_at = NULL, "
                     "pending_email = NULL, avatar_key = NULL, payment_card = NULL, "
-                    "iban = NULL, deleted_at = now(), updated_at = now() WHERE id = :id"
+                    "iban = NULL, adult_confirmed_at = NULL, deleted_at = now(), "
+                    "updated_at = now() WHERE id = :id"
                 ),
                 {"id": ctx.user_id},
             )

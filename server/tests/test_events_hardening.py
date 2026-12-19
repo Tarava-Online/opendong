@@ -321,10 +321,9 @@ async def test_finalize_needs_eligible_snapshot_bearers(
         p=world.pid["dan"],
     )
     if bearer == "carol":
-        r = await world.carol.person(
-            world.group, world.pid["carol"], bearer_person_id=world.pid["bob"]
+        await world.carol.ask(
+            world.group, world.pid["carol"], world.bob, bearer_person_id=world.pid["bob"]
         )
-        assert r.status_code == 200, r.text
     if bearer == "dan":
         await admin_query(
             db_env.admin_url,
@@ -349,8 +348,9 @@ async def test_finalize_needs_attending_eligible_sponsors(
     event = await world.event(
         world.alice, ("alice", "carol", "child"), start_date=await _tehran_today(db_env, 30)
     )
-    r = await world.carol.person(world.group, world.pid["carol"], bearer_person_id=world.pid["bob"])
-    assert r.status_code == 200, r.text
+    await world.carol.ask(
+        world.group, world.pid["carol"], world.bob, bearer_person_id=world.pid["bob"]
+    )
     await world.guest(world.alice, event)
     await admin_query(
         db_env.admin_url,
@@ -513,11 +513,7 @@ async def test_a_move_to_cancelled_sets_cancelled_at(
 async def test_the_release_function_may_still_cancel(world: World, how: str) -> None:
     event = await world.event(world.bob, ("bob", "child"))
     # Alice bears the child here, so she keeps seeing the event after it is cancelled.
-    r = await world.bob.patch(
-        world.url(event, f"/attendees/{world.pid['child']}"),
-        {"bearer_person_id": world.pid["alice"]},
-    )
-    assert r.status_code == 200, r.text
+    await world.stored_override(event, "child", "alice")
     if how == "leave":
         r = await world.bob.leave(world.group)
     elif how == "remove":
@@ -553,18 +549,13 @@ async def test_a_skipped_finalize_pre_check_answers_409(
     who = () if code == "no_attendees" else ("alice", "carol")
     event = await world.event(world.alice, who)
     if code == "invalid_bearer":
-        r = await world.alice.patch(
-            world.url(event, f"/attendees/{world.pid['alice']}"),
-            {"bearer_person_id": world.pid["carol"]},
-        )
-        assert r.status_code == 200, r.text
+        await world.stored_override(event, "alice", "carol")
     if code == "invalid_sponsor":
         await world.guest(world.alice, event, mode="sponsor", sponsor_person_id=world.pid["carol"])
     if code != "no_attendees":
-        r = await world.carol.person(
-            world.group, world.pid["carol"], bearer_person_id=world.pid["bob"]
+        await world.carol.ask(
+            world.group, world.pid["carol"], world.bob, bearer_person_id=world.pid["bob"]
         )
-        assert r.status_code == 200, r.text
         # Carol's own snapshot would be Bob, who is fine: only the named rule fails.
     before = await _rows(db_env, event)
     monkeypatch.setattr(event_service, "_eligible_bearer", lambda roster, person: True)
@@ -709,8 +700,9 @@ async def _visibility_matrix(world: World) -> None:
     pid = world.pid
 
     async def pays(who: str, bearer: str) -> None:
-        r = await getattr(world, who).person(world.group, pid[who], bearer_person_id=pid[bearer])
-        assert r.status_code == 200, r.text
+        await getattr(world, who).ask(
+            world.group, pid[who], getattr(world, bearer), bearer_person_id=pid[bearer]
+        )
 
     for status in ("draft", "scheduled", "cancelled", "finalized"):
         # Rules 1 and 2; Bob through the child (rule 3).
@@ -732,10 +724,11 @@ async def _visibility_matrix(world: World) -> None:
         body = {
             "name": "o",
             "start_date": day(1),
-            "attendees": [{"person_id": pid["carol"], "bearer_person_id": pid["dan"]}],
+            "attendees": [{"person_id": pid["carol"]}],
         }
         r = await world.alice.post(world.base, body)
         assert r.status_code == 201, r.text
+        await world.stored_override(r.json(), "carol", "dan")
         if status == "scheduled":
             assert (await world.alice.post(world.url(r.json(), "/publish"))).status_code == 200
     # Other organizers, dates for every phase, ties on the date, nobody attending.
@@ -1047,8 +1040,12 @@ async def test_every_function_searches_the_temporary_schema_last(db_env: DbEnv) 
     # for the app, media_gate_reason as its helper); 0023 adds 4 definer functions for the app
     # and 2 invoker trigger functions (event_files_guard, event_files_queue_object); 0024 adds 5
     # definer functions (gift_redeem, gift_state and media_gift_room for the app,
-    # media_unlimited and media_gift_grant as helpers).
-    assert len(rows) == 97 + 28 + 13 + 8 + 1 + 2 + 6 + 5
+    # media_unlimited and media_gift_grant as helpers); 0026 adds 3 definer functions
+    # (push_enqueue_chat_message and push_enqueue_event_file for the app, push_event_visible as
+    # a helper) and replaces push_claim; 0027 adds 11 definer functions (9 of them for the app
+    # and 2 trigger functions) and replaces push_claim again; 0028 adds 2 (games_allowed and
+    # games_purge_expired, for the app); 0029 adds 1 (games_adult_confirmed, for the app).
+    assert len(rows) == 97 + 28 + 13 + 8 + 1 + 2 + 6 + 5 + 3 + 11 + 2 + 1
 
 
 async def test_a_temporary_type_runs_no_code_as_the_owner(

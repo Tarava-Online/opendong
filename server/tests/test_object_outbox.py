@@ -200,6 +200,40 @@ async def test_background_sweeper_runs_survives_errors_and_stops(api: AuthApi) -
     assert task.cancelled() and len(calls) >= 2
 
 
+async def test_a_step_of_the_sweeper_that_fails_stops_no_other_work(
+    api: AuthApi, caplog: pytest.LogCaptureFixture
+) -> None:
+    queue = _queue(api)
+    swept, failed, purged = [], [], []
+
+    async def sweep() -> int:
+        swept.append(1)
+        if len(swept) == 1:
+            raise ConnectionError("database down")
+        return 0
+
+    async def broken() -> None:
+        failed.append(1)
+        raise RuntimeError("secret detail")
+
+    async def purge() -> int:
+        purged.append(1)
+        return 0
+
+    queue.sweep_once = sweep
+    task = asyncio.create_task(queue.run(0.01, also=[("broken step", broken), ("purge", purge)]))
+    try:
+        async with asyncio.timeout(10):
+            while len(purged) < 3:  # noqa: ASYNC110 - waits for the loop of the task
+                await asyncio.sleep(0.02)
+    finally:
+        task.cancel()
+        await asyncio.wait([task])
+    assert task.cancelled() and len(swept) >= 3 and len(failed) >= 3
+    assert "broken step failed (RuntimeError)" in caplog.text
+    assert "secret detail" not in caplog.text
+
+
 async def test_lifespan_starts_and_stops_the_sweeper(make_api) -> None:
     api = await make_api()
     task = api.app.state.object_sweeper

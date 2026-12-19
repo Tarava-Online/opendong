@@ -10,6 +10,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:unifiedpush/unifiedpush.dart';
 
 import '../l10n/gen/app_localizations.dart';
+import 'push_message.dart';
 import 'push_platform.dart';
 
 /// The name of our one registration at the distributor.
@@ -93,9 +94,13 @@ class LocalPushNotifications implements PushNotifications {
   void Function(String? payload)? _onTap;
   Future<void>? _ready;
 
-  /// One notification: a new one replaces the one still showing.
-  static const _id = 1;
-  static const _channelId = 'updates';
+  /// One notification per category: a new one replaces the one of its category
+  /// that still shows.
+  static int _id(PushCategory category) => switch (category) {
+    PushCategory.updates => 1,
+    PushCategory.messages => 2,
+    PushCategory.files => 3,
+  };
 
   Future<void> _initialize() => _ready ??= _plugin
       .initialize(
@@ -120,19 +125,44 @@ class LocalPushNotifications implements PushNotifications {
   }
 
   @override
-  Future<void> show(String payload) async {
+  Future<void> show(PushNotice notice) async {
     await _initialize();
     // The app is Persian whatever the phone's language is (see app.dart).
     final l10n = lookupAppLocalizations(const Locale('fa'));
-    await _plugin.show(
-      id: _id,
-      title: l10n.appName,
-      body: l10n.pushNotificationBody,
-      notificationDetails: NotificationDetails(
-        android: AndroidNotificationDetails(_channelId, l10n.pushChannelName),
+    final category = notice.kind.category;
+    // A channel each, so that each can be muted in the phone's settings.
+    final (channelId, channelName, body) = switch (category) {
+      PushCategory.updates => (
+        'updates',
+        l10n.pushChannelName,
+        l10n.pushNotificationBody,
       ),
-      payload: payload,
+      PushCategory.messages => (
+        'messages',
+        l10n.pushMessagesChannelName,
+        l10n.pushMessagesBody,
+      ),
+      PushCategory.files => (
+        'files',
+        l10n.pushFilesChannelName,
+        l10n.pushFilesBody,
+      ),
+    };
+    await _plugin.show(
+      id: _id(category),
+      title: l10n.appName,
+      body: body,
+      notificationDetails: NotificationDetails(
+        android: AndroidNotificationDetails(channelId, channelName),
+      ),
+      payload: notice.toPayload(),
     );
+  }
+
+  @override
+  Future<void> cancel(PushCategory category) async {
+    await _initialize();
+    await _plugin.cancel(id: _id(category));
   }
 
   @override

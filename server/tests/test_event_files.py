@@ -250,6 +250,35 @@ async def test_the_status_decides_the_upload_only(db_env: DbEnv, world: World, s
     assert (await remove(world.alice, world, event, file["id"])).status_code == 204
 
 
+async def test_an_event_tells_when_others_shared_files(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    event = await world.event(world.alice, ("alice", "bob"))
+    other = await world.event(world.alice, ("alice", "bob"))
+
+    async def times(user: User) -> list[str]:
+        base = f"/v1/groups/{world.group['id']}/events"
+        detail = (await user.get(f"{base}/{event['id']}")).json()["recent_file_times"]
+        cards = {e["id"]: e["recent_file_times"] for e in (await user.get(base)).json()}
+        # A file of one event is no news of another.
+        assert cards[other["id"]] == [] and cards[event["id"]] == detail
+        return detail
+
+    assert await times(world.alice) == []
+    files = [await share(world.bob, world, event) for _ in range(3)]
+    await share(world.alice, world, event)
+    # Newest first, only what others added, and with the exact time of the list.
+    assert await times(world.alice) == [f["created_at"] for f in reversed(files)]
+    assert len(await times(world.bob)) == 1
+    monkeypatch.setattr("app.events.service.RECENT_FILES", 2)
+    assert await times(world.alice) == [f["created_at"] for f in files[:0:-1]]
+    assert (await remove(world.bob, world, event, files[2]["id"])).status_code == 204
+    assert await times(world.alice) == [f["created_at"] for f in files[1::-1]]
+    # Who does not attend sees neither the event nor its files.
+    r = await world.carol.get(f"/v1/groups/{world.group['id']}/events")
+    assert event["id"] not in {e["id"] for e in r.json()}
+
+
 async def test_who_uploads_and_who_deletes(world: World) -> None:
     # Alice organizes without attending; Dan is an admin who attends.
     event = await world.event(world.alice, ("bob", "carol", "dan"))
@@ -695,7 +724,7 @@ async def test_the_downgrade_refuses_while_a_file_exists(db_env: DbEnv, world: W
     assert await asyncio.to_thread(_schema, db_env.admin_url) == schema
     assert await file_keys(db_env) == keys
     assert await admin_query(db_env.admin_url, "SELECT version_num FROM alembic_version") == [
-        ("0024_gift_codes",)
+        ("0029_adult_confirmation",)
     ]
 
 

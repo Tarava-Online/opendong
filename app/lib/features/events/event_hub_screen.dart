@@ -7,10 +7,12 @@ import '../../api/event_models.dart';
 import '../../api/expense_models.dart';
 import '../../api/events_api.dart';
 import '../../api/group_models.dart';
+import '../../chat/chat_providers.dart';
 import '../../config/app_config.dart';
 import '../../events/event_logic.dart';
 import '../../events/event_providers.dart';
 import '../../expenses/receipt_services.dart';
+import '../../files/gallery_seen.dart';
 import '../../groups/group_providers.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../../ledger/ledger_providers.dart';
@@ -641,6 +643,14 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
       PrivacyStrip(attendeeCount: event.attendees.length),
       SizedBox(height: tokens.spaceMd),
       HubTabs(
+        unreadMessages: ref.watch(
+          chatUnreadProvider.select((unread) => unread[event.id] ?? 0),
+        ),
+        newFiles: ref.watch(
+          gallerySeenProvider.select(
+            (seen) => seen?.countNew(event.id, event.recentFileTimes) ?? 0,
+          ),
+        ),
         onMap: () => uri == null ? _setPlace(event) : _openMaps(uri),
         // Who may read is the server's decision; the screen shows nothing
         // for a 404.

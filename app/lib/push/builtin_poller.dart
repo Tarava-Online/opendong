@@ -88,12 +88,32 @@ class BuiltInPoller {
   final PushNotifications _notifications;
   final PushFetch _fetch;
   Future<void>? _running;
+  bool _again = false;
 
-  /// Shows the one generic notification for the newest valid new message.
-  /// Never throws: delivery is best effort.
-  Future<void> poll() => _running ??= _poll()
-      .catchError((Object _) {})
-      .whenComplete(() => _running = null);
+  /// Shows the generic notification for the newest valid new message of each
+  /// category. A call during a run makes one more run follow it: that run may
+  /// have read the topic before the message was there. Never throws: delivery
+  /// is best effort.
+  Future<void> poll() {
+    _again = true;
+    return _running ??= _run();
+  }
+
+  Future<void> _run() async {
+    try {
+      while (_again) {
+        _again = false;
+        try {
+          await _poll();
+        } on Object {
+          // The next poll tries again.
+        }
+      }
+    } finally {
+      // In the same step as the last look at [_again]: no call falls between.
+      _running = null;
+    }
+  }
 
   Future<void> _poll() async {
     final subscription = await _store.read();
@@ -108,14 +128,14 @@ class BuiltInPoller {
 
     var since = cursor.since;
     final seen = [...cursor.seen];
-    PushNotice? newest;
+    final newest = <PushCategory, PushNotice>{};
     for (final line in const LineSplitter().convert(answer)) {
       final message = _Message.parse(line, topic);
       if (message == null || seen.contains(message.id)) continue;
       seen.add(message.id);
       if (since == null || message.time > since) since = message.time;
       final notice = await _open(keys, message.body);
-      if (notice != null) newest = notice;
+      if (notice != null) newest[notice.kind.category] = notice;
     }
     if (seen.length > _maxSeen) seen.removeRange(0, seen.length - _maxSeen);
 
@@ -126,7 +146,13 @@ class BuiltInPoller {
       await _store.wipe();
       return;
     }
-    if (newest != null) await _notifications.show(newest.toPayload());
+    for (final notice in newest.values) {
+      try {
+        await _notifications.show(notice);
+      } on Object {
+        // One that cannot be shown does not stop the others.
+      }
+    }
   }
 
   Future<bool> _isCurrent(String topic) async =>

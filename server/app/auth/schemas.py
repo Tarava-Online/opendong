@@ -79,6 +79,7 @@ class MeOut(BaseModel):
     payment_card: str | None
     iban: str | None
     created_at: datetime
+    adult_confirmed: bool
 
 
 class LoginOut(BaseModel):

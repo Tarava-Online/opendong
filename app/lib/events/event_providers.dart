@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/api_error.dart';
 import '../api/event_models.dart';
 import '../api/events_api.dart';
 import '../auth/auth_providers.dart';
+import '../core/foreground_tick.dart';
 import '../groups/group_providers.dart';
 import 'event_logic.dart';
 
@@ -66,6 +69,7 @@ class EventListController extends Notifier<EventListState> {
     _groupId = ref.watch(currentGroupProvider.select((g) => g?.id));
     _filter = ref.watch(eventFilterProvider);
     _epoch++;
+    ref.listen(foregroundTickProvider, (_, _) => unawaited(_look()));
     if (_groupId != null) Future.microtask(refresh);
     return const EventListState();
   }
@@ -95,6 +99,26 @@ class EventListController extends Notifier<EventListState> {
         error: e,
       );
       if (gone) await ref.read(groupsControllerProvider.notifier).refresh();
+    }
+  }
+
+  /// Looks for news without a word: a failure changes nothing. Not while more
+  /// than the first page is shown, which would take the rest away.
+  Future<void> _look() async {
+    final groupId = _groupId;
+    final before = state;
+    final shown = before.events;
+    if (groupId == null || shown == null || shown.length > pageSize) return;
+    if (before.loadingMore) return;
+    final epoch = _epoch;
+    try {
+      final page = await ref
+          .read(eventsApiProvider)
+          .events(groupId, phases: _filter.phases, limit: pageSize);
+      if (!_isCurrent(epoch) || !identical(state, before)) return;
+      state = EventListState(events: page.events, nextCursor: page.nextCursor);
+    } on ApiException {
+      // The next look tries again; pulling down shows the error.
     }
   }
 

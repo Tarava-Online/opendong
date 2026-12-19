@@ -10,6 +10,7 @@ import '../features/auth/recover_confirm_screen.dart';
 import '../features/auth/recover_request_screen.dart';
 import '../features/auth/signup_screen.dart';
 import '../features/chat/event_chat_screen.dart';
+import '../features/events/event_files_screen.dart';
 import '../features/events/event_form_screen.dart';
 import '../features/events/event_hub_screen.dart';
 import '../features/events/events_screen.dart';
@@ -68,6 +69,7 @@ abstract final class AppRoutes {
   static const eventNew = '/events/new';
   static String event(String id) => '/events/${Uri.encodeComponent(id)}';
   static String eventChat(String id) => '${event(id)}/chat';
+  static String eventFiles(String id) => '${event(id)}/files';
 
   static const _signedOutRoutes = {login, signup, recover, recoverConfirm};
 
@@ -218,6 +220,18 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           eventId: state.pathParameters['eventId']!,
           // The event's name, passed by the hub; absent after a deep link.
           title: state.extra is String ? state.extra! as String : null,
+        ),
+      ),
+      // For a tapped notification; the hub opens the gallery itself.
+      GoRoute(
+        path: '${AppRoutes.events}/:eventId/files',
+        // The group travels in `extra`: the screen stays with it.
+        redirect: (context, state) => state.extra is String
+            ? needsGroup(context, state)
+            : AppRoutes.events,
+        builder: (context, state) => EventFilesScreen(
+          groupId: state.extra! as String,
+          eventId: state.pathParameters['eventId']!,
         ),
       ),
       GoRoute(

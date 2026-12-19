@@ -155,6 +155,9 @@ class LedgerService:
             # A custodian who is no longer an active member counts as no custodian.
             custodian = row.custodian_person_id if row.custodian_person_id in active else None
             suggested = plan(balances, row.free_cash, inactive=balances.keys() - active)
+            # A label only, never an input of the plan: members name their bearer alone, so a
+            # pairing that depended on it would let them pick whose balance and card they see.
+            bearers = {p.id: p.bearer_person_id for p in roster.members()}
             transfers = []
             for t in visible_transfers(suggested, me, custodian):
                 payer = custodian if t.from_person_id is None else t.from_person_id
@@ -171,6 +174,8 @@ class LedgerService:
                         },
                         "to": {"kind": "member", "person_id": t.to_person_id},
                         "amount": t.amount,
+                        "household": t.from_person_id in bearers
+                        and bearers[t.from_person_id] == bearers.get(t.to_person_id),
                         "payee_account": account,
                     }
                 )

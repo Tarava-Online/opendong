@@ -35,6 +35,7 @@ NOTHING = {
     "weight_total_permille": 0,
     "attendee_preview": [],
     "my_net": None,
+    "recent_file_times": [],
 }
 INSERT = (
     "INSERT INTO event_covers (event_id, group_id, object_key, byte_size, width, height, "
@@ -558,7 +559,7 @@ async def test_the_downgrade_refuses_while_a_cover_exists(db_env: DbEnv, world: 
     assert await asyncio.to_thread(_schema, db_env.admin_url) == schema
     assert await cover_keys(db_env) == keys
     assert await admin_query(db_env.admin_url, "SELECT version_num FROM alembic_version") == [
-        ("0024_gift_codes",)
+        ("0029_adult_confirmation",)
     ]
 
 

@@ -235,11 +235,11 @@ async def _bob_bears_carol(world: World, attendees: tuple[str, ...] = ()) -> dic
     body = {
         "name": "n",
         "start_date": day(),
-        "attendees": [{"person_id": world.pid["carol"], "bearer_person_id": world.pid["bob"]}]
-        + world.attendees("alice", *attendees),
+        "attendees": world.attendees("carol", "alice", *attendees),
     }
     r = await world.alice.post(world.base, body)
     assert r.status_code == 201, r.text
+    await world.stored_override(r.json(), "carol", "bob")
     r = await world.alice.post(world.url(r.json(), "/publish"))
     assert r.status_code == 200, r.text
     return r.json()
