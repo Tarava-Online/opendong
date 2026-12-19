@@ -20,6 +20,8 @@ import 'adult_confirm_sheet.dart';
 import 'game_setup_screen.dart';
 import 'game_style.dart';
 import 'games_text.dart';
+import 'join_flow.dart';
+import 'rooms_live.dart';
 
 /// Extra cards shown below the list of games, each built from the context.
 /// Another feature adds its card here (the Hafez fal card goes in this list),
@@ -78,6 +80,7 @@ class GamesHomeScreen extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                RoomsLive(groupId: groupId),
                 ...home.when(
                   loading: () => const [
                     Center(child: CircularProgressIndicator()),
@@ -141,8 +144,7 @@ class GamesHomeScreen extends ConsumerWidget {
         ),
         SizedBox(height: tokens.spaceMd),
       ],
-      _grid(context, ref, groupId, home),
-      SizedBox(height: tokens.spaceLg),
+      // The open rooms come first: joining one is what most visits are for.
       if (rooms.isEmpty)
         Text(
           l10n.gamesNoRooms,
@@ -152,20 +154,151 @@ class GamesHomeScreen extends ConsumerWidget {
       else ...[
         Text(l10n.gamesRunningTitle, style: AppTypography.titleMd),
         SizedBox(height: tokens.spaceSm),
-        for (final room in rooms)
+        for (final room in _invitedFirst(rooms))
           _RoomCard(
             room: room,
-            onTap: () async {
-              if (!room.known) {
-                showMessage(context, l10n.gamesUpdateApp);
-                return;
-              }
-              _openRoom(context, ref, room.id);
-            },
+            onTap: () => _enterRoom(context, ref, groupId, room),
+            onNew: _newRoomAction(context, ref, groupId, home, room),
           ),
       ],
+      SizedBox(height: tokens.spaceLg),
+      _grid(context, ref, groupId, home),
       SizedBox(height: tokens.spaceMd),
     ];
+  }
+
+  /// Rooms the account is invited to first; the order of the server stays.
+  List<RoomSummary> _invitedFirst(List<RoomSummary> rooms) => [
+    for (final r in rooms)
+      if (r.invited && !r.joined) r,
+    for (final r in rooms)
+      if (!(r.invited && !r.joined)) r,
+  ];
+
+  GameInfo? _info(GamesHome home, String game) {
+    for (final g in home.games) {
+      if (g.game == game) return g;
+    }
+    return null;
+  }
+
+  /// The «new room» button of a room card; null when the account cannot open
+  /// a room of that game.
+  VoidCallback? _newRoomAction(
+    BuildContext context,
+    WidgetRef ref,
+    String groupId,
+    GamesHome home,
+    RoomSummary room,
+  ) {
+    final info = _info(home, room.game);
+    if (!room.known || info == null || !info.known || !home.canOpen) {
+      return null;
+    }
+    return () => _open(
+      context,
+      ref,
+      groupId,
+      home,
+      info,
+      mode: room.game == GameIds.chance ? room.mode : null,
+    );
+  }
+
+  /// The open room of [game] (and, for chance, of [mode]) the tap on a tile
+  /// leads to: the one this account is in, else one it is invited to.
+  RoomSummary? _existingRoom(
+    List<RoomSummary> rooms,
+    String game,
+    String? mode,
+  ) {
+    final same = [
+      for (final r in rooms)
+        if (r.known &&
+            r.game == game &&
+            r.status != RoomStatus.finished &&
+            (game != GameIds.chance || (r.mode ?? ChanceView.chore) == mode))
+          r,
+    ];
+    if (same.isEmpty) return null;
+    return same.firstWhere(
+      (r) => r.joined,
+      orElse: () => same.firstWhere((r) => r.invited, orElse: () => same.first),
+    );
+  }
+
+  /// Opens a room of the list; a room the account is not in is joined first
+  /// with the people of this phone.
+  Future<void> _enterRoom(
+    BuildContext context,
+    WidgetRef ref,
+    String groupId,
+    RoomSummary room,
+  ) async {
+    final l10n = AppLocalizations.of(context);
+    if (!room.known) {
+      showMessage(context, l10n.gamesUpdateApp);
+      return;
+    }
+    if (!room.joined) {
+      final repo = ref.read(gamesRepositoryProvider);
+      final outcome = await joinWithAgeCheck(
+        context,
+        ref,
+        groupId: groupId,
+        adultRoom: isAdultRoom(room.level),
+        join: (ids) async {
+          try {
+            await repo.join(groupId, room.id, playerIds: ids);
+            return null;
+          } on GamesException catch (e) {
+            return e;
+          }
+        },
+      );
+      if (!context.mounted || outcome.cancelled) return;
+      final error = outcome.error;
+      if (error != null) {
+        showMessage(context, gamesErrorText(l10n, error));
+        ref.invalidate(openRoomsProvider(groupId));
+        return;
+      }
+      ref.invalidate(openRoomsProvider(groupId));
+    }
+    if (context.mounted) _openRoom(context, ref, room.id);
+  }
+
+  /// A tap on a tile: an open room of the same game leads into that room;
+  /// only when there is none the setup page opens, so that a second room is
+  /// never made by accident.
+  Future<void> _tileTap(
+    BuildContext context,
+    WidgetRef ref,
+    String groupId,
+    GamesHome home,
+    GameInfo info, {
+    String? mode,
+  }) async {
+    final l10n = AppLocalizations.of(context);
+    if (!info.known) {
+      showMessage(context, l10n.gamesUpdateApp);
+      return;
+    }
+    List<RoomSummary> rooms;
+    try {
+      // The list may still be on its way: wait for it rather than guess.
+      rooms = await ref.read(openRoomsProvider(groupId).future);
+    } on Object {
+      if (context.mounted) showMessage(context, l10n.gamesLoadFailed);
+      return;
+    }
+    if (!context.mounted) return;
+    final existing = _existingRoom(rooms, info.game, mode);
+    if (existing != null) {
+      await _enterRoom(context, ref, groupId, existing);
+      return;
+    }
+    await _open(context, ref, groupId, home, info, mode: mode);
   }
 
   /// The grid: the fal first, then the games and the chance modes.
@@ -215,7 +348,8 @@ class GamesHomeScreen extends ConsumerWidget {
           label: gameName(l10n, game),
           tile: GameTiles.of(game),
           locked: info.adultLocked,
-          onTap: () => _open(context, ref, groupId, home, info),
+          onTap: () => _tileTap(context, ref, groupId, home, info),
+          onLongPress: () => _open(context, ref, groupId, home, info),
         ),
       );
     }
@@ -233,7 +367,10 @@ class GamesHomeScreen extends ConsumerWidget {
             label: GameTiles.titleOf(l10n, GameIds.chance, null, mode),
             tile: GameTiles.of(GameIds.chance, mode: mode),
             locked: chance.adultLocked,
-            onTap: () => _open(context, ref, groupId, home, chance, mode: mode),
+            onTap: () =>
+                _tileTap(context, ref, groupId, home, chance, mode: mode),
+            onLongPress: () =>
+                _open(context, ref, groupId, home, chance, mode: mode),
           ),
         );
       }
@@ -278,6 +415,7 @@ class GamesHomeScreen extends ConsumerWidget {
       return;
     }
     final request = await Navigator.of(context).push<OpenRoomRequest>(
+      // The explicit «new room» path: the setup page is shown on purpose.
       MaterialPageRoute(
         builder: (_) => GameSetupScreen(
           info: info,
@@ -300,6 +438,8 @@ class GamesHomeScreen extends ConsumerWidget {
           game: info.game,
           level: request.level,
           options: request.options,
+          name: request.name,
+          invitePersonIds: request.invitePersonIds,
         );
         ref.invalidate(openRoomsProvider(groupId));
         try {
@@ -371,6 +511,7 @@ class _GameTile extends StatelessWidget {
     required this.label,
     required this.tile,
     required this.onTap,
+    this.onLongPress,
     this.locked = false,
     this.showLock = true,
     this.badgeAction,
@@ -385,6 +526,9 @@ class _GameTile extends StatelessWidget {
   final String label;
   final String tile;
   final VoidCallback onTap;
+
+  /// A long press opens the setup page even when a room of the game exists.
+  final VoidCallback? onLongPress;
 
   /// Whether the «+۱۸» badge shows.
   final bool locked;
@@ -406,12 +550,14 @@ class _GameTile extends StatelessWidget {
             button: true,
             excludeSemantics: true,
             onTap: onTap,
+            onLongPress: onLongPress,
             child: Material(
               color: Colors.transparent,
               borderRadius: BorderRadius.circular(20),
               clipBehavior: Clip.antiAlias,
               child: InkWell(
                 onTap: onTap,
+                onLongPress: onLongPress,
                 child: TileImage(tile),
               ),
             ),
@@ -474,17 +620,23 @@ class _GameTile extends StatelessWidget {
   }
 }
 
-/// A running room: game, level and players, and the «continue» pill.
+/// An open room: the picture of its game, its title, the host and the number
+/// of players, a clear «join» (or «continue») button and, when the account
+/// may open rooms, «new room».
 class _RoomCard extends StatelessWidget {
-  const _RoomCard({required this.room, required this.onTap});
+  const _RoomCard({required this.room, required this.onTap, this.onNew});
 
   final RoomSummary room;
   final VoidCallback onTap;
+
+  /// Opens the setup page of the same game; null hides the button.
+  final VoidCallback? onNew;
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
+    final invited = room.invited && !room.joined;
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Material(
@@ -496,77 +648,100 @@ class _RoomCard extends StatelessWidget {
           onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.all(16),
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Container(
-                  width: 48,
-                  height: 48,
-                  decoration: BoxDecoration(
-                    color: GameColors.peach,
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: const Icon(Icons.bolt, color: GameColors.brown),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        room.known
-                            ? GameTiles.titleOf(
-                                l10n,
-                                room.game,
-                                null,
-                                room.mode,
-                              )
-                            : l10n.gamesNameUnknown,
-                        style: AppTypography.titleMd,
+                Row(
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(14),
+                      child: SizedBox.square(
+                        key: Key('room-tile-${room.id}'),
+                        dimension: 56,
+                        child: TileImage(
+                          GameTiles.of(room.game, mode: room.mode),
+                        ),
                       ),
-                      Text(
-                        room.known
-                            ? [
-                                levelName(l10n, room.level),
-                                l10n.gamesRoomPlayers(room.playerCount),
-                                statusName(l10n, room.status),
-                              ].where((s) => s.isNotEmpty).join(' • ')
-                            : l10n.gamesUpdateApp,
-                        style: AppTypography.bodySm,
-                      ),
-                      const SizedBox(height: 6),
-                      Row(
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          for (var i = 0; i < room.playerCount && i < 5; i++)
+                          if (invited)
                             Padding(
-                              padding: const EdgeInsetsDirectional.only(end: 4),
-                              child: CircleAvatar(
-                                radius: 12,
-                                backgroundColor: scheme.primaryContainer,
-                                child: Icon(
-                                  Icons.person,
-                                  size: 14,
-                                  color: scheme.onPrimaryContainer,
+                              padding: const EdgeInsets.only(bottom: 4),
+                              child: Container(
+                                key: Key('room-invited-${room.id}'),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: scheme.tertiaryContainer,
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Text(
+                                  l10n.uxGamesInvitedBadge,
+                                  style: AppTypography.labelLg.copyWith(
+                                    color: scheme.onTertiaryContainer,
+                                  ),
                                 ),
                               ),
                             ),
+                          Text(
+                            roomSummaryTitle(l10n, room),
+                            key: Key('room-title-${room.id}'),
+                            style: AppTypography.titleMd,
+                          ),
+                          Text(
+                            room.known
+                                ? [
+                                    // The title already has the host unless
+                                    // the host named the room.
+                                    if (room.name != null) room.hostName,
+                                    levelName(l10n, room.level),
+                                    l10n.gamesRoomPlayers(room.playerCount),
+                                    statusName(l10n, room.status),
+                                  ].where((s) => s.isNotEmpty).join(' • ')
+                                : l10n.gamesUpdateApp,
+                            style: AppTypography.bodySm,
+                          ),
                         ],
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 18,
-                    vertical: 10,
-                  ),
-                  decoration: BoxDecoration(
-                    color: GameColors.brown,
-                    borderRadius: BorderRadius.circular(24),
-                  ),
-                  child: Text(
-                    l10n.gamesContinue,
-                    style: AppTypography.labelLg.copyWith(color: Colors.white),
-                  ),
+                const SizedBox(height: 8),
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    if (onNew != null)
+                      OutlinedButton(
+                        key: Key('room-new-${room.id}'),
+                        onPressed: onNew,
+                        child: Text(l10n.uxGamesNewRoom),
+                      ),
+                    FilledButton(
+                      key: Key(
+                        room.joined
+                            ? 'room-continue-${room.id}'
+                            : 'room-join-${room.id}',
+                      ),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: GameColors.brown,
+                        shape: const StadiumBorder(),
+                        minimumSize: const Size(96, 44),
+                      ),
+                      onPressed: onTap,
+                      child: Text(
+                        room.joined ? l10n.gamesContinue : l10n.uxGamesJoin,
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),

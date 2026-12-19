@@ -49,13 +49,41 @@ class IrajVerses extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final style = AppTypography.bodyMd.copyWith(
+    final base = AppTypography.bodyMd.copyWith(
       fontFamily: AppTypography.bodyFamily,
       fontWeight: FontWeight.w600,
       fontSize: fontSize,
       height: 1.95,
       color: falInk,
     );
+    final scaler = MediaQuery.textScalerOf(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // One size for the whole poem, as in [FalVerses]; a centred line or a
+        // paragraph has no indent.
+        final fit = fitFalFontSize(
+          base: base,
+          textScaler: scaler,
+          width: constraints.maxWidth,
+          maxSize: fontSize,
+          minSize: fontSize * falMinFontRatio,
+          lines: [
+            for (final b in blocks)
+              if (b.kind == IrajBlockKind.couplet) ...[
+                (text: b.first, indented: false),
+                if (b.second != null)
+                  (text: b.second!, indented: b.first.isNotEmpty),
+              ] else
+                (text: b.first, indented: false),
+          ],
+        );
+        return _lines(base.copyWith(fontSize: fit.size), fit);
+      },
+    );
+  }
+
+  Widget _lines(TextStyle style, FalFit fit) {
+    final fontSize = fit.size;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -70,7 +98,7 @@ class IrajVerses extends StatelessWidget {
                   if (b.second != null)
                     Padding(
                       padding: EdgeInsetsDirectional.only(
-                        start: b.first.isEmpty ? 0 : fontSize * 1.6,
+                        start: b.first.isEmpty ? 0 : fontSize * fit.indentEm,
                       ),
                       child: Text(b.second!, style: style),
                     ),
@@ -128,6 +156,7 @@ class IrajShareCard extends StatelessWidget {
             child: FalFrame(
               image: image,
               minAspect: 1.5,
+              sidePadding: falPoemSidePadding,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [

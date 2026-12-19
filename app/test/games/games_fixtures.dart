@@ -85,6 +85,25 @@ class PendingPoll {
   void fail(GamesException e) => completer.completeError(e);
 }
 
+/// One call of the rooms long poll.
+class PendingRoomsPoll {
+  PendingRoomsPoll(this.afterToken, this.wait, this.cancel);
+
+  final String? afterToken;
+  final int wait;
+  final CancelToken? cancel;
+  final Completer<RoomsAnswer?> completer = Completer<RoomsAnswer?>();
+
+  bool get cancelled => cancel?.isCancelled ?? false;
+  bool get answered => completer.isCompleted;
+
+  void answer(List<RoomSummary> rooms, String? token) =>
+      completer.complete(RoomsAnswer(rooms, token));
+
+  /// 204: nothing changed.
+  void unchanged() => completer.complete(null);
+}
+
 class RecordedAction {
   RecordedAction(this.actionId, this.playerId, this.type, this.data);
 
@@ -110,6 +129,10 @@ class FakeGamesRepository implements GamesRepository {
   GamesHome homeAnswer = const GamesHome(canOpen: true, games: []);
   List<RoomSummary> roomList = const [];
   Map<String, Object?>? lastOpen;
+
+  /// The `name` and `invite_person_ids` of the last `open`.
+  String? lastOpenName;
+  List<String>? lastOpenInvites;
 
   /// What `open` throws; null lets it succeed.
   GamesException? openFailure;
@@ -150,6 +173,9 @@ class FakeGamesRepository implements GamesRepository {
   /// How often the catalog was asked for.
   int homeCalls = 0;
 
+  /// Consumed one per call of `join`; null lets the call succeed.
+  final List<GamesException?> joinFailures = [];
+
   /// Consumed one per call of `start`; null lets the call succeed.
   final List<GamesException?> startFailures = [];
 
@@ -161,6 +187,29 @@ class FakeGamesRepository implements GamesRepository {
 
   @override
   Future<List<RoomSummary>> rooms(String groupId) async => roomList;
+
+  /// Every call of the rooms long poll, in order.
+  final List<PendingRoomsPoll> roomPolls = [];
+
+  /// The token of [roomList]; null plays an older server (no `token`).
+  String? roomsToken = 't0';
+
+  /// A plain read (no `afterToken`) answers [roomList] at once. A read with a
+  /// token waits until the test answers it, or is cancelled.
+  @override
+  Future<RoomsAnswer?> roomsPoll(
+    String groupId, {
+    String? afterToken,
+    int wait = 0,
+    CancelToken? cancel,
+  }) {
+    final poll = PendingRoomsPoll(afterToken, wait, cancel);
+    roomPolls.add(poll);
+    if (afterToken == null) {
+      poll.completer.complete(RoomsAnswer(roomList, roomsToken));
+    }
+    return poll.completer.future;
+  }
 
   /// What `irajFal` answers (the next entry is used first, then the last
   /// one again); a [GamesException] entry is thrown.
@@ -197,9 +246,13 @@ class FakeGamesRepository implements GamesRepository {
     required String game,
     required String level,
     required Map<String, Object?> options,
+    String? name,
+    List<String>? invitePersonIds,
   }) async {
     calls.add('open');
     lastOpen = {'game': game, 'level': level, 'options': options};
+    lastOpenName = name;
+    lastOpenInvites = invitePersonIds;
     final failure = openFailure;
     if (failure != null) throw failure;
     return answer;
@@ -212,6 +265,10 @@ class FakeGamesRepository implements GamesRepository {
     List<String>? playerIds,
   }) async {
     calls.add('join ${playerIds?.join(',')}');
+    if (joinFailures.isNotEmpty) {
+      final failure = joinFailures.removeAt(0);
+      if (failure != null) throw failure;
+    }
     return answer;
   }
 

@@ -9,7 +9,7 @@ text of a statement.
 
 import json
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from sqlalchemy import text
@@ -29,7 +29,10 @@ def state_fits(state: dict[str, Any]) -> bool:
 class Room:
     """One row. ``players`` hold ``{id, band, nokhodi, team, driver, left}`` in the order of
     joining, a guest also ``guest: {name, phone}`` (``phone`` is the member who plays for them),
-    ``state`` is the raw state of the engine and never leaves the server."""
+    ``state`` is the raw state of the engine and never leaves the server. ``meta`` is what the room
+    keeps besides the options of the engine (``name``, ``invited``): it lives in the ``options``
+    column under the key ``_room`` and is split off on every read, so ``options`` stay the ones
+    the engine validated."""
 
     id: uuid.UUID
     group_id: uuid.UUID
@@ -42,6 +45,10 @@ class Room:
     state: dict[str, Any]
     recent: list[str]
     rev: int
+    meta: dict[str, Any] = field(default_factory=dict)
+
+
+META_KEY = "_room"
 
 
 _FETCH = text(
@@ -57,7 +64,8 @@ _FETCH_LOCK = text(
 # Newest first. Finished rooms are not listed and do not count against the limit. The list does
 # not need the state, which is by far the largest column, so it does not read it.
 _OPEN = text(
-    "SELECT id, group_id, game, level, status, host_person_id, players, rev FROM game_rooms "
+    "SELECT id, group_id, game, level, status, host_person_id, players, options, rev "
+    "FROM game_rooms "
     "WHERE group_id = :g AND status <> 'finished' AND updated_at > now() - interval '24 hours' "
     "ORDER BY created_at DESC, id"
 )
@@ -103,7 +111,7 @@ def _dump(value: Any) -> str:
 
 @dataclass(frozen=True)
 class RoomHead:
-    """What the list of rooms needs of a row: no state, no options, no action ids."""
+    """What the list of rooms needs of a row: no state, no action ids."""
 
     id: uuid.UUID
     group_id: uuid.UUID
@@ -113,10 +121,22 @@ class RoomHead:
     host_id: uuid.UUID
     players: list[dict[str, Any]]
     rev: int
+    options: dict[str, Any] = field(default_factory=dict)
+    meta: dict[str, Any] = field(default_factory=dict)
+
+
+def split_options(raw: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The ``options`` column as (options of the engine, meta of the room)."""
+    options = dict(_json(raw))
+    meta = options.pop(META_KEY, None)
+    return options, meta if isinstance(meta, dict) else {}
 
 
 def _head(row: Any) -> RoomHead:
+    options, meta = split_options(row["options"])
     return RoomHead(
+        options=options,
+        meta=meta,
         id=row["id"],
         group_id=row["group_id"],
         game=row["game"],
@@ -129,7 +149,9 @@ def _head(row: Any) -> RoomHead:
 
 
 def _room(row: Any) -> Room:
+    options, meta = split_options(row["options"])
     return Room(
+        meta=meta,
         id=row["id"],
         group_id=row["group_id"],
         game=row["game"],
@@ -137,7 +159,7 @@ def _room(row: Any) -> Room:
         status=row["status"],
         host_id=row["host_person_id"],
         players=_json(row["players"]),
-        options=_json(row["options"]),
+        options=options,
         state=_json(row["state"]),
         recent=_json(row["recent_actions"]),
         rev=row["rev"],
@@ -153,7 +175,7 @@ def _params(room: Room) -> dict[str, Any]:
         "status": room.status,
         "host": room.host_id,
         "players": _dump(room.players),
-        "options": _dump(room.options),
+        "options": _dump({**room.options, META_KEY: room.meta} if room.meta else room.options),
         "state": _dump(room.state),
         "recent": _dump(room.recent),
         "rev": room.rev,

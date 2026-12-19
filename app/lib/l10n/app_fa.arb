@@ -1446,5 +1446,20 @@
   "@uxAuthInvitesDoneBad": {"placeholders": {"sent": {"type": "int", "format": "decimalPattern"}, "bad": {"type": "int", "format": "decimalPattern"}}},
   "uxAuthInvitesNoneValid": "شمارهٔ درستی پیدا نشد",
   "uxAuthInvitesStopped": "{sent} دعوت ثبت شد؛ بقیه فرستاده نشد",
-  "@uxAuthInvitesStopped": {"placeholders": {"sent": {"type": "int", "format": "decimalPattern"}}}
+  "@uxAuthInvitesStopped": {"placeholders": {"sent": {"type": "int", "format": "decimalPattern"}}},
+  "uxGamesInvitedBadge": "دعوت شده‌ای",
+  "uxGamesJoin": "پیوستن",
+  "uxGamesNewRoom": "اتاق تازه",
+  "uxGamesRoomNameLabel": "نام اتاق (اختیاری)",
+  "uxGamesInviteTitle": "دعوت از اعضا",
+  "uxGamesInviteHint": "دعوت‌شده‌ها اتاق را بالای فهرست بازی‌هایشان می‌بینند.",
+  "uxGamesInviteNone": "عضو دیگری برای دعوت نیست.",
+  "uxGamesJoinBarButton": "پیوستن به بازی",
+  "uxGamesJoinBarHint": "بازی شروع شده است؛ همین حالا می‌توانی وارد شوی.",
+  "uxGamesJoinNextRound": "از دور بعد بازی می‌کنی",
+  "uxGamesWaitSecond": "منتظر بازیکن دوم",
+  "uxGamesStartsItself": "وقتی بازیکن‌ها آمدند، بازی خودش شروع می‌شود.",
+  "uxGamesStartAll": "همه آمدند، شروع کنیم",
+  "uxGamesTurnOf": "نوبت {name}",
+  "@uxGamesTurnOf": {"placeholders": {"name": {"type": "String"}}}
 }

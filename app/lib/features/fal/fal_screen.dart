@@ -612,6 +612,7 @@ class _PoemPage extends StatelessWidget {
       key: const Key('fal-poem'),
       image: image,
       minAspect: 1.1,
+      sidePadding: falPoemSidePadding,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

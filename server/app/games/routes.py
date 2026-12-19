@@ -42,9 +42,20 @@ async def fal_iraj(svc: Service, member: Member) -> dict:
     return await svc.fal_iraj(member)
 
 
-@router.get("/rooms", operation_id="gamesRooms", response_model=RoomListOut)
-async def rooms(svc: Service, member: Member) -> dict:
-    return await svc.list_rooms(member)
+@router.get(
+    "/rooms",
+    operation_id="gamesRooms",
+    response_model=RoomListOut,
+    responses={204: {"description": "The token did not change."}},
+)
+async def rooms(
+    svc: Service,
+    member: Member,
+    after_token: Annotated[str | None, Query(max_length=64)] = None,
+    wait: Annotated[int, Query(ge=0, le=20)] = 0,
+) -> Response | dict:
+    found = await svc.list_rooms(member, after_token, wait)
+    return Response(status_code=204) if found is None else found
 
 
 @router.post("/rooms", operation_id="gamesRoomOpen", status_code=201, response_model=RoomOut)

@@ -218,6 +218,7 @@ class _IrajFalScreenState extends ConsumerState<IrajFalScreen> {
       key: const Key('iraj-page'),
       image: frame,
       minAspect: 1.1,
+      sidePadding: falPoemSidePadding,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

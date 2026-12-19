@@ -22,12 +22,38 @@ final gamesHomeProvider = FutureProvider.autoDispose
       return ref.read(gamesRepositoryProvider).home(groupId);
     }, retry: _noRetry);
 
-/// The open rooms of a group, newest first.
-final openRoomsProvider = FutureProvider.autoDispose
-    .family<List<RoomSummary>, String>((ref, groupId) {
-      ref.watch(authControllerProvider.select((auth) => auth.user?.id));
-      return ref.read(gamesRepositoryProvider).rooms(groupId);
-    }, retry: _noRetry);
+/// The open rooms of a group, newest first. The games home keeps it fresh
+/// with a [RoomsListController] that hands its answers to [apply].
+class OpenRoomsNotifier extends AsyncNotifier<List<RoomSummary>> {
+  OpenRoomsNotifier(this.groupId);
+
+  final String groupId;
+
+  /// The token of the list now shown; null from an older server.
+  String? token;
+
+  @override
+  Future<List<RoomSummary>> build() async {
+    ref.watch(authControllerProvider.select((auth) => auth.user?.id));
+    final answer = await ref
+        .read(gamesRepositoryProvider)
+        .roomsPoll(groupId);
+    token = answer?.token;
+    return answer?.rooms ?? const [];
+  }
+
+  /// Takes an answer of the live poll.
+  void apply(RoomsAnswer answer) {
+    token = answer.token;
+    state = AsyncData(answer.rooms);
+  }
+}
+
+final openRoomsProvider = AsyncNotifierProvider.autoDispose
+    .family<OpenRoomsNotifier, List<RoomSummary>, String>(
+      OpenRoomsNotifier.new,
+      retry: _noRetry,
+    );
 
 /// The people this phone may play for: the signed-in member and the
 /// dependents they are the guardian of.
@@ -42,4 +68,3 @@ final myGamePeopleProvider = FutureProvider.autoDispose
             p,
       ];
     }, retry: _noRetry);
-
