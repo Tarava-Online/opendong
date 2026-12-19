@@ -92,12 +92,15 @@ async def test_hold_of_truth_dare_is_for_the_current_player_or_the_host(w: World
 
 async def test_finish_of_chance_belongs_to_the_host(w: World) -> None:
     room = await play(w, "chance", mode="chore")
-    rolled = await act(w, w.bob, room, w.b, "roll")
+    # The turn is the first player's; another phone may not roll, the host's phone may.
+    assert (await act(w, w.bob, room, w.b, "roll")).status_code == 403
+    rolled = await act(w, w.alice, room, w.a, "roll")
     assert rolled.status_code == 200, rolled.text
     texts = {item.text for item in PACKS.items("chance", "family")}
     assert rolled.json()["view"]["card"]["text"] in texts
-    # Only truth_dare keeps `next` for the host.
-    assert (await act(w, w.bob, room, w.b, "next")).status_code == 200
+    # Only truth_dare keeps `next` for the host; in chance it is for the turn owner or the host.
+    assert (await act(w, w.bob, room, w.b, "next")).status_code == 403
+    assert (await act(w, w.alice, room, w.a, "next")).status_code == 200
     assert (await act(w, w.bob, room, w.b, "finish")).status_code == 403
     done = await act(w, w.alice, room, w.a, "finish")
     assert (done.status_code, done.json()["status"]) == (200, "finished")

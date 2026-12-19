@@ -1,5 +1,7 @@
 """Chance engine (contract/games.md, 4.4). Pure tests, no database."""
 
+from dataclasses import replace
+
 import pytest
 
 from app.games.engine import Ctx, GameError, Player
@@ -29,8 +31,10 @@ def new(n=4, mode="chore", seed=1, bands=None, nokhodi=(), items=ITEMS):
     return E.start(make_players(n, bands, nokhodi), E.options({"mode": mode}), ctx), ctx
 
 
-def go(state, ctx, pid, typ, data=None, now=T0):
-    return E.apply(state, pid, typ, data or {}, at(ctx, now))
+def go(state, ctx, pid, typ, data=None, now=T0, host=True):
+    """One action. By default it comes from the phone of the host, which may roll and go on for
+    anybody; ``host=False`` is the phone of an ordinary player (the turn rule applies)."""
+    return E.apply(state, pid, typ, data or {}, replace(at(ctx, now), host=host))
 
 
 def rolled(n=4, mode="chore", **kw):
@@ -70,6 +74,7 @@ def test_start():
         "sips": None,
         "ratings": {"yes": 0, "no": 0, "mine": {}},
         "history": [],
+        "turn_id": "p0",
         "progress": {
             "round": 1,
             "rounds": None,
@@ -625,13 +630,69 @@ def test_a_player_who_left_can_join_again_with_the_score():
     assert E.scores(state)[picked] == 1 and state["weights"][picked] == 100
 
 
+# --- the turn: one rotating cursor for every mode ------------------------------------------
+
+
+@pytest.mark.parametrize("mode", ["chore", "qahvechi", "dice", "wheel"])
+def test_roll_and_next_are_for_the_turn_owner_or_the_host_in_every_mode(mode):
+    state, ctx = new(3, mode)
+    assert E.view(state, frozenset(), ctx)["turn_id"] == "p0"
+    for pid in ("p1", "p2"):
+        refused("not_allowed", go, state, ctx, pid, "roll", None, T0, False)
+    shown = go(state, ctx, "p0", "roll", host=False)  # the owner
+    assert shown["phase"] == "shown" and shown["dice_at"] == 0
+    # While the result shows, the turn is still the one of who rolled.
+    assert E.view(shown, frozenset(), ctx)["turn_id"] == "p0"
+    for pid in ("p1", "p2"):
+        refused("not_allowed", go, shown, ctx, pid, "next", None, T0, False)
+    ready = go(shown, ctx, "p0", "next", host=False)
+    assert ready["phase"] == "ready" and E.view(ready, frozenset(), ctx)["turn_id"] == "p1"
+    refused("not_allowed", go, ready, ctx, "p0", "roll", None, T0, False)
+    refused("not_allowed", go, ready, ctx, "p2", "roll", None, T0, False)
+    # The phone of the host rolls and goes on for the owner of the turn, and the cursor moves.
+    again = go(ready, ctx, "p2", "roll", host=True)
+    assert again["dice_at"] == 1
+    assert go(again, ctx, "p2", "next", host=True)["phase"] == "ready"
+    # Rotation goes round.
+    cursor = ready
+    seen = []
+    for _ in range(4):
+        seen.append(E.view(cursor, frozenset(), ctx)["turn_id"])
+        owner = seen[-1]
+        cursor = go(go(cursor, ctx, owner, "roll", host=False), ctx, owner, "next", host=False)
+    assert seen == ["p1", "p2", "p0", "p1"]
+
+
+def test_the_turn_skips_who_cannot_be_picked_and_a_left_owner_frees_next():
+    state, ctx = new(4, "qahvechi", bands={1: "child", 2: "teen"})
+    assert E.view(state, frozenset(), ctx)["turn_id"] == "p0"
+    state = go(go(state, ctx, "p0", "roll", host=False), ctx, "p0", "next", host=False)
+    assert E.view(state, frozenset(), ctx)["turn_id"] == "p3"  # only adults take a turn
+    shown = go(state, ctx, "p3", "roll", host=False)
+    gone = E.leave(shown, "p3", at(ctx, T0))
+    assert E.view(gone, frozenset(), ctx)["turn_id"] is None
+    assert go(gone, ctx, "p0", "next", host=False)["phase"] == "ready"
+    finished = go(state, ctx, "p0", "finish")
+    assert E.view(finished, frozenset(), ctx)["turn_id"] is None
+
+
+def test_dice_keeps_next_id_beside_turn_id():
+    state, ctx = new(3, "dice")
+    view = E.view(state, frozenset(), ctx)
+    assert view["next_id"] == view["turn_id"] == "p0"
+    shown = go(state, ctx, "p0", "roll", host=False)
+    view = E.view(shown, frozenset(), ctx)
+    assert view["turn_id"] == "p0" and view["next_id"] == "p1"
+    assert "next_id" not in E.view(new(3, "wheel")[0], frozenset(), ctx)
+
+
 # --- no leak, purity ----------------------------------------------------------------------
 
 
 def test_the_view_has_only_public_fields():
     state, ctx = rolled(3, "chore")
     keys = {"phase", "mode", "card", "weights", "picked_id", "face", "sips", "ratings", "history"}
-    keys |= {"progress", "results", "awards"}
+    keys |= {"progress", "results", "awards", "turn_id"}
     for mine in viewers(["p0", "p1", "p2"]):
         view = E.view(state, mine, ctx)
         assert set(view) == keys
