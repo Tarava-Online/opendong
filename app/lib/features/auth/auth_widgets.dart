@@ -118,11 +118,15 @@ class AuthTextField extends StatelessWidget {
     this.suffixIcon,
     this.monospace = false,
     this.inputFormatters,
+    this.maxLines = 1,
+    this.minLines,
     super.key,
   });
 
   final String label;
   final TextEditingController controller;
+  final int? maxLines;
+  final int? minLines;
   final FormFieldValidator<String>? validator;
   final Iterable<String>? autofillHints;
   final TextInputType? keyboardType;
@@ -156,6 +160,9 @@ class AuthTextField extends StatelessWidget {
           textInputAction: textInputAction,
           onFieldSubmitted: onSubmitted == null ? null : (_) => onSubmitted!(),
           obscureText: obscure,
+          // A hidden text is always one line.
+          maxLines: obscure ? 1 : maxLines,
+          minLines: obscure ? null : minLines,
           inputFormatters: inputFormatters,
           enableIMEPersonalizedLearning: false,
           // Never learn or suggest what the user types in a credential field.

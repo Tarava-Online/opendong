@@ -8,7 +8,6 @@ import '../../router/app_router.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
-import 'create_group.dart';
 import 'pending_invites.dart';
 
 /// What a user without a group sees: accept an invite, create or join one. The
@@ -44,25 +43,33 @@ class StartScreen extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  l10n.startIntro,
-                  style: AppTypography.bodyMd.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-                SizedBox(height: tokens.spaceLg),
+                // Waiting invites first, then the code, and only last a new
+                // group: somebody has most likely made one already.
                 if (hasInvites) ...[
                   Text(l10n.pendingInvitesTitle, style: AppTypography.titleMd),
                   SizedBox(height: tokens.spaceSm),
                   const PendingInvitesList(),
                   SizedBox(height: tokens.spaceLg),
                 ],
-                const CreateGroupForm(),
-                SizedBox(height: tokens.spaceLg),
-                OutlinedButton.icon(
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(56),
+                  ),
                   onPressed: () => context.push(AppRoutes.groupJoin),
                   icon: const Icon(AppIcons.key),
-                  label: Text(l10n.joinWithCode),
+                  label: Text(l10n.uxAuthHaveCode),
+                ),
+                SizedBox(height: tokens.spaceMd),
+                Text(
+                  l10n.uxAuthStartIntro,
+                  style: AppTypography.bodyMd.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+                SizedBox(height: tokens.spaceLg),
+                OutlinedButton(
+                  onPressed: () => context.push(AppRoutes.groupNew),
+                  child: Text(l10n.uxAuthNewGroup),
                 ),
               ],
             ),

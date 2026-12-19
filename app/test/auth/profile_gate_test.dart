@@ -24,7 +24,6 @@ void main() {
         AppRoutes.events,
         AppRoutes.settlement,
         AppRoutes.profile,
-        AppRoutes.emailSetup,
         AppRoutes.splash,
         AppRoutes.login,
       ]) {
@@ -83,15 +82,15 @@ void main() {
     expect(find.text(_retry), findsNothing);
   });
 
-  testWidgets('retry that finds no email goes to the email step', (
+  testWidgets('retry that finds no email still opens the shell', (
     tester,
   ) async {
     await startWithFailingProfile(tester);
     meResponse = meJson(email: null);
     await tester.tap(find.text(_retry));
     await tester.pumpAndSettle();
-    expect(find.text(_emailStep), findsOneWidget);
-    expect(find.text(_shell), findsNothing);
+    expect(find.text(_emailStep), findsNothing);
+    expect(find.text(_shell), findsWidgets);
   });
 
   testWidgets('resuming the app retries the profile', (tester) async {

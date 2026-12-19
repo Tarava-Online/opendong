@@ -8,7 +8,6 @@ import '../features/auth/login_screen.dart';
 import '../features/auth/profile_gate_screen.dart';
 import '../features/auth/recover_confirm_screen.dart';
 import '../features/auth/recover_request_screen.dart';
-import '../features/auth/signup_screen.dart';
 import '../features/chat/event_chat_screen.dart';
 import '../features/events/event_files_screen.dart';
 import '../features/events/event_form_screen.dart';
@@ -51,7 +50,6 @@ abstract final class AppRoutes {
   static const signup = '/signup';
   static const recover = '/recover';
   static const recoverConfirm = '/recover/confirm';
-  static const emailSetup = '/email-setup';
   static const profileGate = '/profile-loading';
 
   static const start = '/start';
@@ -86,19 +84,16 @@ abstract final class AppRoutes {
       case AuthStatus.signedOut:
         return _signedOutRoutes.contains(location) ? null : login;
       case AuthStatus.signedIn:
-        // Without a profile the email requirement cannot be checked.
+        // The shell opens once the profile is known.
         if (auth.needsProfile) {
           return location == profileGate ? null : profileGate;
         }
-        // A verified email is required before the shell (ADR-0003).
-        if (auth.needsEmail) {
-          return location == emailSetup ? null : emailSetup;
-        }
+        // The email is optional (ADR-0018): its page is reached from the
+        // profile or the reminder card, never forced.
         final isAuthRoute =
             _signedOutRoutes.contains(location) ||
             location == splash ||
-            location == profileGate ||
-            location == emailSetup;
+            location == profileGate;
         if (hasNoGroup) {
           // Without a group: the start screen, its two forms, or the account.
           final allowed =
@@ -120,7 +115,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
   // with a screen closing itself and bring it back.
   ref.listen(
     authControllerProvider.select(
-      (auth) => (auth.status, auth.needsProfile, auth.needsEmail),
+      (auth) => (auth.status, auth.needsProfile),
     ),
     (_, _) => authChanged.value++,
   );
@@ -246,9 +241,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: AppRoutes.login,
         builder: (context, state) => const LoginScreen(),
       ),
+      // One page for both (ADR-0018): the old address leads there.
       GoRoute(
         path: AppRoutes.signup,
-        builder: (context, state) => const SignupScreen(),
+        redirect: (context, state) => AppRoutes.login,
       ),
       GoRoute(
         path: AppRoutes.recover,
@@ -261,10 +257,6 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             state.extra is String ? null : AppRoutes.recover,
         builder: (context, state) =>
             RecoverConfirmScreen(phone: state.extra! as String),
-      ),
-      GoRoute(
-        path: AppRoutes.emailSetup,
-        builder: (context, state) => const EmailSetupScreen(),
       ),
       StatefulShellRoute.indexedStack(
         builder: (context, state, navigationShell) =>
@@ -294,7 +286,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
                 routes: [
                   fullScreen('edit', const ProfileEditScreen()),
                   fullScreen('security', const SecurityScreen()),
-                  fullScreen('email', const EmailSetupScreen(changing: true)),
+                  fullScreen('email', const EmailSetupScreen()),
                   fullScreen('sessions', const SessionsScreen()),
                   fullScreen('billing', const PurchaseScreen()),
                   fullScreen('delete', const DeleteAccountScreen()),

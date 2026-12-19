@@ -66,13 +66,10 @@ class GroupsController extends Notifier<GroupsState> {
 
   @override
   GroupsState build() {
-    // Null until the profile and email gates are passed.
+    // Null until the profile has been loaded.
     final userId = ref.watch(
       authControllerProvider.select(
-        (auth) =>
-            auth.status == AuthStatus.signedIn && !auth.needsEmail
-            ? auth.user?.id
-            : null,
+        (auth) => auth.status == AuthStatus.signedIn ? auth.user?.id : null,
       ),
     );
     _epoch++;
