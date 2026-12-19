@@ -68,7 +68,8 @@ rate limit stops the run and says how many were sent.
 - Auto-join makes the exposure of unverified numbers a little more visible: someone who registers
   another person's number first joins the groups that invited it. Groups should invite numbers they
   know, as before.
-- The sign-in rate limits of the server apply to the create attempt as well as the sign-in.
+- Creating an account has its own server limit (5 per hour per IP), separate from the sign-in
+  limits; a person who hits it keeps the create card open and can try again later.
 
 ## Alternatives considered
 

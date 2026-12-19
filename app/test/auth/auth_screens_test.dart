@@ -7,6 +7,7 @@ import 'package:dongino/features/auth/login_screen.dart';
 import 'package:dongino/router/app_router.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/fakes.dart';
@@ -243,6 +244,8 @@ void main() {
       expect(fields[3].autofillHints, [AutofillHints.newPassword]);
       expect(find.textContaining('بدون ایمیل تأییدشده رمز عبور قابل بازیابی نیست'),
           findsOneWidget);
+      // The number is not verified: the note says so next to the email note.
+      expect(find.textContaining('شماره‌ات تأیید نمی‌شود'), findsOneWidget);
     });
 
     testWidgets('a name and a matching confirmation are required', (
@@ -307,7 +310,8 @@ void main() {
       final adapter = backend(
         signup: (r) => errorBody(409, 'phone_unavailable'),
       );
-      await pumpApp(tester, overrides: fakeBackendOverrides(adapter));
+      final kv = MemoryKeyValueStore();
+      await pumpApp(tester, overrides: fakeBackendOverrides(adapter, kv: kv));
       await failLogin(tester);
       await tester.tap(find.text('ساخت حساب با این شماره'));
       await tester.pumpAndSettle();
@@ -317,6 +321,17 @@ void main() {
       await tester.tap(find.text('ساخت حساب').last);
       await tester.pumpAndSettle();
 
+      // Still signed out: nothing saved and no waiting invite accepted.
+      final auth = ProviderScope.containerOf(
+        tester.element(find.byType(MaterialApp)),
+      ).read(authControllerProvider);
+      expect(auth.status, AuthStatus.signedOut);
+      expect(auth.user, isNull);
+      expect(kv.data.containsKey(SessionStore.refreshTokenKey), isFalse);
+      expect(
+        adapter.requests.where((r) => r.path.endsWith('/accept')),
+        isEmpty,
+      );
       expect(
         find.text(
           'این شماره قبلاً ثبت شده؛ رمز را درست وارد کن یا رمز را فراموش کرده‌ای؟',

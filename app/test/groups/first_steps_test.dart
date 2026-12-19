@@ -1,3 +1,5 @@
+import 'package:dongino/auth/auth_providers.dart';
+import 'package:dongino/auth/session_store.dart';
 import 'package:dongino/groups/group_providers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,12 +19,24 @@ Map<String, Object?> _myInvite(String id, String group) =>
 /// account has [invites] waiting; accepting one makes its group appear.
 ///
 /// [refuse] names invites whose acceptance fails with `invalid_invite`.
+///
+/// With [switchAccount], another account signs in as soon as the new
+/// account's invites have been read, before any accept can run.
 class _SignUp {
-  _SignUp(List<Map<String, Object?>> invites, {Set<String> refuse = const {}}) {
+  _SignUp(
+    List<Map<String, Object?>> invites, {
+    Set<String> refuse = const {},
+    this.switchAccount = false,
+  }) {
     fakes = GroupsFakes(
       (r) {
         if (r.path == '/v1/auth/login') {
-          return errorBody(401, 'invalid_credentials');
+          return _other
+              ? jsonBody(200, {
+                  'tokens': tokensJson(),
+                  'user': meJson(id: 'other-user'),
+                })
+              : errorBody(401, 'invalid_credentials');
         }
         if (r.path == '/v1/auth/signup') {
           return jsonBody(201, {
@@ -52,8 +66,22 @@ class _SignUp {
   }
 
   late final GroupsFakes fakes;
+  final bool switchAccount;
+  bool _other = false;
 
   Future<void> run(WidgetTester tester) async {
+    if (switchAccount) {
+      // Another account signs in while the new account's invites are still
+      // being read, so it has taken over before any accept can run.
+      fakes.adapter.beforeAnswer = (r) async {
+        if (_other || r.method != 'GET' || r.path != '/v1/me/invites') return;
+        _other = true;
+        await containerOf(tester).read(authControllerProvider.notifier).login(
+          phone: '09121234567',
+          password: 'password-one',
+        );
+      };
+    }
     await openApp(tester, fakes);
     await tester.enterText(find.byType(EditableText).at(0), '09121234567');
     await tester.enterText(find.byType(EditableText).at(1), 'password-one');
@@ -111,7 +139,77 @@ void main() {
       expect(groups.groups!.map((g) => g.id), unorderedEquals(['g-m1', 'g-m2']));
       expect(groups.current!.id, 'g-m1');
       expect(find.text(_shell), findsOneWidget);
-      expect(find.text('به گروه «سفر شمال» پیوستی'), findsOneWidget);
+      // The note names every group joined and stays until it is closed.
+      expect(
+        find.text('به گروه‌های سفر شمال و همکاران پیوستی'),
+        findsOneWidget,
+      );
+      await tester.pump(const Duration(seconds: 30));
+      expect(find.textContaining('همکاران پیوستی'), findsOneWidget);
+      expect(find.byIcon(Icons.close), findsOneWidget);
+      expect(find.text('گروه‌ها'), findsWidgets);
+    });
+
+    testWidgets('three and more groups are named in short', (tester) async {
+      final three = _SignUp([
+        _myInvite('m1', 'الف'),
+        _myInvite('m2', 'ب'),
+        _myInvite('m3', 'ج'),
+      ]);
+      await three.run(tester);
+      expect(find.text('به گروه‌های الف، ب و ج پیوستی'), findsOneWidget);
+    });
+
+    testWidgets('more than three: the first two and a count', (tester) async {
+      final many = _SignUp([
+        _myInvite('m1', 'الف'),
+        _myInvite('m2', 'ب'),
+        _myInvite('m3', 'ج'),
+        _myInvite('m4', 'د'),
+        _myInvite('m5', 'ه'),
+      ]);
+      await many.run(tester);
+      expect(
+        find.text('به گروه‌های الف، ب و 3 گروه دیگر پیوستی'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('another account taking over before the accepts: no accept', (
+      tester,
+    ) async {
+      final flow = _SignUp([
+        _myInvite('m1', 'سفر شمال'),
+        _myInvite('m2', 'همکاران'),
+      ], switchAccount: true);
+      await flow.run(tester);
+      expect(flow.accepted, isEmpty);
+      expect(
+        containerOf(tester).read(authControllerProvider).user?.id,
+        'other-user',
+      );
+      expect(find.textContaining('پیوستی'), findsNothing);
+    });
+
+    testWidgets('an app restart with the stored session accepts nothing', (
+      tester,
+    ) async {
+      final first = _SignUp([]);
+      await first.run(tester);
+      expect(find.text(_start), findsOneWidget);
+      // The session was stored by the sign-up; an invite arrives later.
+      expect(first.fakes.kv.data, contains(SessionStore.refreshTokenKey));
+      await tester.pumpWidget(const SizedBox());
+      final restarted = GroupsFakes(
+        (r) => null,
+        groups: [],
+        invites: [_myInvite('m1', 'سفر شمال')],
+        kv: first.fakes.kv,
+      );
+      await openApp(tester, restarted);
+      expect(find.text(_start), findsOneWidget);
+      expect(restarted.writes.where((w) => w.path.endsWith('/accept')), isEmpty);
+      expect(find.text('سفر شمال'), findsOneWidget); // still waiting
     });
 
     testWidgets('an error on the second stops there and says what happened', (

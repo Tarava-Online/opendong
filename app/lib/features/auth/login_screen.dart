@@ -192,6 +192,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
                         confirmValidator(l10n, v, _password.text),
                   ),
                 if (_creating) Text(l10n.uxAuthCreateNote, style: note),
+                if (_creating) Text(l10n.signupPhoneNote, style: note),
                 AuthCheckboxRow(
                   value: _saveCredentials,
                   onChanged: (v) => setState(() => _saveCredentials = v),
