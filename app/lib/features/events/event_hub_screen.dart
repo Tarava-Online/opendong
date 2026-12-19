@@ -446,6 +446,7 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
         name: nameOf(attendee.personId),
         bearerName: nameOf(attendee.bearerPersonId),
         people: _people,
+        myPersonId: ref.read(currentGroupProvider)?.myPersonId,
       ),
     );
   }

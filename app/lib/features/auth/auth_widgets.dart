@@ -258,9 +258,12 @@ class AuthCheckboxRow extends StatelessWidget {
 }
 
 class AuthErrorBanner extends StatelessWidget {
-  const AuthErrorBanner({required this.error, super.key});
+  const AuthErrorBanner({required this.error, this.message, super.key});
 
   final ApiException error;
+
+  /// Replaces the usual text of the code, where that would not fit.
+  final String? message;
 
   @override
   Widget build(BuildContext context) {
@@ -276,7 +279,7 @@ class AuthErrorBanner extends StatelessWidget {
         child: Padding(
           padding: EdgeInsets.all(tokens.spaceMd),
           child: Text(
-            authErrorText(AppLocalizations.of(context), error),
+            message ?? authErrorText(AppLocalizations.of(context), error),
             style: AppTypography.bodyMd.copyWith(color: scheme.onErrorContainer),
           ),
         ),

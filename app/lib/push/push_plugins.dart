@@ -12,6 +12,7 @@ import 'package:unifiedpush/unifiedpush.dart';
 import '../l10n/gen/app_localizations.dart';
 import 'push_message.dart';
 import 'push_platform.dart';
+import 'push_text.dart';
 
 /// The name of our one registration at the distributor.
 const _instance = 'dongino';
@@ -131,27 +132,15 @@ class LocalPushNotifications implements PushNotifications {
     final l10n = lookupAppLocalizations(const Locale('fa'));
     final category = notice.kind.category;
     // A channel each, so that each can be muted in the phone's settings.
-    final (channelId, channelName, body) = switch (category) {
-      PushCategory.updates => (
-        'updates',
-        l10n.pushChannelName,
-        l10n.pushNotificationBody,
-      ),
-      PushCategory.messages => (
-        'messages',
-        l10n.pushMessagesChannelName,
-        l10n.pushMessagesBody,
-      ),
-      PushCategory.files => (
-        'files',
-        l10n.pushFilesChannelName,
-        l10n.pushFilesBody,
-      ),
+    final (channelId, channelName) = switch (category) {
+      PushCategory.updates => ('updates', l10n.pushChannelName),
+      PushCategory.messages => ('messages', l10n.pushMessagesChannelName),
+      PushCategory.files => ('files', l10n.pushFilesChannelName),
     };
     await _plugin.show(
       id: _id(category),
       title: l10n.appName,
-      body: body,
+      body: pushBody(l10n, notice.kind),
       notificationDetails: NotificationDetails(
         android: AndroidNotificationDetails(channelId, channelName),
       ),

@@ -91,6 +91,31 @@ List<Person> eligibleEventBearers(List<Person> people) => [
     if (p.isMember && !p.isDeleted && p.bearsOwnShare) p,
 ];
 
+/// Who can be set as the bearer override of [personId] (ADR-0017): the attendee
+/// themself, a dependent's guardian, the attendee's live bearer and the caller,
+/// as far as they can bear a share. [current], the override as stored, stays
+/// whoever it names: only a change is judged.
+List<Person> overrideBearers(
+  List<Person> people, {
+  required String personId,
+  required String? myPersonId,
+  required String? current,
+}) {
+  final person = people.where((p) => p.id == personId).firstOrNull;
+  final allowed = {
+    personId,
+    person?.guardianPersonId,
+    person?.bearerPersonId,
+    myPersonId,
+  };
+  final eligible = {for (final p in eligibleEventBearers(people)) p.id};
+  return [
+    for (final p in people)
+      if (p.id == current || (eligible.contains(p.id) && allowed.contains(p.id)))
+        p,
+  ];
+}
+
 /// Eligible bearers who attend this event.
 List<Person> eligibleSponsors(List<Person> people, EventDetail event) {
   final attending = {for (final a in event.attendees) a.personId};

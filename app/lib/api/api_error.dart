@@ -29,6 +29,8 @@ enum ApiErrorCode {
   bearerChain('bearer_chain'),
   bearerNotAllowed('bearer_not_allowed'),
   guardianNotAllowed('guardian_not_allowed'),
+  requestClosed('request_closed'),
+  requestDeclined('request_declined'),
   invalidInvite('invalid_invite'),
   limitReached('limit_reached'),
   invalidEventName('invalid_event_name'),

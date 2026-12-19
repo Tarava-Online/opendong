@@ -61,6 +61,10 @@ String authErrorText(AppLocalizations l10n, ApiException e) {
       return l10n.errorBearerNotAllowed;
     case ApiErrorCode.guardianNotAllowed:
       return l10n.errorGuardianNotAllowed;
+    case ApiErrorCode.requestClosed:
+      return l10n.errorRequestClosed;
+    case ApiErrorCode.requestDeclined:
+      return l10n.errorRequestDeclined;
     case ApiErrorCode.invalidInvite:
       return l10n.errorInvalidInvite;
     case ApiErrorCode.limitReached:
