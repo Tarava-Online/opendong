@@ -18,6 +18,7 @@ E164 = "+989121234567"
 OTHER_PHONE = "09351234567"
 ME_KEYS = {
     "id",
+    "adult_confirmed",
     "phone",
     "display_name",
     "email",

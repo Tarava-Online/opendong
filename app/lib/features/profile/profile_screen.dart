@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../api/api_error.dart';
 import '../../auth/auth_providers.dart';
 import '../../billing/billing_providers.dart';
+import '../../games/games_providers.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../../push/push_controller.dart';
 import '../../router/app_router.dart';
@@ -12,6 +13,7 @@ import '../../theme/app_icons.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
 import '../events/event_widgets.dart';
+import '../games/adult_confirm_sheet.dart';
 import 'appearance_tile.dart';
 import 'avatar_section.dart';
 import 'notification_section.dart';
@@ -35,6 +37,7 @@ class ProfileScreen extends ConsumerStatefulWidget {
 
 class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   bool _exporting = false;
+  bool _withdrawing = false;
 
   AuthController get _auth => ref.read(authControllerProvider.notifier);
 
@@ -62,6 +65,42 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       }
     } finally {
       if (mounted) setState(() => _exporting = false);
+    }
+  }
+
+  /// Takes the age confirmation back after the question.
+  Future<void> _withdrawAdult() async {
+    if (_withdrawing) return;
+    final l10n = AppLocalizations.of(context);
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        key: const Key('adult-withdraw-dialog'),
+        title: Text(l10n.profileAdultWithdrawTitle),
+        content: Text(l10n.profileAdultWithdrawBody),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: Text(l10n.cancelButton),
+          ),
+          FilledButton(
+            key: const Key('adult-withdraw-yes'),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: Text(l10n.profileAdultWithdraw),
+          ),
+        ],
+      ),
+    );
+    if (yes != true || !mounted) return;
+    setState(() => _withdrawing = true);
+    try {
+      await _auth.withdrawAdult();
+      // The catalogs answer differently now.
+      ref.invalidate(gamesHomeProvider);
+    } on ApiException catch (e) {
+      if (mounted) showApiError(context, e);
+    } finally {
+      if (mounted) setState(() => _withdrawing = false);
     }
   }
 
@@ -164,6 +203,16 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       ],
                     ),
                   ),
+                  SizedBox(height: tokens.spaceSm),
+                  Card(
+                    clipBehavior: Clip.antiAlias,
+                    child: _AdultTile(
+                      confirmed: user.adultConfirmed,
+                      busy: _withdrawing,
+                      onConfirm: () => confirmAdultAge(context),
+                      onWithdraw: _withdrawAdult,
+                    ),
+                  ),
                   const NotificationSection(),
                   SizedBox(height: tokens.spaceLg),
                   OutlinedButton.icon(
@@ -181,6 +230,43 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 ],
               ),
             ),
+    );
+  }
+}
+
+/// «محتوای +۱۸»: whether the account confirmed its age, with the one action
+/// that changes it.
+class _AdultTile extends StatelessWidget {
+  const _AdultTile({
+    required this.confirmed,
+    required this.busy,
+    required this.onConfirm,
+    required this.onWithdraw,
+  });
+
+  final bool confirmed;
+  final bool busy;
+  final VoidCallback onConfirm;
+  final VoidCallback onWithdraw;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    return ListTile(
+      key: const Key('profile-adult'),
+      leading: const IconBadge(icon: Icons.verified_user_outlined),
+      title: Text(l10n.profileAdultRow, style: AppTypography.bodyMd),
+      subtitle: Text(
+        confirmed ? l10n.profileAdultConfirmed : l10n.profileAdultNotConfirmed,
+        key: const Key('profile-adult-state'),
+      ),
+      trailing: TextButton(
+        key: const Key('profile-adult-action'),
+        onPressed: busy ? null : (confirmed ? onWithdraw : onConfirm),
+        child: Text(
+          confirmed ? l10n.profileAdultWithdraw : l10n.profileAdultConfirmAction,
+        ),
+      ),
     );
   }
 }

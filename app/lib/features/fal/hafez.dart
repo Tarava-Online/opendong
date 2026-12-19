@@ -13,20 +13,47 @@ class FalPoem {
     required this.number,
     required this.verses,
     required this.meaning,
+    this.summary,
+    this.coupletMeanings,
+    this.coupletsByAi,
+    this.summaryByAi = true,
+    this.sourceUrl,
   });
 
-  factory FalPoem.fromJson(Map<String, Object?> json) => FalPoem(
-    id: json['id']! as String,
-    number: json['number']! as int,
-    verses: [
+  factory FalPoem.fromJson(Map<String, Object?> json) {
+    final verses = [
       for (final verse in json['verses']! as List)
         (
           first: _oneLine((verse as List)[0] as String),
           second: _oneLine(verse[1] as String),
         ),
-    ],
-    meaning: json['meaning']! as String,
-  );
+    ];
+    final couplets = json['couplets'];
+    List<String>? meanings;
+    List<bool>? byAi;
+    if (couplets is List && couplets.length == verses.length) {
+      meanings = [for (final c in couplets) (c as String?) ?? ''];
+      final by = json['couplets_by'];
+      byAi = [
+        for (var i = 0; i < meanings.length; i++)
+          by is List && by.length == meanings.length ? by[i] == 'ai' : true,
+      ];
+    }
+    final summary = (json['summary'] as String?)?.trim();
+    final url = json['source_url'] as String?;
+    return FalPoem(
+      id: json['id']! as String,
+      number: json['number']! as int,
+      verses: verses,
+      meaning: json['meaning']! as String,
+      summary: summary == null || summary.isEmpty ? null : summary,
+      coupletMeanings: meanings,
+      coupletsByAi: byAi,
+      // Unknown or missing: the cautious reading, the caption says "AI".
+      summaryByAi: json['summary_by'] != 'users',
+      sourceUrl: url == null || url.isEmpty ? null : url,
+    );
+  }
 
   final String id;
 
@@ -36,6 +63,22 @@ class FalPoem {
 
   /// Two or three short sentences.
   final String meaning;
+
+  /// Ganjoor's meaning of the whole ghazal; null when the file has none.
+  final String? summary;
+
+  /// True when [summary] was written by an AI, false when by Ganjoor users.
+  final bool summaryByAi;
+
+  /// One meaning per verse, same length and order as [verses]; null when the
+  /// file has none or they did not match.
+  final List<String>? coupletMeanings;
+
+  /// Per verse: whether its meaning was written by an AI.
+  final List<bool>? coupletsByAi;
+
+  /// The page of the poem on Ganjoor, as a path ("/hafez/ghazal/sh1").
+  final String? sourceUrl;
 }
 
 // A few hemistichs break over two lines in the edition; the screen wraps text

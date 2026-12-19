@@ -34,10 +34,18 @@ logger = logging.getLogger("opendong.profile")
 
 EXPORT_PER_USER = (5, 3600)
 AVATAR_PER_USER = (10, 3600)
+ADULT_PER_USER = (20, 3600)
 AVATAR_PREFIX = "avatars/"  # the form of the key is a CHECK of migration 0009
 
 _LOCK_LIVE_USER = text(
     "SELECT avatar_key FROM users WHERE id = :id AND deleted_at IS NULL FOR NO KEY UPDATE"
+)
+_CONFIRM_ADULT = text(
+    "UPDATE users SET adult_confirmed_at = COALESCE(adult_confirmed_at, now()) "
+    "WHERE id = :id AND deleted_at IS NULL RETURNING id"
+)
+_WITHDRAW_ADULT = text(
+    "UPDATE users SET adult_confirmed_at = NULL WHERE id = :id AND deleted_at IS NULL RETURNING id"
 )
 _SET_AVATAR = text("UPDATE users SET avatar_key = :key, updated_at = now() WHERE id = :id")
 
@@ -93,6 +101,20 @@ class ProfileService:
                         "set_iban": "iban" in sent,
                         "iban": iban,
                     },
+                )
+            ).first()
+        if done is None:
+            raise unauthenticated()
+        return await self.auth.me(ctx)
+
+    # ------------------------------------------------------------------ 18+ confirmation
+    async def set_adult(self, ctx: AuthContext, confirmed: bool) -> dict[str, Any]:
+        """Confirm (keeping the first time) or withdraw the user's own 18+ confirmation."""
+        await self.auth.limiter.hit("adult:usr", str(ctx.user_id), *ADULT_PER_USER)
+        async with self.auth._user(ctx.user_id) as s:
+            done = (
+                await s.execute(
+                    _CONFIRM_ADULT if confirmed else _WITHDRAW_ADULT, {"id": ctx.user_id}
                 )
             ).first()
         if done is None:
@@ -204,7 +226,8 @@ class ProfileService:
                     "UPDATE users SET phone_e164 = NULL, password_hash = NULL, "
                     "display_name = NULL, email = NULL, email_verified_at = NULL, "
                     "pending_email = NULL, avatar_key = NULL, payment_card = NULL, "
-                    "iban = NULL, deleted_at = now(), updated_at = now() WHERE id = :id"
+                    "iban = NULL, adult_confirmed_at = NULL, deleted_at = now(), "
+                    "updated_at = now() WHERE id = :id"
                 ),
                 {"id": ctx.user_id},
             )
