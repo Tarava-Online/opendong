@@ -1,11 +1,13 @@
+import 'package:dio/dio.dart' show ResponseBody;
 import 'package:dongino/api/api_models.dart';
 import 'package:dongino/auth/auth_providers.dart';
 import 'package:dongino/auth/session_store.dart';
+import 'package:dongino/features/auth/email_setup_screen.dart';
 import 'package:dongino/features/auth/login_screen.dart';
-import 'package:dongino/features/auth/signup_screen.dart';
 import 'package:dongino/router/app_router.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/fakes.dart';
@@ -63,7 +65,7 @@ void main() {
         const LoginScreen(),
         overrides: fakeBackendOverrides(adapter),
       );
-      await tester.tap(find.text('ورود به دونگینو'));
+      await tester.tap(find.text('ادامه'));
       await tester.pumpAndSettle();
       expect(find.text('این فیلد الزامی است'), findsNWidgets(2));
       expect(adapter.requests, isEmpty);
@@ -120,7 +122,7 @@ void main() {
       await tester.pump();
       final calls = _recordAutofillFinish(tester);
 
-      await tester.tap(find.text('ورود به دونگینو'));
+      await tester.tap(find.text('ادامه'));
       await tester.pumpAndSettle();
 
       expect(adapter.requests.single.path, '/v1/auth/login');
@@ -151,102 +153,249 @@ void main() {
       );
       await tester.enterText(find.byType(EditableText).at(0), '09121234567');
       await tester.enterText(find.byType(EditableText).at(1), 'wrong-password');
-      await tester.tap(find.text('ورود به دونگینو'));
+      await tester.tap(find.text('ادامه'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('اطلاعات واردشده درست نیست'), findsOneWidget);
+      expect(find.text('شماره یا رمز درست نیست'), findsOneWidget);
+      expect(find.text('ساخت حساب با این شماره'), findsOneWidget);
 
       limited = true;
-      await tester.tap(find.text('ورود به دونگینو'));
+      await tester.tap(find.text('ادامه'));
       await tester.pumpAndSettle();
       expect(find.textContaining('۶۰ ثانیه'), findsOneWidget);
+      // A rate limit says nothing about the account: no offer to create one.
+      expect(find.text('ساخت حساب با این شماره'), findsNothing);
+    });
+
+    testWidgets('forgot password link stays', (tester) async {
+      await pumpApp(
+        tester,
+        overrides: fakeBackendOverrides(
+          FakeAdapter((r) => errorBody(500, 'x')),
+        ),
+      );
+      expect(find.text('فراموشی رمز عبور'), findsOneWidget);
+    });
+
+    testWidgets('lockout and network errors use the usual texts', (
+      tester,
+    ) async {
+      var network = false;
+      final adapter = FakeAdapter(
+        (r) => network
+            ? errorBody(503, 'unavailable')
+            : errorBody(429, 'rate_limited'),
+      );
+      await pumpScreen(
+        tester,
+        const LoginScreen(),
+        overrides: fakeBackendOverrides(adapter),
+      );
+      await tester.enterText(find.byType(EditableText).at(0), '09121234567');
+      await tester.enterText(find.byType(EditableText).at(1), 'some-password');
+      await tester.tap(find.text('ادامه'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('تلاش‌های زیاد'), findsOneWidget);
+      network = true;
+      await tester.tap(find.text('ادامه'));
+      await tester.pumpAndSettle();
+      expect(find.text('ساخت حساب با این شماره'), findsNothing);
+      expect(find.text('شماره یا رمز درست نیست'), findsNothing);
     });
   });
 
-  group('sign-up', () {
-    testWidgets('confirm mismatch blocks the request', (tester) async {
-      final adapter = FakeAdapter((r) => errorBody(500, 'x'));
-      await pumpScreen(
-        tester,
-        const SignupScreen(),
-        overrides: fakeBackendOverrides(adapter),
-      );
-      await tester.enterText(find.byType(EditableText).at(0), '09121234567');
-      await tester.enterText(find.byType(EditableText).at(1), 'Sara');
-      await tester.enterText(find.byType(EditableText).at(2), 'password-one');
-      await tester.enterText(find.byType(EditableText).at(3), 'password-two');
-      await tester.ensureVisible(find.text('ساخت حساب'));
-      await tester.tap(find.text('ساخت حساب'));
-      await tester.pumpAndSettle();
-      expect(find.text('تکرار رمز عبور با رمز عبور یکی نیست'), findsOneWidget);
-      expect(adapter.requests, isEmpty);
+  group('creating an account on the same page', () {
+    /// Login answers 401; the rest as given.
+    FakeAdapter backend({
+      ResponseBody Function(RecordedRequest)? signup,
+    }) => FakeAdapter((r) {
+      if (r.path == '/v1/auth/login') return errorBody(401, 'invalid_credentials');
+      if (r.path == '/v1/auth/signup') {
+        return (signup ?? (_) => errorBody(500, 'x'))(r);
+      }
+      return errorBody(500, 'unexpected ${r.path}');
     });
 
-    testWidgets('short password is rejected on the client', (tester) async {
-      final adapter = FakeAdapter((r) => errorBody(500, 'x'));
-      await pumpScreen(
-        tester,
-        const SignupScreen(),
-        overrides: fakeBackendOverrides(adapter),
-      );
+    Future<void> failLogin(WidgetTester tester) async {
       await tester.enterText(find.byType(EditableText).at(0), '09121234567');
-      await tester.enterText(find.byType(EditableText).at(1), 'Sara');
-      await tester.enterText(find.byType(EditableText).at(2), 'short');
-      await tester.enterText(find.byType(EditableText).at(3), 'short');
-      await tester.ensureVisible(find.text('ساخت حساب'));
-      await tester.tap(find.text('ساخت حساب'));
+      await tester.enterText(find.byType(EditableText).at(1), 'password-one');
+      await tester.tap(find.text('ادامه'));
       await tester.pumpAndSettle();
-      expect(find.text('رمز عبور باید بین ۸ تا ۱۲۸ نویسه باشد'), findsOneWidget);
-      expect(adapter.requests, isEmpty);
-    });
+    }
 
-    testWidgets('autofill hints: new-password on both password fields', (
+    testWidgets('the card grows a name and a confirmation field', (
       tester,
     ) async {
       await pumpScreen(
         tester,
-        const SignupScreen(),
-        overrides: fakeBackendOverrides(FakeAdapter((r) => errorBody(500, 'x'))),
+        const LoginScreen(),
+        overrides: fakeBackendOverrides(backend()),
       );
-      expect(find.byType(AutofillGroup), findsOneWidget);
+      // Nothing to create before a login has failed.
+      expect(find.text('ساخت حساب با این شماره'), findsNothing);
+      expect(_fields(tester), hasLength(2));
+      await failLogin(tester);
+      await tester.tap(find.text('ساخت حساب با این شماره'));
+      await tester.pumpAndSettle();
       final fields = _fields(tester);
-      expect(fields[0].autofillHints, [
-        AutofillHints.telephoneNumber,
-        AutofillHints.username,
-      ]);
+      expect(fields, hasLength(4)); // phone, name, password, confirmation
+      expect(fields[0].controller.text, '09121234567'); // kept
+      expect(fields[2].controller.text, 'password-one'); // kept
       expect(fields[2].autofillHints, [AutofillHints.newPassword]);
       expect(fields[3].autofillHints, [AutofillHints.newPassword]);
-      expect(fields[2].enableSuggestions, isFalse);
-      expect(fields[2].autocorrect, isFalse);
+      expect(find.textContaining('بدون ایمیل تأییدشده رمز عبور قابل بازیابی نیست'),
+          findsOneWidget);
+      // The number is not verified: the note says so next to the email note.
+      expect(find.textContaining('شماره‌ات تأیید نمی‌شود'), findsOneWidget);
     });
 
-    testWidgets('success lands on the email step and saves autofill', (
+    testWidgets('a name and a matching confirmation are required', (
       tester,
     ) async {
-      final adapter = FakeAdapter(
-        (r) => jsonBody(201, {
+      final adapter = backend();
+      await pumpScreen(
+        tester,
+        const LoginScreen(),
+        overrides: fakeBackendOverrides(adapter),
+      );
+      await failLogin(tester);
+      await tester.tap(find.text('ساخت حساب با این شماره'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(EditableText).at(3), 'password-two');
+      await tester.ensureVisible(find.text('ساخت حساب').last);
+      await tester.tap(find.text('ساخت حساب').last);
+      await tester.pumpAndSettle();
+      expect(find.text('این فیلد الزامی است'), findsOneWidget); // the name
+      expect(find.text('تکرار رمز عبور با رمز عبور یکی نیست'), findsOneWidget);
+      expect(adapter.count('/v1/auth/signup'), 0);
+    });
+
+    testWidgets('success sends the same phone and password with the name', (
+      tester,
+    ) async {
+      final adapter = backend(
+        signup: (r) => jsonBody(201, {
           'tokens': tokensJson(),
           'user': meJson(email: null),
         }),
       );
       final kv = MemoryKeyValueStore();
       await pumpApp(tester, overrides: fakeBackendOverrides(adapter, kv: kv));
-      expect(find.text('ورود به دونگینو'), findsOneWidget); // signed out
-      await tester.tap(find.text('ساخت حساب جدید'));
+      await failLogin(tester);
+      await tester.tap(find.text('ساخت حساب با این شماره'));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(EditableText).at(0), '09121234567');
       await tester.enterText(find.byType(EditableText).at(1), 'Sara');
-      await tester.enterText(find.byType(EditableText).at(2), 'password-one');
       await tester.enterText(find.byType(EditableText).at(3), 'password-one');
       final calls = _recordAutofillFinish(tester);
-      await tester.ensureVisible(find.text('ساخت حساب'));
-      await tester.tap(find.text('ساخت حساب'));
+      await tester.ensureVisible(find.text('ساخت حساب').last);
+      await tester.tap(find.text('ساخت حساب').last);
       await tester.pumpAndSettle();
 
-      // Ours is the first call; unmounting the group may add framework calls.
+      final body = adapter.requests
+          .firstWhere((r) => r.path == '/v1/auth/signup')
+          .body as Map;
+      expect(body['phone'], '09121234567');
+      expect(body['password'], 'password-one');
+      expect(body['display_name'], 'Sara');
+      // Saved only after the real success.
       expect(calls.first, true);
-      expect(find.text('تأیید ایمیل'), findsWidgets); // email step, not the shell
-      expect(find.text('دورهمی‌ها'), findsNothing);
       expect(kv.data.values.any((v) => v.contains('password-one')), isFalse);
+      // No email gate: signed in without an email, straight into the app.
+      expect(find.text('دورهمی‌ها'), findsWidgets);
+      expect(find.text('ارسال کد تأیید'), findsNothing);
+    });
+
+    testWidgets('a taken number says so, offers recovery and collapses', (
+      tester,
+    ) async {
+      final adapter = backend(
+        signup: (r) => errorBody(409, 'phone_unavailable'),
+      );
+      final kv = MemoryKeyValueStore();
+      await pumpApp(tester, overrides: fakeBackendOverrides(adapter, kv: kv));
+      await failLogin(tester);
+      await tester.tap(find.text('ساخت حساب با این شماره'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(EditableText).at(1), 'Sara');
+      await tester.enterText(find.byType(EditableText).at(3), 'password-one');
+      await tester.ensureVisible(find.text('ساخت حساب').last);
+      await tester.tap(find.text('ساخت حساب').last);
+      await tester.pumpAndSettle();
+
+      // Still signed out: nothing saved and no waiting invite accepted.
+      final auth = ProviderScope.containerOf(
+        tester.element(find.byType(MaterialApp)),
+      ).read(authControllerProvider);
+      expect(auth.status, AuthStatus.signedOut);
+      expect(auth.user, isNull);
+      expect(kv.data.containsKey(SessionStore.refreshTokenKey), isFalse);
+      expect(
+        adapter.requests.where((r) => r.path.endsWith('/accept')),
+        isEmpty,
+      );
+      expect(
+        find.text(
+          'این شماره قبلاً ثبت شده؛ رمز را درست وارد کن یا رمز را فراموش کرده‌ای؟',
+        ),
+        findsOneWidget,
+      );
+      expect(_fields(tester), hasLength(2)); // collapsed
+      expect(_fields(tester)[0].controller.text, '09121234567');
+      expect(find.text('ساخت حساب با این شماره'), findsNothing);
+      // The recover link leads on.
+      await tester.tap(find.text('فراموشی رمز عبور'));
+      await tester.pumpAndSettle();
+      expect(find.text('ارسال کد'), findsOneWidget);
+    });
+
+    testWidgets('a rate limit while creating keeps the card open', (
+      tester,
+    ) async {
+      final adapter = backend(signup: (r) => errorBody(429, 'rate_limited'));
+      await pumpScreen(
+        tester,
+        const LoginScreen(),
+        overrides: fakeBackendOverrides(adapter),
+      );
+      await failLogin(tester);
+      await tester.tap(find.text('ساخت حساب با این شماره'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(EditableText).at(1), 'Sara');
+      await tester.enterText(find.byType(EditableText).at(3), 'password-one');
+      await tester.ensureVisible(find.text('ساخت حساب').last);
+      await tester.tap(find.text('ساخت حساب').last);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('تلاش‌های زیاد'), findsOneWidget);
+      expect(_fields(tester), hasLength(4));
+    });
+  });
+
+  group('sign-up validation on the single page', () {
+    testWidgets('a short password is rejected on the client', (tester) async {
+      final adapter = FakeAdapter((r) {
+        if (r.path == '/v1/auth/login') {
+          return errorBody(401, 'invalid_credentials');
+        }
+        return errorBody(500, 'x');
+      });
+      await pumpScreen(
+        tester,
+        const LoginScreen(),
+        overrides: fakeBackendOverrides(adapter),
+      );
+      await tester.enterText(find.byType(EditableText).at(0), '09121234567');
+      await tester.enterText(find.byType(EditableText).at(1), 'password-one');
+      await tester.tap(find.text('ادامه'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ساخت حساب با این شماره'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(EditableText).at(1), 'Sara');
+      await tester.enterText(find.byType(EditableText).at(2), 'short');
+      await tester.enterText(find.byType(EditableText).at(3), 'short');
+      await tester.ensureVisible(find.text('ساخت حساب').last);
+      await tester.tap(find.text('ساخت حساب').last);
+      await tester.pumpAndSettle();
+      expect(find.text('رمز عبور باید بین ۸ تا ۱۲۸ نویسه باشد'), findsOneWidget);
+      expect(adapter.count('/v1/auth/signup'), 0);
     });
   });
 
@@ -274,22 +423,22 @@ void main() {
     }
 
     Future<void> pumpEmailStep(WidgetTester tester, FakeAdapter adapter) =>
-        pumpApp(
+        pumpScreen(
           tester,
+          const EmailSetupScreen(),
           overrides: [
             ...fakeBackendOverrides(adapter),
             authControllerProvider.overrideWith(NeedsEmailAuthController.new),
           ],
         );
 
-    testWidgets('signed in without email is held on the email step', (
+    testWidgets('the email page is an ordinary page with no log-out', (
       tester,
     ) async {
       await pumpEmailStep(tester, backend());
       expect(find.text('برای بازیابی رمز عبور، کد به این ایمیل فرستاده می‌شود'),
           findsOneWidget);
-      expect(find.text('دورهمی‌ها'), findsNothing);
-      expect(find.text('خروج'), findsOneWidget);
+      expect(find.text('خروج'), findsNothing);
       final fields = _fields(tester);
       expect(fields, hasLength(2));
       expect(fields[0].autofillHints, [AutofillHints.email]);
@@ -322,15 +471,15 @@ void main() {
       await _sendEmail(tester, 'a@example.org', password: 'not my password');
       expect(find.text('رمز عبور درست نیست'), findsOneWidget);
       expect(find.text('ارسال کد تأیید'), findsOneWidget);
-      expect(find.text('دورهمی‌ها'), findsNothing);
     });
 
     testWidgets('after a restart, resend asks for the password again', (
       tester,
     ) async {
       final adapter = backend();
-      await pumpApp(
+      await pumpScreen(
         tester,
+        const EmailSetupScreen(),
         overrides: [
           ...fakeBackendOverrides(adapter),
           authControllerProvider.overrideWith(PendingEmailAuthController.new),
@@ -409,7 +558,7 @@ void main() {
       await tester.pump(const Duration(seconds: 61));
     });
 
-    testWidgets('verify success leaves the email step for the shell', (
+    testWidgets('verify success closes the page and the reminder goes', (
       tester,
     ) async {
       final adapter = backend();
@@ -421,14 +570,20 @@ void main() {
           authControllerProvider.overrideWith(NeedsEmailAuthController.new),
         ],
       );
+      // Signed in without an email lands on the events home, not a gate.
+      expect(find.text('دورهمی‌ها'), findsWidgets);
+      expect(find.text('برای بازیابی رمز یک ایمیل اضافه کن'), findsOneWidget);
+      await tester.tap(find.text('افزودن'));
+      await tester.pumpAndSettle();
       await _sendEmail(tester, 'sara@example.org');
       await tester.enterText(find.byType(EditableText), '۱۲۳۴۵۶');
       await tester.tap(find.text('تأیید'));
       await tester.pumpAndSettle();
 
       expect((adapter.requests.last.body as Map)['code'], '۱۲۳۴۵۶'); // as typed
-      expect(find.text('دورهمی‌ها'), findsWidgets);
       expect(find.text('ارسال کد تأیید'), findsNothing);
+      expect(find.text('دورهمی‌ها'), findsWidgets);
+      expect(find.text('برای بازیابی رمز یک ایمیل اضافه کن'), findsNothing);
       // Nothing about the email or the code is stored.
       expect(kv.data.values.any((v) => v.contains('example.org')), isFalse);
       expect(kv.data.values.any((v) => v.contains('۱۲۳۴۵۶')), isFalse);
@@ -445,17 +600,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
       expect(find.textContaining('کد واردشده درست نیست'), findsOneWidget);
-      expect(find.text('دورهمی‌ها'), findsNothing);
       await tester.pump(const Duration(seconds: 61));
-    });
-
-    testWidgets('log out is available and returns to login', (tester) async {
-      final adapter = backend();
-      await pumpEmailStep(tester, adapter);
-      await tester.tap(find.text('خروج'));
-      await tester.pumpAndSettle();
-      expect(adapter.count('/v1/auth/logout'), 1);
-      expect(find.text('ورود به دونگینو'), findsOneWidget);
     });
   });
 
@@ -584,24 +729,29 @@ void main() {
       const unknown = AuthState.unknown();
       const offline = AuthState.signedIn(); // profile not fetched yet
       final verified = AuthState.signedIn(user: testMe);
+      expect(AppRoutes.redirectFor(unknown, '/events'), AppRoutes.splash);
+      expect(AppRoutes.redirectFor(out, '/events'), AppRoutes.login);
+      expect(AppRoutes.redirectFor(out, '/signup'), isNull); // forwards to login
+      expect(AppRoutes.redirectFor(out, '/recover/confirm'), isNull);
+      expect(AppRoutes.redirectFor(offline, '/profile'), AppRoutes.profileGate);
+      expect(AppRoutes.redirectFor(verified, '/login'), AppRoutes.events);
+      expect(AppRoutes.redirectFor(verified, '/profile'), isNull);
+    });
+
+    test('no email gate: a user without a verified email is not held', () {
       final noEmail = AuthState.signedIn(user: Me.fromJson(meJson(email: null)));
       final pending = AuthState.signedIn(
         user: Me.fromJson(meJson(email: null, pendingEmail: 'a@example.org')),
       );
-      expect(AppRoutes.redirectFor(unknown, '/events'), AppRoutes.splash);
-      expect(AppRoutes.redirectFor(out, '/events'), AppRoutes.login);
-      expect(AppRoutes.redirectFor(out, '/signup'), isNull);
-      expect(AppRoutes.redirectFor(out, '/recover/confirm'), isNull);
-      expect(AppRoutes.redirectFor(out, '/email-setup'), AppRoutes.login);
-      expect(AppRoutes.redirectFor(offline, '/profile'), AppRoutes.profileGate);
-      expect(AppRoutes.redirectFor(verified, '/login'), AppRoutes.events);
-      expect(AppRoutes.redirectFor(verified, '/email-setup'), AppRoutes.events);
-      expect(AppRoutes.redirectFor(verified, '/profile'), isNull);
       for (final state in [noEmail, pending]) {
-        expect(AppRoutes.redirectFor(state, '/events'), AppRoutes.emailSetup);
-        expect(AppRoutes.redirectFor(state, '/profile'), AppRoutes.emailSetup);
-        expect(AppRoutes.redirectFor(state, '/login'), AppRoutes.emailSetup);
-        expect(AppRoutes.redirectFor(state, '/email-setup'), isNull);
+        expect(state.needsProfile, isFalse);
+        expect(state.lacksEmail, isTrue);
+        expect(AppRoutes.redirectFor(state, '/events'), isNull);
+        expect(AppRoutes.redirectFor(state, '/profile'), isNull);
+        expect(AppRoutes.redirectFor(state, '/profile/email'), isNull);
+        // The sign-in page is left as for anyone else.
+        expect(AppRoutes.redirectFor(state, '/login'), AppRoutes.events);
+        expect(AppRoutes.redirectFor(state, '/signup'), AppRoutes.events);
       }
     });
 

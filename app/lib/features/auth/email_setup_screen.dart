@@ -16,17 +16,14 @@ const int kResendCooldownSeconds = 60;
 /// Stage 1 asks for the address and the current password, stage 2 for the
 /// 6-digit code that was mailed to it.
 ///
-/// Used twice (ADR-0003): as the mandatory step until the account has a
-/// verified email, where the router keeps the user and only "log out" leaves;
-/// and, with [changing], from the profile to replace a verified email.
+/// An ordinary page (ADR-0018): opened from the profile or from the reminder
+/// card on the events home, to add the recovery email or to replace it. It can
+/// be left at any time and closes itself on success.
 ///
 /// The password stays only in this screen's text controller, so that "resend"
 /// can send it again. It is never persisted or logged.
 class EmailSetupScreen extends ConsumerStatefulWidget {
-  const EmailSetupScreen({this.changing = false, super.key});
-
-  /// Opened from the profile: it can be left, and closes itself on success.
-  final bool changing;
+  const EmailSetupScreen({super.key});
 
   @override
   ConsumerState<EmailSetupScreen> createState() => _EmailSetupScreenState();
@@ -119,11 +116,9 @@ class _EmailSetupScreenState extends ConsumerState<EmailSetupScreen>
     });
   }
 
-  // In the mandatory step the router leaves this screen once the profile has an
-  // email; when changing it, the screen closes itself.
   Future<void> _verify() async {
     final ok = await submit(() => _auth.verifyEmail(_code.text.trim()));
-    if (ok && mounted && widget.changing) {
+    if (ok && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(AppLocalizations.of(context).emailChanged)),
       );
@@ -136,21 +131,14 @@ class _EmailSetupScreenState extends ConsumerState<EmailSetupScreen>
     final l10n = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     final tokens = Theme.of(context).extension<AppTokens>()!;
-    final pending = ref.watch(authControllerProvider).user?.pendingEmail;
+    final user = ref.watch(authControllerProvider).user;
+    final pending = user?.pendingEmail;
     final shownEmail = pending ?? _email.text.trim();
     return AuthPage(
       appBar: AppBar(
-        automaticallyImplyLeading: widget.changing,
         title: Text(
-          widget.changing ? l10n.changeEmail : l10n.emailSetupTitle,
+          user?.email != null ? l10n.changeEmail : l10n.emailSetupTitle,
         ),
-        actions: [
-          if (!widget.changing)
-            TextButton(
-              onPressed: () => _auth.logout(),
-              child: Text(l10n.exitAccount),
-            ),
-        ],
       ),
       children: [
         Text(

@@ -92,13 +92,14 @@ class AuthState {
   /// The last attempt to fetch the profile failed; the user can retry.
   final bool profileFailed;
 
-  /// Signed in, but whether the email step is done is not known yet: the shell
-  /// stays closed until the profile has been loaded.
+  /// Signed in, but the profile has not been loaded yet: the shell stays
+  /// closed until it has been.
   bool get needsProfile => status == AuthStatus.signedIn && user == null;
 
-  /// The app enforces the email step: a loaded profile without a verified
-  /// email must complete it before anything else.
-  bool get needsEmail => status == AuthStatus.signedIn && user != null && user!.email == null;
+  /// A loaded profile without a verified email. The email is optional
+  /// (ADR-0018): this only drives a reminder, never a gate.
+  bool get lacksEmail =>
+      status == AuthStatus.signedIn && user != null && user!.email == null;
 }
 
 final authControllerProvider = NotifierProvider<AuthController, AuthState>(

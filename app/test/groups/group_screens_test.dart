@@ -5,6 +5,7 @@ import 'package:dongino/api/group_models.dart';
 import 'package:dongino/api/groups_api.dart';
 import 'package:dongino/auth/auth_providers.dart';
 import 'package:dongino/auth/session_store.dart';
+import 'package:dongino/features/groups/create_group.dart';
 import 'package:dongino/features/groups/group_screen.dart';
 import 'package:dongino/groups/group_providers.dart';
 import 'package:flutter/material.dart';
@@ -152,6 +153,9 @@ void main() {
 
       expect(find.text(_start), findsOneWidget);
       expect(find.byType(NavigationBar), findsNothing);
+      // The form is a page of its own, behind the secondary button.
+      expect(find.byType(TextFormField), findsNothing);
+      await tapVisible(tester, find.text('ساخت گروه جدید'));
 
       // An empty name is caught here.
       await tapVisible(tester, find.byType(FilledButton));
@@ -186,7 +190,7 @@ void main() {
         return null;
       }, groups: []);
       await openApp(tester, fakes);
-      await tapVisible(tester, find.text('پیوستن با کد دعوت'));
+      await tapVisible(tester, find.text('کد دعوت دارم'));
 
       // Persian letters: refused by format, nothing sent.
       await tester.enterText(find.byType(TextFormField), 'سلام');
@@ -227,7 +231,7 @@ void main() {
         groups: [],
       );
       await openApp(tester, fakes);
-      await tapVisible(tester, find.text('پیوستن با کد دعوت'));
+      await tapVisible(tester, find.text('کد دعوت دارم'));
       await tester.enterText(find.byType(TextFormField), 'ABCDEFGHJK');
       await tapVisible(tester, find.text('بررسی کد'));
       expect(find.text('اعتبار تا ۱۰ آذر ۱۴۰۵'), findsOneWidget);
@@ -265,9 +269,10 @@ void main() {
         groups: [],
       );
       await openApp(tester, fakes);
+      await tapVisible(tester, find.text('ساخت گروه جدید'));
       await tester.enterText(fieldLabelled('نام گروه'), 'کوه');
       await tapVisible(tester, find.byType(FilledButton));
-      expect(find.text(_start), findsOneWidget);
+      expect(find.byType(CreateGroupScreen), findsOneWidget);
       expect(find.byType(GroupScreen), findsNothing);
     });
 
@@ -286,6 +291,7 @@ void main() {
           ),
         ],
       );
+      await tapVisible(tester, find.text('ساخت گروه جدید'));
       await tester.enterText(fieldLabelled('نام گروه'), 'کوه');
       await tester.ensureVisible(find.byType(FilledButton));
       await tester.tap(find.byType(FilledButton));
@@ -312,7 +318,7 @@ void main() {
           groups: [],
         );
         await openApp(tester, fakes);
-        await tapVisible(tester, find.text('پیوستن با کد دعوت'));
+        await tapVisible(tester, find.text('کد دعوت دارم'));
         await tester.enterText(find.byType(TextFormField), 'ABCDEFGHJK');
         await tapVisible(tester, find.text('بررسی کد'));
         expect(find.textContaining(message), findsOneWidget);
@@ -1351,12 +1357,77 @@ void main() {
       await openInvites(tester, fakes);
       expect(find.text(_neutral), findsNothing);
       await tester.enterText(
-        fieldLabelled('شماره تلفن یا موبایل'),
+        fieldLabelled('شماره‌ها (هر خط یکی، یا با ویرگول جدا کن)'),
         '۰۹۱۲۱۱۱۲۲۳۳',
       );
       await tapVisible(tester, find.text('ارسال دعوت'));
       expect(fakes.writes.single.body, {'phone': '09121112233'});
       expect(find.text(_neutral), findsOneWidget);
+      expect(find.text('۱ دعوت ثبت شد'), findsOneWidget);
+    });
+
+    testWidgets('several numbers are sent one by one; a bad one is counted', (
+      tester,
+    ) async {
+      final fakes = GroupsFakes(
+        (r) => r.method == 'POST' ? jsonBody(202, null) : null,
+      );
+      await openInvites(tester, fakes);
+      await tester.enterText(
+        fieldLabelled('شماره‌ها (هر خط یکی، یا با ویرگول جدا کن)'),
+        '۰۹۱۲۱۱۱۲۲۳۳، 09123334455 abc\n09125556677,09121112233',
+      );
+      await tapVisible(tester, find.text('ارسال دعوت'));
+      expect([for (final w in fakes.writes) (w.body as Map)['phone']], [
+        '09121112233',
+        '09123334455',
+        '09125556677',
+      ]);
+      expect(find.text('۳ دعوت ثبت شد، ۱ شماره نادرست'), findsOneWidget);
+      expect(find.text(_neutral), findsOneWidget);
+    });
+
+    testWidgets('only bad numbers send nothing', (tester) async {
+      final fakes = GroupsFakes(
+        (r) => r.method == 'POST' ? jsonBody(202, null) : null,
+      );
+      await openInvites(tester, fakes);
+      await tester.enterText(
+        fieldLabelled('شماره‌ها (هر خط یکی، یا با ویرگول جدا کن)'),
+        'abc 12',
+      );
+      await tapVisible(tester, find.text('ارسال دعوت'));
+      expect(fakes.writes, isEmpty);
+      expect(find.text('شمارهٔ درستی پیدا نشد'), findsOneWidget);
+    });
+
+    testWidgets('a rate limit stops the run and keeps the rest', (
+      tester,
+    ) async {
+      var posts = 0;
+      final fakes = GroupsFakes((r) {
+        if (r.method != 'POST') return null;
+        return ++posts <= 2
+            ? jsonBody(202, null)
+            : errorBody(429, 'rate_limited');
+      });
+      await openInvites(tester, fakes);
+      await tester.enterText(
+        fieldLabelled('شماره‌ها (هر خط یکی، یا با ویرگول جدا کن)'),
+        '09121111111\n09122222222\n09123333333\n09124444444',
+      );
+      await tapVisible(tester, find.text('ارسال دعوت'));
+      // Two went through, the third was refused, the fourth was never tried.
+      expect(fakes.writes, hasLength(3));
+      expect(find.text('۲ دعوت ثبت شد؛ بقیه فرستاده نشد'), findsOneWidget);
+      expect(find.textContaining('تلاش‌های زیاد'), findsOneWidget);
+      expect(
+        tester
+            .widget<TextFormField>(find.byType(TextFormField).last)
+            .controller!
+            .text,
+        '09123333333\n09124444444',
+      );
     });
 
     testWidgets('lists and revokes active invites', (tester) async {

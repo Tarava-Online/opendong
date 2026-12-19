@@ -63,20 +63,25 @@ class GroupsController extends Notifier<GroupsState> {
   int _inviteRevision = 0;
   Future<void>? _loading;
   bool _ready = false;
+  String? _userId;
+  String? _invitesReadFor;
+
+  /// The account whose invite list [state] holds, or null while it has not been
+  /// read (or the last read failed) for the signed-in one.
+  String? get invitesReadFor => _invitesReadFor;
 
   @override
   GroupsState build() {
-    // Null until the profile and email gates are passed.
+    // Null until the profile has been loaded.
     final userId = ref.watch(
       authControllerProvider.select(
-        (auth) =>
-            auth.status == AuthStatus.signedIn && !auth.needsEmail
-            ? auth.user?.id
-            : null,
+        (auth) => auth.status == AuthStatus.signedIn ? auth.user?.id : null,
       ),
     );
     _epoch++;
     _loading = null;
+    _userId = userId;
+    _invitesReadFor = null;
     _ready = userId != null;
     if (_ready) Future.microtask(refresh);
     return const GroupsState();
@@ -130,6 +135,7 @@ class GroupsController extends Notifier<GroupsState> {
     try {
       final invites = await _api.myInvites();
       if (_isCurrent(epoch) && revision == _inviteRevision) {
+        _invitesReadFor = _userId;
         _setInvites(invites);
       }
     } on ApiException {

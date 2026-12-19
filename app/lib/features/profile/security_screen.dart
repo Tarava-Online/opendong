@@ -124,9 +124,18 @@ class _SecurityScreenState extends ConsumerState<SecurityScreen>
               address(l10n.verifiedEmailLabel, user!.email!),
             if (user?.pendingEmail != null)
               address(l10n.pendingEmailLabel, user!.pendingEmail!),
+            if (user?.email == null)
+              Text(
+                l10n.uxAuthNoRecoveryWithoutEmail,
+                style: AppTypography.bodySm.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
             OutlinedButton(
               onPressed: () => context.push(AppRoutes.profileEmail),
-              child: Text(l10n.changeEmail),
+              child: Text(
+                user?.email == null ? l10n.uxAuthAddEmail : l10n.changeEmail,
+              ),
             ),
           ],
         ),

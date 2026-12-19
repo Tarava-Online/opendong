@@ -29,6 +29,11 @@ class SessionStore {
   /// device. Never logged.
   static const inviteCodesKey = 'invite_codes';
 
+  /// When the "add a recovery email" card may show again: milliseconds since
+  /// the epoch, as text. A time only, nothing of the account; dropped with the
+  /// session, so the next account on this phone sees the card.
+  static const emailCardHiddenUntilKey = 'email_card_hidden_until';
+
   final SecureKeyValueStore _kv;
   String? _deviceId;
 
@@ -71,6 +76,32 @@ class SessionStore {
 
   Future<void> saveLastGroupId(String groupId) =>
       _serialized(() => _kv.write(lastGroupIdKey, groupId));
+
+  /// Null when the card was never hidden, or the time cannot be read.
+  Future<DateTime?> readEmailCardHiddenUntil() => _serialized(() async {
+    try {
+      final raw = await _kv.read(emailCardHiddenUntilKey);
+      final millis = raw == null ? null : int.tryParse(raw);
+      return millis == null
+          ? null
+          : DateTime.fromMillisecondsSinceEpoch(millis);
+    } on Exception {
+      return null;
+    }
+  });
+
+  /// A storage failure only means the card comes back sooner.
+  Future<void> saveEmailCardHiddenUntil(DateTime until) =>
+      _serialized(() async {
+        try {
+          await _kv.write(
+            emailCardHiddenUntilKey,
+            '${until.millisecondsSinceEpoch}',
+          );
+        } on Exception {
+          // Hidden for this run only.
+        }
+      });
 
   Future<String?> readRefreshToken() =>
       _serialized(() => _kv.read(refreshTokenKey));
@@ -117,6 +148,11 @@ class SessionStore {
       await _kv.delete(lastGroupIdKey);
     } on Exception {
       // An id of a group the new account is not in is ignored.
+    }
+    try {
+      await _kv.delete(emailCardHiddenUntilKey);
+    } on Exception {
+      // Only decides whether a reminder shows.
     }
     try {
       await BuiltInPushStore(_kv).wipe();
@@ -279,7 +315,11 @@ class SessionStore {
           try {
             await BuiltInPushStore(_kv).wipe();
           } finally {
-            await _kv.delete(lastGroupIdKey);
+            try {
+              await _kv.delete(emailCardHiddenUntilKey);
+            } finally {
+              await _kv.delete(lastGroupIdKey);
+            }
           }
         }
       }

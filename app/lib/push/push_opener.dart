@@ -44,11 +44,7 @@ final pushOpenerProvider = Provider<void>((ref) {
       ref.read(pushTapProvider.notifier).done();
       return;
     }
-    if (auth.status != AuthStatus.signedIn ||
-        auth.needsProfile ||
-        auth.needsEmail) {
-      return;
-    }
+    if (auth.status != AuthStatus.signedIn || auth.needsProfile) return;
     final groups = ref.read(groupsControllerProvider).groups;
     if (groups == null) return;
     ref.read(pushTapProvider.notifier).done();
@@ -92,7 +88,7 @@ final pushOpenerProvider = Provider<void>((ref) {
   ref.listen(pushTapProvider, (_, _) => schedule());
   ref.listen(
     authControllerProvider.select(
-      (auth) => (auth.status, auth.needsProfile, auth.needsEmail),
+      (auth) => (auth.status, auth.needsProfile),
     ),
     (_, _) => schedule(),
   );

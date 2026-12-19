@@ -58,6 +58,10 @@ class FakeAdapter implements HttpClientAdapter {
   final FakeHandler handler;
   final List<RecordedRequest> requests = [];
 
+  /// Runs after a request is recorded and before it is answered; lets a test
+  /// make something happen while the app waits for the answer.
+  Future<void> Function(RecordedRequest request)? beforeAnswer;
+
   int count(String path) => requests.where((r) => r.path == path).length;
 
   @override
@@ -74,6 +78,7 @@ class FakeAdapter implements HttpClientAdapter {
       uri: options.uri,
     );
     requests.add(request);
+    await beforeAnswer?.call(request);
     return handler(request);
   }
 
@@ -115,8 +120,9 @@ Map<String, Object?> meJson({
   String? avatarUrl,
   String? paymentCard,
   String? iban,
+  String id = '0b9a6a3e-6b0e-4a39-9f0d-0f3f6a1c2d11',
 }) => {
-  'id': '0b9a6a3e-6b0e-4a39-9f0d-0f3f6a1c2d11',
+  'id': id,
   'phone': '+989121234567',
   'display_name': name,
   'email': email,

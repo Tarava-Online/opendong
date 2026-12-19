@@ -6,6 +6,7 @@ import '../../api/group_models.dart';
 import '../../auth/auth_providers.dart';
 import '../../core/invite_code.dart';
 import '../../core/payment.dart';
+import '../../core/phone_list.dart';
 import '../../groups/group_providers.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../../theme/app_icons.dart';
@@ -399,6 +400,12 @@ class _PhoneInviteCard extends ConsumerStatefulWidget {
 class _PhoneInviteCardState extends ConsumerState<_PhoneInviteCard>
     with AuthFormState<_PhoneInviteCard> {
   final _phone = TextEditingController();
+
+  /// What the last send did, in words: how many went through and how many
+  /// entries were not numbers.
+  String? _result;
+
+  /// Show the neutral note: the invites are recorded for any number.
   bool _sent = false;
 
   @override
@@ -407,20 +414,46 @@ class _PhoneInviteCardState extends ConsumerState<_PhoneInviteCard>
     super.dispose();
   }
 
+  /// Sends the numbers one by one with the one-number endpoint. The first
+  /// error (a rate limit included) stops the run; what was not sent stays in
+  /// the field.
   Future<void> _send() async {
+    final l10n = AppLocalizations.of(context);
     final api = ref.read(groupsApiProvider);
-    final ok = await submit(() async {
-      setState(() => _sent = false);
-      await api.createPhoneInvite(
-        widget.groupId,
-        phone: toAsciiDigits(_phone.text.trim()),
-      );
-    });
-    if (ok && mounted) {
-      _phone.clear();
-      setState(() => _sent = true);
-      widget.onSent();
+    final list = parsePhoneList(_phone.text);
+    if (!(formKey.currentState?.validate() ?? false)) return;
+    if (list.valid.isEmpty) {
+      setState(() {
+        _sent = false;
+        _result = l10n.uxAuthInvitesNoneValid;
+      });
+      return;
     }
+    var sent = 0;
+    setState(() {
+      _sent = false;
+      _result = null;
+    });
+    final ok = await submit(() async {
+      for (final phone in list.valid) {
+        await api.createPhoneInvite(widget.groupId, phone: phone);
+        sent++;
+      }
+    });
+    if (!mounted) return;
+    setState(() {
+      _sent = sent > 0;
+      if (ok) {
+        _phone.clear();
+        _result = list.invalid == 0
+            ? l10n.uxAuthInvitesDone(sent)
+            : l10n.uxAuthInvitesDoneBad(sent, list.invalid);
+      } else {
+        _phone.text = list.valid.skip(sent).join('\n');
+        _result = l10n.uxAuthInvitesStopped(sent);
+      }
+    });
+    if (sent > 0) widget.onSent();
   }
 
   @override
@@ -432,14 +465,17 @@ class _PhoneInviteCardState extends ConsumerState<_PhoneInviteCard>
         children: [
           Text(l10n.phoneInviteSection, style: AppTypography.titleMd),
           AuthTextField(
-            label: l10n.phoneLabel,
+            label: l10n.uxAuthPhonesLabel,
             controller: _phone,
             ltr: true,
-            keyboardType: TextInputType.phone,
-            textInputAction: TextInputAction.done,
-            onSubmitted: _send,
+            keyboardType: TextInputType.multiline,
+            textInputAction: TextInputAction.newline,
+            minLines: 2,
+            maxLines: 6,
             validator: (v) => requiredValidator(l10n, v),
           ),
+          if (_result case final result?)
+            Semantics(liveRegion: true, child: Text(result)),
           if (error != null) AuthErrorBanner(error: error!),
           // The same for every number: it never says who has an account.
           if (_sent)

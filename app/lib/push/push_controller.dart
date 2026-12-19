@@ -94,9 +94,7 @@ class PushController extends Notifier<PushState>
     final platform = ref.watch(pushPlatformProvider);
     final userId = ref.watch(
       authControllerProvider.select(
-        (auth) => auth.status == AuthStatus.signedIn && !auth.needsEmail
-            ? auth.user?.id
-            : null,
+        (auth) => auth.status == AuthStatus.signedIn ? auth.user?.id : null,
       ),
     );
     _epoch++;
