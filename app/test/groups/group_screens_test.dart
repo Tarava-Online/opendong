@@ -31,6 +31,21 @@ Future<void> _personMenu(WidgetTester tester, String id) => tapVisible(
   find.descendant(of: _row(id), matching: find.byType(IconButton)),
 );
 
+/// [person] with a pending request of the caller to [to].
+Map<String, Object?> _asked(
+  Map<String, Object?> person,
+  String to, {
+  String kind = 'bearer',
+}) => {
+  ...person,
+  'bearer_request': {
+    'id': 'r1',
+    'kind': kind,
+    'to_person_id': to,
+    'expires_at': '2026-12-30T08:00:00Z',
+  },
+};
+
 /// The people a picker offers.
 List<String?> _offered(
   WidgetTester tester, [
@@ -587,47 +602,214 @@ void main() {
       expect(fakes.writes.single.body, {'bearer_person_id': 'p1'});
     });
 
-    testWidgets('a new payer takes the dependents along on screen', (
+    testWidgets('a new payer is asked, and nobody moves until they accept', (
       tester,
     ) async {
-      Map<String, Object?> child(String bearer) => personJson(
+      final child = personJson(
         'p6',
         name: 'آرش',
         kind: 'dependent',
-        bearer: bearer,
+        bearer: 'p2',
         guardian: 'p2',
       );
       late final GroupsFakes fakes;
       fakes = GroupsFakes(
         (r) {
           if (r.method != 'PATCH') return null;
-          final me = personJson('p2', name: 'رضا', bearer: 'p1', isMe: true);
+          // The answer keeps the old payer and carries the request.
+          final me = _asked(personJson('p2', name: 'رضا', isMe: true), 'p1');
           fakes.people = [
             for (final p in twoHouseholds(me: 'p2'))
               if (p['id'] == 'p2') me else p,
-            child('p1'),
+            child,
           ];
           return jsonBody(200, me);
         },
         groups: [groupJson(role: 'member', myPersonId: 'p2')],
-        people: [...twoHouseholds(me: 'p2'), child('p2')],
+        people: [...twoHouseholds(me: 'p2'), child],
       );
       await openApp(tester, fakes);
       await openGroupScreen(tester);
       await _personMenu(tester, 'p2');
       await tapVisible(tester, find.text('ویرایش'));
+      expect(find.textContaining('بعد از پذیرفتن'), findsNothing);
       await _pick(tester, 'bearer-picker', 'علی');
+      expect(
+        find.text(
+          'علی بعد از پذیرفتن، دورهمی‌هایت را با هزینه‌ها و گفتگوهایشان می‌بیند.',
+        ),
+        findsOneWidget,
+      );
       await tapVisible(tester, find.text('ذخیره'));
 
       expect(fakes.writes.single.body, {'bearer_person_id': 'p1'});
-      expect(find.byKey(const Key('household-p2')), findsNothing);
+      expect(find.text('درخواست فرستاده شد؛ منتظر پاسخ علی'), findsOneWidget);
       for (final name in ['رضا', 'آرش']) {
         expect(
-          _inside(find.byKey(const Key('household-p1')), name),
+          _inside(find.byKey(const Key('household-p2')), name),
           findsOneWidget,
           reason: name,
         );
       }
+      expect(
+        find.descendant(
+          of: _row('p2'),
+          matching: find.textContaining('منتظر پاسخ علی، تا'),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    for (final fromSheet in [true, false]) {
+      testWidgets('a request is cancelled, from the sheet: $fromSheet', (
+        tester,
+      ) async {
+        late final GroupsFakes fakes;
+        fakes = GroupsFakes(
+          (r) {
+            if (r.method != 'DELETE') return null;
+            fakes.people = twoHouseholds(me: 'p2');
+            return jsonBody(204, null);
+          },
+          groups: [groupJson(role: 'member', myPersonId: 'p2')],
+          people: [
+            for (final p in twoHouseholds(me: 'p2'))
+              if (p['id'] == 'p2') _asked(p, 'p1') else p,
+          ],
+        );
+        await openApp(tester, fakes);
+        await openGroupScreen(tester);
+        await _personMenu(tester, 'p2');
+        if (fromSheet) {
+          await tapVisible(tester, find.text('ویرایش'));
+          // Once in the row behind the sheet, once in the sheet.
+          expect(find.textContaining('منتظر پاسخ علی، تا'), findsNWidgets(2));
+        }
+        await tapVisible(tester, find.text('لغو درخواست'));
+
+        expect(fakes.writes.single.method, 'DELETE');
+        expect(fakes.writes.single.path, '/v1/groups/g1/bearer-requests/r1');
+        expect(find.textContaining('منتظر پاسخ'), findsNothing);
+      });
+    }
+
+    testWidgets('without a request there is nothing to cancel', (tester) async {
+      final fakes = GroupsFakes((r) => null);
+      await openApp(tester, fakes);
+      await openGroupScreen(tester);
+      await _personMenu(tester, 'p2');
+      expect(find.text('لغو درخواست'), findsNothing);
+      expect(find.textContaining('منتظر پاسخ'), findsNothing);
+    });
+
+    testWidgets('handing a dependent over sends a request', (tester) async {
+      final fakes = GroupsFakes(
+        (r) => r.method == 'PATCH'
+            ? jsonBody(
+                200,
+                _asked(
+                  personJson(
+                    'p4',
+                    name: 'نیکا',
+                    kind: 'dependent',
+                    bearer: 'p1',
+                    guardian: 'p1',
+                  ),
+                  'p2',
+                  kind: 'guardian',
+                ),
+              )
+            : null,
+      );
+      await openApp(tester, fakes);
+      await openGroupScreen(tester);
+      await _personMenu(tester, 'p4');
+      await tapVisible(tester, find.text('ویرایش'));
+      await _pick(tester, 'guardian-picker', 'رضا');
+      expect(find.text('تا رضا نپذیرد، سرپرست عوض نمی‌شود.'), findsOneWidget);
+      await tapVisible(tester, find.text('ذخیره'));
+      expect(fakes.writes.single.body, {'guardian_person_id': 'p2'});
+      expect(find.text('درخواست فرستاده شد؛ منتظر پاسخ رضا'), findsOneWidget);
+    });
+
+    for (final (status, code, message) in [
+      (429, 'rate_limited', 'تلاش‌های زیاد'),
+      (409, 'request_declined', 'این درخواست قبلاً رد شده است'),
+    ]) {
+      testWidgets('asking for a payer shows $code', (tester) async {
+        final fakes = GroupsFakes(
+          (r) => r.method == 'PATCH' ? errorBody(status, code) : null,
+          groups: [groupJson(role: 'member', myPersonId: 'p2')],
+          people: twoHouseholds(me: 'p2'),
+        );
+        await openApp(tester, fakes);
+        await openGroupScreen(tester);
+        await _personMenu(tester, 'p2');
+        await tapVisible(tester, find.text('ویرایش'));
+        await _pick(tester, 'bearer-picker', 'علی');
+        await tapVisible(tester, find.text('ذخیره'));
+        expect(find.textContaining(message), findsOneWidget);
+        expect(find.text('ویرایش رضا'), findsOneWidget);
+        expect(find.textContaining('درخواست فرستاده شد'), findsNothing);
+      });
+    }
+
+    testWidgets('an admin adds a dependent for another guardian', (
+      tester,
+    ) async {
+      final fakes = GroupsFakes(
+        (r) => r.method == 'POST'
+            ? jsonBody(
+                201,
+                _asked(
+                  personJson(
+                    'p5',
+                    name: 'آرش',
+                    kind: 'dependent',
+                    bearer: 'p1',
+                    guardian: 'p1',
+                  ),
+                  'p2',
+                  kind: 'guardian',
+                ),
+              )
+            : null,
+      );
+      await openApp(tester, fakes);
+      await openGroupScreen(tester);
+      await tapVisible(tester, find.text('افزودن فرد بدون حساب'));
+      // Sara is paid for by the admin, so the server would refuse her.
+      expect(_offered(tester, 'new-guardian-picker'), ['p1', 'p2']);
+      await tester.enterText(fieldLabelled('نام'), 'آرش');
+      await _pick(tester, 'new-guardian-picker', 'رضا');
+      expect(find.text('تا رضا نپذیرد، سرپرست عوض نمی‌شود.'), findsOneWidget);
+      await tapVisible(tester, find.text('افزودن'));
+
+      expect(fakes.writes.single.path, '/v1/groups/g1/dependents');
+      expect(fakes.writes.single.body, {
+        'display_name': 'آرش',
+        'weight_permille': 1000,
+        'guardian_person_id': 'p2',
+      });
+      expect(
+        find.text(
+          'آرش فعلاً زیر نام تو اضافه شد؛ '
+          'درخواست سرپرستی فرستاده شد و منتظر پاسخ رضا است',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a member adds dependents only for themself', (tester) async {
+      final fakes = GroupsFakes(
+        (r) => null,
+        groups: [groupJson(role: 'member', myPersonId: 'p2')],
+        people: twoHouseholds(me: 'p2'),
+      );
+      await openApp(tester, fakes);
+      await openGroupScreen(tester);
+      await tapVisible(tester, find.text('افزودن فرد بدون حساب'));
+      expect(find.byKey(const Key('new-guardian-picker')), findsNothing);
     });
 
     for (final (admin, offered) in [
@@ -663,26 +845,25 @@ void main() {
         expect(_offered(tester, 'guardian-picker'), offered);
 
         await _pick(tester, 'guardian-picker', 'سارا');
+        expect(find.byKey(const Key('bearer-picker')), findsNothing);
         await tapVisible(tester, find.text('ذخیره'));
-        // Sara is borne by Ali.
-        expect(fakes.writes.single.body, {
-          if (admin) 'bearer_person_id': 'p1',
-          'guardian_person_id': 'p3',
-        });
+        // Sara's payer takes over on accept: none is sent.
+        expect(fakes.writes.single.body, {'guardian_person_id': 'p3'});
       });
     }
 
+    // No payer is offered or sent with a hand-over.
     for (final (title, guardians, offered, sent) in [
       (
-        'sends the new guardian as bearer',
+        'to a member who pays for themself sends no bearer',
         ['رضا'],
-        'p2',
-        {'bearer_person_id': 'p2', 'guardian_person_id': 'p2'},
+        null,
+        {'guardian_person_id': 'p2'},
       ),
       (
-        'keeps an unchanged bearer to itself',
+        'to a member with the same payer sends no bearer',
         ['سارا'],
-        'p1',
+        null,
         {'guardian_person_id': 'p3'},
       ),
       ('undone sends nothing', ['رضا', 'علی'], 'p1', null),
@@ -702,7 +883,11 @@ void main() {
         for (final guardian in guardians) {
           await _pick(tester, 'guardian-picker', guardian);
         }
-        expect(_offered(tester), [offered]);
+        if (offered == null) {
+          expect(find.byKey(const Key('bearer-picker')), findsNothing);
+        } else {
+          expect(_offered(tester), [offered]);
+        }
         await tapVisible(tester, find.text('ذخیره'));
 
         expect([for (final w in fakes.writes) w.body], [?sent]);

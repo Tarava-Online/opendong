@@ -14,7 +14,11 @@ enum PushKind {
   transferConfirmed('transfer_confirmed'),
   transferRejected('transfer_rejected'),
   chatMessage('chat_message'),
-  eventFiles('event_files');
+  eventFiles('event_files'),
+  bearerRequest('bearer_request'),
+  bearerAccepted('bearer_accepted'),
+  bearerEnded('bearer_ended'),
+  bearerAdded('bearer_added');
 
   const PushKind(this.wire);
 
@@ -32,7 +36,11 @@ enum PushKind {
     eventFinalized ||
     transferPending ||
     transferConfirmed ||
-    transferRejected => PushCategory.updates,
+    transferRejected ||
+    bearerRequest ||
+    bearerAccepted ||
+    bearerEnded ||
+    bearerAdded => PushCategory.updates,
   };
 }
 
@@ -51,7 +59,8 @@ class PushNotice {
   final PushKind kind;
   final String groupId;
 
-  /// The event or the transfer.
+  /// The event, the transfer, or for the bearer kinds the request or the
+  /// dependent.
   final String id;
 
   /// Null when [bytes] is not a valid payload.

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../api/api_error.dart';
 import '../../api/event_models.dart';
 import '../../api/group_models.dart';
 import '../../core/weight.dart';
@@ -23,11 +24,15 @@ class AttendeeSheet extends ConsumerStatefulWidget {
     required this.name,
     required this.bearerName,
     required this.people,
+    required this.myPersonId,
     super.key,
   });
 
   final String groupId;
   final String eventId;
+
+  /// The caller, who may always volunteer as the bearer.
+  final String? myPersonId;
   final EventAttendee attendee;
   final String name;
 
@@ -77,7 +82,12 @@ class _AttendeeSheetState extends ConsumerState<AttendeeSheet>
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final bearers = eligibleEventBearers(widget.people);
+    final bearers = overrideBearers(
+      widget.people,
+      personId: widget.attendee.personId,
+      myPersonId: widget.myPersonId,
+      current: widget.attendee.bearerOverridePersonId,
+    );
     final bearer = _bearer;
     return SheetForm(
       formKey: formKey,
@@ -127,7 +137,14 @@ class _AttendeeSheetState extends ConsumerState<AttendeeSheet>
             if (id != null) _bearer = id == _groupValue ? null : id;
           },
         ),
-        if (error != null) AuthErrorBanner(error: error!),
+        if (error != null)
+          AuthErrorBanner(
+            error: error!,
+            // The code's usual text is about a member's own payer.
+            message: error!.code == ApiErrorCode.bearerNotAllowed
+                ? l10n.errorOverrideBearerNotAllowed
+                : null,
+          ),
         AuthSubmitButton(label: l10n.saveButton, busy: busy, onPressed: _save),
       ],
     );

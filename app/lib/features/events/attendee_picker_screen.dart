@@ -190,7 +190,14 @@ class _AttendeePickerScreenState extends ConsumerState<AttendeePickerScreen> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         if (saveError != null) ...[
-                          AuthErrorBanner(error: saveError),
+                          AuthErrorBanner(
+                            error: saveError,
+                            // Attendees are saved with their overrides.
+                            message:
+                                saveError.code == ApiErrorCode.bearerNotAllowed
+                                ? l10n.errorOverrideBearerNotAllowed
+                                : null,
+                          ),
                           SizedBox(height: tokens.spaceMd),
                         ],
                         AuthSubmitButton(

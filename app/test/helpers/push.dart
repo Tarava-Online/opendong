@@ -131,9 +131,15 @@ class PushFakes {
     pushPlatformProvider.overrideWithValue(platform),
   ];
 
+  /// Further reads the server answers, by path.
+  final gets = <String, Object>{};
+
   ResponseBody _answer(RecordedRequest r) {
     if (r.path == '/v1/auth/logout') return jsonBody(204, null);
     if (missing) return jsonBody(404, {'detail': 'Not Found'});
+    if (r.method == 'GET' && gets.containsKey(r.path)) {
+      return jsonBody(200, gets[r.path]);
+    }
     switch ((r.method, r.path)) {
       case ('GET', '/v1/me/push'):
         return jsonBody(200, {

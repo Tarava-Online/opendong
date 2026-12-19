@@ -72,6 +72,12 @@ final pushOpenerProvider = Provider<void>((ref) {
         unawaited(router.push(AppRoutes.eventChat(notice.id)));
       case PushKind.eventFiles:
         unawaited(router.push(AppRoutes.eventFiles(notice.id), extra: known.id));
+      // The group screen holds the requests and the people paid for.
+      case PushKind.bearerRequest ||
+          PushKind.bearerAccepted ||
+          PushKind.bearerEnded ||
+          PushKind.bearerAdded:
+        unawaited(router.push(AppRoutes.group));
       case PushKind.eventFinalized ||
           PushKind.transferPending ||
           PushKind.transferConfirmed ||
