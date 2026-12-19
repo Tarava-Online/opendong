@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dongino/auth/auth_providers.dart';
 import 'package:dongino/auth/session_store.dart';
 import 'package:dongino/groups/group_providers.dart';
@@ -20,13 +22,18 @@ Map<String, Object?> _myInvite(String id, String group) =>
 ///
 /// [refuse] names invites whose acceptance fails with `invalid_invite`.
 ///
-/// With [switchAccount], another account signs in as soon as the new
-/// account's invites have been read, before any accept can run.
+/// With [switchAccount], another account signs in once the new account's
+/// invites have been read (the list is kept in [readBeforeSwitch]).
+///
+/// With [switchDuringAccept], another account signs in while the first accept
+/// request is being answered.
 class _SignUp {
   _SignUp(
     List<Map<String, Object?>> invites, {
     Set<String> refuse = const {},
     this.switchAccount = false,
+    this.switchDuringAccept = false,
+    this.clearDuringAccept = false,
   }) {
     fakes = GroupsFakes(
       (r) {
@@ -67,19 +74,55 @@ class _SignUp {
 
   late final GroupsFakes fakes;
   final bool switchAccount;
+  final bool switchDuringAccept;
+  final bool clearDuringAccept;
   bool _other = false;
+
+  /// The invite ids the list held for the new account when the other account
+  /// signed in; null while no switch has happened.
+  List<String>? readBeforeSwitch;
+
+  Future<void> _signInOther(WidgetTester tester) async {
+    _other = true;
+    await containerOf(tester).read(authControllerProvider.notifier).login(
+      phone: '09121234567',
+      password: 'password-one',
+    );
+  }
 
   Future<void> run(WidgetTester tester) async {
     if (switchAccount) {
-      // Another account signs in while the new account's invites are still
-      // being read, so it has taken over before any accept can run.
+      // The groups are answered last: the invites of the new account are in
+      // the list by then, and only after that does the other account sign in.
       fakes.adapter.beforeAnswer = (r) async {
-        if (_other || r.method != 'GET' || r.path != '/v1/me/invites') return;
+        if (_other || r.method != 'GET' || r.path != '/v1/groups') return;
+        final container = containerOf(tester);
+        for (var i = 0; i < 100; i++) {
+          if (container.read(groupsControllerProvider).invites.isNotEmpty) break;
+          await Future<void>.delayed(const Duration(milliseconds: 1));
+        }
+        readBeforeSwitch = [
+          for (final i in container.read(groupsControllerProvider).invites) i.id,
+        ];
+        await _signInOther(tester);
+      };
+    } else if (switchDuringAccept) {
+      fakes.adapter.beforeAnswer = (r) async {
+        if (_other || !r.path.endsWith('/accept')) return;
+        final container = containerOf(tester);
+        readBeforeSwitch = [
+          for (final i in container.read(groupsControllerProvider).invites) i.id,
+        ];
+        await _signInOther(tester);
+      };
+    } else if (clearDuringAccept) {
+      // The session ends (a logout, an expiry) while the first accept is on
+      // its way, before the auth state has changed: the controller still
+      // answers for the same account, only the session generation is new.
+      fakes.adapter.beforeAnswer = (r) async {
+        if (_other || !r.path.endsWith('/accept')) return;
         _other = true;
-        await containerOf(tester).read(authControllerProvider.notifier).login(
-          phone: '09121234567',
-          password: 'password-one',
-        );
+        await containerOf(tester).read(sessionStoreProvider).clearSession();
       };
     }
     await openApp(tester, fakes);
@@ -183,10 +226,59 @@ void main() {
         _myInvite('m2', 'همکاران'),
       ], switchAccount: true);
       await flow.run(tester);
+      // The new account's list was read, and was not empty, before the switch.
+      expect(flow.readBeforeSwitch, ['m1', 'm2']);
       expect(flow.accepted, isEmpty);
       expect(
         containerOf(tester).read(authControllerProvider).user?.id,
         'other-user',
+      );
+      expect(find.textContaining('پیوستی'), findsNothing);
+    });
+
+    testWidgets('another account taking over during the first accept: no more', (
+      tester,
+    ) async {
+      final flow = _SignUp([
+        _myInvite('m1', 'سفر شمال'),
+        _myInvite('m2', 'همکاران'),
+      ], switchDuringAccept: true);
+      await flow.run(tester);
+      expect(flow.readBeforeSwitch, ['m1', 'm2']);
+      // m1 was accepted (the request was already on its way), m2 never sent.
+      expect(flow.accepted, ['/v1/me/invites/m1/accept']);
+      expect(
+        containerOf(tester).read(authControllerProvider).user?.id,
+        'other-user',
+      );
+      expect(find.textContaining('پیوستی'), findsNothing);
+    });
+
+    testWidgets('the session ending during the first accept: no second accept', (
+      tester,
+    ) async {
+      final flow = _SignUp([
+        _myInvite('m1', 'سفر شمال'),
+        _myInvite('m2', 'همکاران'),
+      ], clearDuringAccept: true);
+      await flow.run(tester);
+      expect(flow.accepted, ['/v1/me/invites/m1/accept']);
+      expect(find.textContaining('پیوستی'), findsNothing);
+    });
+
+    testWidgets('after a logout the note about the joined groups is gone', (
+      tester,
+    ) async {
+      final flow = _SignUp([_myInvite('m1', 'سفر شمال')]);
+      await flow.run(tester);
+      expect(find.text('به گروه «سفر شمال» پیوستی'), findsOneWidget);
+      unawaited(
+        containerOf(tester).read(authControllerProvider.notifier).logout(),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        containerOf(tester).read(authControllerProvider).status,
+        AuthStatus.signedOut,
       );
       expect(find.textContaining('پیوستی'), findsNothing);
     });

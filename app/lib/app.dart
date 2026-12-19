@@ -15,6 +15,12 @@ import 'theme/app_theme.dart';
 import 'theme/remote_skin_providers.dart';
 import 'theme/skin_providers.dart';
 
+/// The messenger of the whole app, so that a note shown for one account can be
+/// taken down when the session ends.
+final rootMessengerKeyProvider = Provider<GlobalKey<ScaffoldMessengerState>>(
+  (ref) => GlobalKey<ScaffoldMessengerState>(),
+);
+
 class DonginoApp extends ConsumerWidget {
   const DonginoApp({super.key});
 
@@ -25,6 +31,9 @@ class DonginoApp extends ConsumerWidget {
     ref.listen(authControllerProvider.select((auth) => auth.status), (_, next) {
       if (next != AuthStatus.signedOut) return;
       clearImageMemory();
+      // A note meant for the account that has gone (the groups it joined) must
+      // not be read by the next person on this phone.
+      ref.read(rootMessengerKeyProvider).currentState?.clearSnackBars();
       // Again after the frame that tears the screens down: a rebuild on the
       // way out must not leave an image behind.
       WidgetsBinding.instance
@@ -44,6 +53,7 @@ class DonginoApp extends ConsumerWidget {
     final skin = ref.watch(appSkinProvider);
     final remote = ref.watch(remoteSkinProvider);
     return MaterialApp.router(
+      scaffoldMessengerKey: ref.watch(rootMessengerKeyProvider),
       onGenerateTitle: (context) => AppLocalizations.of(context).appName,
       theme: AppTheme.lightFor(skin, remote),
       darkTheme: AppTheme.darkFor(skin, remote),

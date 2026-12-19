@@ -66,6 +66,8 @@ Future<void> runFirstSteps({
     await groups.refresh();
     if (!sameAccount()) return;
     await groups.select(joined.first.id);
+    // The note names groups of this account only.
+    if (!sameAccount()) return;
   }
   final lines = [
     if (joined.isNotEmpty) _joinedNote(l10n, [for (final g in joined) g.name]),
