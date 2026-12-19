@@ -34,6 +34,8 @@ FalAccess resolveFalAccess(FalAccess? judged, FalAccess? remembered) =>
     judged ?? remembered ?? FalAccess.open;
 
 /// Whether two columns fit: [width] is what the poem has, [textScale] the
-/// user's text scale. At a large scale a hemistich needs the whole line.
+/// user's text scale. A phone held upright reads the hemistichs one under the
+/// other; side by side only on a landscape or tablet page. At a large scale a
+/// hemistich needs the whole line.
 bool falTwoColumns(double width, double textScale) =>
-    width >= 330 && textScale <= 1.15;
+    width >= 520 && textScale <= 1.15;

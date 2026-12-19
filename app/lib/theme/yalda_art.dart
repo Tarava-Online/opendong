@@ -204,7 +204,10 @@ class YaldaFruit extends StatelessWidget {
 
 /// The greeting on the home and login screens.
 class YaldaBanner extends StatelessWidget {
-  const YaldaBanner({super.key});
+  const YaldaBanner({this.onFal, super.key});
+
+  /// When set, the banner has a «take a fal» button that calls it.
+  final VoidCallback? onFal;
 
   @override
   Widget build(BuildContext context) {
@@ -237,6 +240,20 @@ class YaldaBanner extends StatelessWidget {
                         color: YaldaColors.onSkyMuted,
                       ),
                     ),
+                    if (onFal != null) ...[
+                      SizedBox(height: tokens.spaceSm),
+                      FilledButton.icon(
+                        key: const Key('yalda-fal'),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFFA0F0C8),
+                          foregroundColor: const Color(0xFF0E3B28),
+                          shape: const StadiumBorder(),
+                        ),
+                        onPressed: onFal,
+                        icon: const Icon(Icons.menu_book_outlined),
+                        label: Text(l10n.falYaldaButton),
+                      ),
+                    ],
                   ],
                 ),
               ),

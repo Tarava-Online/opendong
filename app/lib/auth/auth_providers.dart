@@ -245,6 +245,18 @@ class AuthController extends Notifier<AuthState> {
     }
   }
 
+  /// Confirms the age of the account, then reads the profile again.
+  Future<void> confirmAdult() async {
+    await _api.confirmAdult();
+    await refreshProfile();
+  }
+
+  /// Takes the age confirmation back, then reads the profile again.
+  Future<void> withdrawAdult() async {
+    await _api.withdrawAdult();
+    await refreshProfile();
+  }
+
   Future<void> updateProfile(Map<String, String?> changes) =>
       _applyProfile(() => _api.updateMe(changes));
 

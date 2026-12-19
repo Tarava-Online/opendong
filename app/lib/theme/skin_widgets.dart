@@ -11,13 +11,17 @@ import 'yalda_art.dart';
 
 /// The greeting on the home and login screens.
 class SkinBanner extends StatelessWidget {
-  const SkinBanner({super.key});
+  const SkinBanner({this.onFal, super.key});
+
+  /// The Yalda banner shows a «take a fal» button when this is set. A seasonal
+  /// skin from the server cannot be told to be Yalda, so it has none.
+  final VoidCallback? onFal;
 
   @override
   Widget build(BuildContext context) {
     final theme = AppSkinTheme.maybeOf(context);
     return switch (theme?.skin) {
-      AppSkin.yalda => const YaldaBanner(),
+      AppSkin.yalda => YaldaBanner(onFal: onFal),
       AppSkin.seasonal => _ServerBanner(theme!.remote!),
       _ => const SizedBox.shrink(),
     };

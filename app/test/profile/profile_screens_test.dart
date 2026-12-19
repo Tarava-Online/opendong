@@ -82,6 +82,9 @@ void main() {
       expect(find.text('پروفایل ذخیره شد'), findsOneWidget);
       expect(find.text('ویرایش پروفایل'), findsNothing);
       expect(find.text(_editTile), findsOneWidget);
+      // The list builds lazily and is a little longer (the age row): the
+      // header may be scrolled out of the built range.
+      await tester.scrollUntilVisible(find.text('Mina'), -200);
       expect(find.text('Mina'), findsOneWidget);
     });
 

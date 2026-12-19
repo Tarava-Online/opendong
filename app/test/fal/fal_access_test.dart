@@ -85,12 +85,14 @@ void main() {
 
   group('falTwoColumns', () {
     test('a wide page at normal text size has two columns', () {
-      expect(falTwoColumns(348, 1.0), isTrue);
-      expect(falTwoColumns(330, 1.0), isTrue);
+      expect(falTwoColumns(668, 1.0), isTrue);
+      expect(falTwoColumns(520, 1.0), isTrue);
     });
 
-    test('a narrow page is stacked', () {
+    test('an upright phone is stacked', () {
       expect(falTwoColumns(296, 1.0), isFalse);
+      expect(falTwoColumns(348, 1.0), isFalse);
+      expect(falTwoColumns(519, 1.0), isFalse);
     });
 
     test('a large text scale is stacked, however wide', () {
