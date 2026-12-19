@@ -49,15 +49,17 @@ Owner decision for the epic "Simpler sign-up, clearer groups, better games" (ser
   column under a reserved key that the store splits off on every read, so the engine still sees
   only its own options and no migration is needed. The room summary shows `options`, `name`,
   `invited` and the name of the host.
-- `GET /rooms` is a long poll like the room: an opaque `token` (a hash of id, `rev`, `status` and
-  active players of the open rooms), `after_token` and `wait`. A second Redis channel per group,
-  `od:games:group:<group id>`, is published from the same place as the room channel. The list has
-  its own limit in the hub (1 waiting request per user and group) so it never displaces a room
+- `GET /rooms` is a long poll like the room: an opaque `token` (a hash of the room
+  summaries as the caller sees them, not of `rev`), `after_token` and `wait`. A second Redis channel per group,
+  `od:games:group:<group id>`, is published from the same place as the room channel, only when a summary can change (open, delete,
+  status, active players, host, name, invitations, options), so a game action wakes no list. The list has
+  its own limit in the hub (1 waiting request per user and group, 4 per user) so it never displaces a room
   poll.
 - A game that can be joined while it runs starts by itself when its players reach the minimum
   (`chance` at once, `truth_dare` with the second player), in the transaction that added the player and
-  with the checks of `start`. `start` of a room that already plays is not an error. In such a game
-  the settings of a player can be changed by the phone of that player.
+  with the checks of `start`. `start` of a room that already plays is not an error. When those checks fail
+  the room stays a lobby. In a running game of this kind `band`, `nokhodi` and `driver` of a player can be
+  changed by the phone of that player (never by the host for others, never `team`).
 - `chance` has one rotating turn for all modes (`turn_id`); `roll` and `next` are for the owner of
   the turn or the phone of the host.
 

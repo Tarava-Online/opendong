@@ -125,10 +125,27 @@ def check_body_json(value: dict[str, Any]) -> None:
         raise ApiError(422, "invalid_action")
 
 
-def list_token(parts: Sequence[tuple[str, int, str, int]]) -> str:
-    """Opaque token of the open rooms: a hash of (room id, rev, status, active players), sorted."""
-    raw = json.dumps(sorted(parts), separators=(",", ":"))
+def list_token(summaries: Sequence[dict[str, Any]]) -> str:
+    """Opaque token of the open rooms: a hash of the summaries as the caller sees them, sorted by
+    id. A change that no summary shows (a roll, a rating, a band) leaves it alone."""
+    ordered = sorted(summaries, key=lambda x: str(x["id"]))
+    raw = json.dumps(ordered, separators=(",", ":"), sort_keys=True, default=str)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
+
+
+def list_facts(room: Room) -> tuple[Any, ...]:
+    """What of a room can change a summary of the list, whoever reads it. The one place that
+    decides whether the lists of a group are woken."""
+    return (
+        room.game,
+        room.level,
+        room.status,
+        room.host_id,
+        sum(1 for p in room.players if not p["left"]),
+        json.dumps(room.options, sort_keys=True, default=str),
+        room.meta.get("name"),
+        tuple(room.meta.get("invited", [])),
+    )
 
 
 def default_band(person: Person) -> str:
@@ -235,7 +252,7 @@ class Txn:
     engine: Engine
     ctx: Ctx
     mine: frozenset[uuid.UUID]
-    touched: list[tuple[uuid.UUID, int]]
+    touched: list[tuple[uuid.UUID, int, bool]]  # (room id, rev, a summary of the list changed)
     deleted: bool = False
 
 
@@ -440,25 +457,25 @@ class GameService:
         room: Room,
         loaded: Room,
         deleted: bool,
-        touched: list[tuple[uuid.UUID, int]],
+        touched: list[tuple[uuid.UUID, int, bool]],
     ) -> None:
         if deleted:
             await store.delete(s, room.id)
-            touched.append((room.id, loaded.rev + 1))
+            touched.append((room.id, loaded.rev + 1, True))
         elif room != loaded:
             if not store.state_fits(room.state):
                 # Ends the transaction with a rollback: the room keeps its old state.
                 raise ApiError(409, "wrong_phase")
             room.rev = loaded.rev + 1
             await store.update(s, room)
-            touched.append((room.id, room.rev))
+            touched.append((room.id, room.rev, list_facts(room) != list_facts(loaded)))
 
     async def _leave_elsewhere(
         self,
         s: AsyncSession,
         roster: Roster,
         keep: uuid.UUID | None,
-        touched: list[tuple[uuid.UUID, int]],
+        touched: list[tuple[uuid.UUID, int, bool]],
     ) -> None:
         """A phone is in one room of a group: its players leave every other open room. The caller
         holds the lock of the group, so two such requests cannot run together."""
@@ -471,12 +488,14 @@ class GameService:
             empty = self._depart(other, ids, roster)
             await self._save(s, other, loaded, empty, touched)
 
-    async def _publish(self, touched: list[tuple[uuid.UUID, int]], group_id: uuid.UUID) -> None:
-        """The room channels, then the channel of the group (the lists wait on it): every room
-        change, open and delete is in ``touched``."""
-        for room_id, rev in touched:
+    async def _publish(
+        self, touched: list[tuple[uuid.UUID, int, bool]], group_id: uuid.UUID
+    ) -> None:
+        """The room channels, then the channel of the group (the lists wait on it) only when a
+        summary of the list can have changed: open, delete, and what ``list_facts`` holds."""
+        for room_id, rev, _ in touched:
             await self.hub.publish(room_id, rev)
-        if touched:
+        if any(visible for _, _, visible in touched):
             await self.hub.publish_group(group_id)
 
     async def _change(
@@ -490,7 +509,7 @@ class GameService:
         """The one way to change a room. ``op`` works on a ``Txn`` and raises ``ApiError`` or
         ``GameError`` to refuse; the deadlines that were over are still written then. Returns the
         room for the caller, or None when the room is gone."""
-        touched: list[tuple[uuid.UUID, int]] = []
+        touched: list[tuple[uuid.UUID, int, bool]] = []
         failure: ApiError | GameError | None = None
         response: dict[str, Any] | None = None
         async with self._session(member) as s:
@@ -594,7 +613,6 @@ class GameService:
             rooms = await store.open_rooms(s, member.group_id)
             names = await self._names(s, roster)
         summaries = []
-        parts = []
         for room in rooms:
             here = with_guests(roster, room)
             mine = {str(i) for i in controlled(here)}
@@ -617,8 +635,7 @@ class GameService:
                     "invited": not joined and str(roster.me.id) in room.meta.get("invited", []),
                 }
             )
-            parts.append((str(room.id), room.rev, room.status, len(active)))
-        return {"rooms": summaries, "token": list_token(parts)}
+        return {"rooms": summaries, "token": list_token(summaries)}
 
     async def list_rooms(
         self, member: Membership, after_token: str | None = None, wait: int = 0
@@ -644,10 +661,12 @@ class GameService:
                     return None
                 if waiter is None:
                     await self.hub.pause(min(remaining, NO_WAITER_POLL_SECONDS))
+                    await self._limit_read(member)  # every re-read without a waiter is a read
                 elif self.hub.live:
                     await waiter.wait(remaining)
                 else:
                     await waiter.wait(min(remaining, NO_WAITER_POLL_SECONDS))
+                    await self._limit_read(member)
         finally:
             if waiter is not None:
                 self.hub.unregister(waiter)
@@ -726,7 +745,7 @@ class GameService:
             raise game_error(exc) from None
         name = self._room_name(body.name)
         await self.auth.limiter.hit("games:room:usr", str(member.user_id), *ROOMS_PER_USER)
-        touched: list[tuple[uuid.UUID, int]] = []
+        touched: list[tuple[uuid.UUID, int, bool]] = []
         try:
             async with self._session(member) as s:
                 roster = await locked_roster(s, member.group_id, member.user_id)
@@ -760,10 +779,10 @@ class GameService:
                 except GameError as exc:
                     raise game_error(exc) from None
                 await store.insert(s, room)
-                touched.append((room.id, room.rev))
+                touched.append((room.id, room.rev, True))
                 names = await self._names(s, roster)
-                # A lobby has no view to hide; a room that started at once holds no 18+ content
-                # (only the adult level has it, and it is not for a game that starts alone).
+                # A lobby has no view to hide. A room that started at once may be an adult
+                # truth_dare room, so the view is hidden for a caller who did not confirm.
                 hide = await self._hides(s, member, room)
                 response = self._present(room, engine, ctx, roster, names, hide=hide)
         except DBAPIError as exc:
@@ -944,7 +963,13 @@ class GameService:
         if room.status != "lobby" or not t.engine.late_join:
             return
         if sum(1 for p in room.players if not p["left"]) >= t.engine.min_players:
-            await self._begin(t)
+            try:
+                await self._begin(t)
+            except ApiError:
+                # The 18+ checks failed (a withdrawn confirmation, a player who left the group):
+                # the room stays a lobby; ``start`` by the host stays strict. ``_begin`` changes
+                # the room only after its checks.
+                return
 
     async def _begin(self, t: Txn) -> None:
         """Lobby to playing: the 18+ checks of every player, the minimum, the engine's start."""

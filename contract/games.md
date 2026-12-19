@@ -70,7 +70,10 @@ group gets 404 `not_found`. Every answer that has a room is a `Room` for the cal
 - Joining is possible in `lobby`, and in `playing` for `truth_dare` and `chance` only.
 - `PATCH` is for the host, and for the phone that controls the player. Only a dependent can get another
   band than `adult`, and only the phone of the guardian sets it: the host gets 403 `not_allowed`.
-  `band`, `nokhodi` and `driver` change only in `lobby`.
+  `team` changes only in `lobby`. `band`, `nokhodi` and `driver` change in `lobby`, and in a running room of a
+  `late_join` game (`chance`, `truth_dare`) only for a player of the caller's own phone (itself, its dependents,
+  its guests): the host cannot change the settings of other people's players, and a game that is started by
+  hand (`pantomime`, `esm_famil`) takes no change after the start.
 - A player who leaves during a game is skipped. Below `min_players` the game finishes.
 - One group has at most 5 open rooms. A phone is in at most one room of a group; joining another one
   leaves the first.
@@ -128,19 +131,20 @@ Amendment of 2026-12-19:
 - `RoomSummary.options` is the `options` of the room (for `chance` it has `mode`), `host_name` the display name
   of the host as of now, and `invited` is true when the caller is in the invited ids and has no active player in
   the room.
-- `token` of the list is opaque: a hash of the sorted (room id, `rev`, `status`, number of active players) of the
-  open rooms. With `after_token` equal to the current token the request waits up to `wait` seconds for a change and
-  answers 204 when nothing changed. A change, an open and a delete of a room in the group wake it (Redis channel
-  `od:games:group:<group id>`; the payload is not used and the request reads again). Without a subscriber, or
+- `token` of the list is opaque: a hash of the room summaries exactly as this caller sees them, sorted by room
+  id (not of `rev`; a roll, a rating or a band in a running room does not change it). With `after_token` equal to the current token the request waits up to `wait` seconds for a change and
+  answers 204 when nothing changed. An open, a delete and a change of what a summary shows (status, number of active
+  players, host, name, invitations, options) wake it (Redis channel `od:games:group:<group id>`; the payload is
+  not used and the request reads again); a game action does not. Without a subscriber, or
   without a free place, the server reads the list again every 2 seconds. At most 1 waiting list request per user
-  and group (the older one is answered 204); it is separate from the 2 waiting room requests per user and never
+  and group and 4 per user over all groups (the older one is answered 204); it is separate from the 2 waiting room requests per user and never
   displaces one.
 - **Start by itself.** A game that can be joined while it runs (`late_join`: `truth_dare`, `chance`) goes from
   `lobby` to `playing` as soon as its active players reach `min_players`, in the same transaction as the
-  `POST /rooms`, `join` or `guests` that added the last one, with the checks of `start` (so an `adult` room still
-  refuses a player who has not confirmed, and the room stays as it was; a second player who joins when the host
-  has lost the 18+ confirmation is refused at `join` with `adult_confirmation_required`, because the auto start
-  runs the same checks as `start`). `chance` plays at once after opening,
+  `POST /rooms`, `join` or `guests` that added the last one, with the checks of `start` (so an `adult` room does not
+  start while a player has no 18+ confirmation, or is no longer in the group: the room simply stays a `lobby`,
+  also after `again`, and a confirmed member who joins is never refused because of somebody else; only `start` by
+  the host answers `adult_confirmation_required`). `chance` plays at once after opening,
   `truth_dare` when the second player joins. `pantomime` and `esm_famil` start only with `start`. `again` still
   returns the room to `lobby`.
 - In a game that runs and has `late_join`, `PATCH` of `band`, `nokhodi` and `driver` is allowed for the player of

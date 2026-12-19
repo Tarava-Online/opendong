@@ -221,7 +221,8 @@ async def test_opening_a_room(w: World) -> None:
     listed = (await w.alice.get(f"{w.base()}/rooms")).json()
     assert listed["rooms"] == [summary] and isinstance(listed["token"], str)
     seen = (await w.bob.get(f"{w.base()}/rooms")).json()
-    assert seen["rooms"] == [summary | {"joined": False}] and seen["token"] == listed["token"]
+    # The token hashes the summaries as the caller sees them: `joined` differs, so it does too.
+    assert seen["rooms"] == [summary | {"joined": False}] and seen["token"] != listed["token"]
 
 
 _OPEN = {"game": "fake", "level": "family"}

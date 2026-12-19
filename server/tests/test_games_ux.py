@@ -13,7 +13,16 @@ from app.games.packs import PACKS
 from app.games.poll import RoomHub
 from app.games.registry import ENGINES
 from tests.conftest import AuthApi, DbEnv, wipe
-from tests.games_helpers import World, act, confirm_adult, get_room, join, make_world, start
+from tests.games_helpers import (
+    World,
+    act,
+    confirm_adult,
+    get_room,
+    join,
+    make_world,
+    start,
+    withdraw_adult,
+)
 from tests.groups_helpers import User, error
 
 INVALID = (422, "invalid_action")
@@ -447,3 +456,143 @@ async def test_the_key_of_the_room_meta_is_not_an_option(w: World) -> None:
         r = await new_room(w, w.alice, game, options={"_room": {"name": "x", "invited": []}})
         assert error(r) == INVALID, game
     assert (await listed(w, w.alice)).json()["rooms"] == []
+
+
+# ---------------------------------------------------------------- review fixes, round 2
+async def test_a_game_action_does_not_wake_the_list_but_a_status_or_player_change_does(
+    w: World,
+) -> None:
+    room = (await new_room(w, w.alice, "chance", options={"mode": "dice"})).json()
+    token = (await listed(w, w.bob)).json()["token"]
+    task = asyncio.create_task(listed(w, w.bob, f"?after_token={token}&wait=2"))
+    await asyncio.sleep(0.3)
+    assert (await act(w, w.alice, room, w.a, "roll")).status_code == 200
+    assert (await act(w, w.alice, room, w.a, "next")).status_code == 200
+    assert (await asyncio.wait_for(task, 4.0)).status_code == 204  # the whole wait, no wake
+    assert (await listed(w, w.bob, f"?after_token={token}")).status_code == 204
+    # a player joins: woken, and the token is new
+    task = asyncio.create_task(listed(w, w.bob, f"?after_token={token}&wait=10"))
+    await asyncio.sleep(0.3)
+    await join(w, w.carol, room)
+    r = await asyncio.wait_for(task, 2.0)
+    assert r.status_code == 200 and r.json()["rooms"][0]["player_count"] == 2
+    token = r.json()["token"]
+    # the game finishes: woken
+    task = asyncio.create_task(listed(w, w.bob, f"?after_token={token}&wait=10"))
+    await asyncio.sleep(0.3)
+    await act(w, w.alice, room, w.a, "finish")
+    r = await asyncio.wait_for(task, 2.0)
+    assert r.status_code == 200 and r.json()["rooms"] == []  # a finished room is not open
+
+
+async def test_an_adult_room_goes_back_to_the_lobby_after_again_when_a_confirmation_ended(
+    w: World,
+) -> None:
+    svc = w.api.app.state.games
+    svc.adult = lambda game: True
+    svc.items = lambda game, level: PACKS.items(game, "friends")
+    ENGINES["truth_dare"].levels = ("family", "friends", "ruthless", "adult")
+    try:
+        for user in (w.alice, w.carol, w.bob):
+            await confirm_adult(user)
+        room = (await new_room(w, w.alice, "truth_dare", level="adult")).json()
+        assert (await join(w, w.carol, room)).json()["status"] == "playing"
+        await w.api.sql(
+            "UPDATE game_rooms SET status = 'finished' WHERE id = CAST(:i AS uuid)", i=room["id"]
+        )
+        await withdraw_adult(w.carol)
+        again = await w.alice.post(f"{w.base()}/rooms/{room['id']}/again", {})
+        assert again.status_code == 200, again.text
+        assert again.json()["status"] == "lobby"
+        # a confirmed member joins this lobby: not refused because of carol, the room waits
+        joined = await join(w, w.bob, room)
+        assert joined.json()["status"] == "lobby"
+        # `start` of the host stays strict
+        refused = await start(w, w.alice, room, expect=403)
+        assert error(refused) == (403, "adult_confirmation_required")
+    finally:
+        ENGINES["truth_dare"].levels = ("family", "friends", "ruthless")
+        svc.adult = lambda game: False
+
+
+async def test_a_member_who_left_the_group_cannot_be_invited(w: World) -> None:
+    _, eve_id = await w.member("eve")
+    assert (await new_room(w, w.alice, invite_person_ids=[eve_id])).status_code == 201
+    assert (await w.alice.remove(w.group, eve_id)).status_code == 204
+    r = await new_room(w, w.alice, invite_person_ids=[w.b, eve_id])
+    assert error(r) == INVALID
+
+
+async def test_settings_in_a_running_room_keep_their_owner_and_their_band_rules(
+    w: World,
+) -> None:
+    room = (await new_room(w, w.alice, "chance", options={"mode": "dice"})).json()
+    await join(w, w.bob, room)
+    await join(w, w.alice, room, w.kid)
+    path = f"{w.base()}/rooms/{room['id']}/players"
+    # a member is an adult: below adult is refused, also in a game that runs
+    r = await w.bob.patch(f"{path}/{w.b}", {"band": "child"})
+    assert error(r) == INVALID
+    # the band of a dependent belongs to the phone of its guardian, not to another member
+    r = await w.bob.patch(f"{path}/{w.kid}", {"band": "teen"})
+    assert error(r) == NOT_ALLOWED
+    # the guardian can
+    assert (await w.alice.patch(f"{path}/{w.kid}", {"band": "teen"})).status_code == 200
+
+
+async def test_a_phone_cannot_act_for_the_guest_of_another_phone(w: World) -> None:
+    room = (await new_room(w, w.alice, "chance", options={"mode": "dice"})).json()
+    await join(w, w.bob, room)
+    r = await w.alice.post(f"{w.base()}/rooms/{room['id']}/guests", {"name": "Guest"})
+    guest = next(p["id"] for p in r.json()["players"] if p["guest"])
+    # the turn is alice's; bob is neither the guest's phone nor the owner of the turn
+    assert error(await act(w, w.bob, room, guest, "roll")) == NOT_ALLOWED
+    assert error(await act(w, w.bob, room, w.a, "roll")) == NOT_ALLOWED
+
+
+async def test_list_waiters_are_capped_per_user_over_all_groups_and_spare_room_waiters(
+    w: World,
+) -> None:
+    hub = RoomHub(w.api.redis)
+    await hub.start()
+    try:
+        user = uuid.uuid4()
+        room_waiter = hub.register(uuid.uuid4(), user)
+        assert room_waiter is not None
+        lists = [hub.register_list(uuid.uuid4(), user) for _ in range(6)]
+        assert [x.displaced for x in lists if x] == [True, True, False, False, False, False]
+        assert len(hub._lists) == 4 and not room_waiter.displaced
+        assert hub._count == 5
+        other = hub.register_list(uuid.uuid4(), uuid.uuid4())  # another user is not touched
+        assert other is not None and not any(x.displaced for x in lists[2:] if x)
+    finally:
+        await hub.stop()
+
+
+async def test_every_reread_of_a_list_without_a_waiter_is_a_charged_read(w: World) -> None:
+    svc = w.api.app.state.games
+    await new_room(w, w.alice, "truth_dare")
+    token = (await listed(w, w.bob)).json()["token"]
+    charged: list[int] = []
+    reads: list[int] = []
+    limit, rooms = svc._limit_read, svc._rooms
+
+    async def counted_limit(member):  # noqa: ANN001, ANN202
+        charged.append(1)
+        await limit(member)
+
+    async def counted_rooms(member):  # noqa: ANN001, ANN202
+        reads.append(1)
+        return await rooms(member)
+
+    svc._limit_read, svc._rooms = counted_limit, counted_rooms
+    old, svc.hub = svc.hub, RoomHub(w.api.redis, total=0)  # no place to wait
+    await svc.hub.start()
+    try:
+        r = await listed(w, w.bob, f"?after_token={token}&wait=3")
+        assert r.status_code == 204
+        assert len(reads) >= 2 and len(charged) == len(reads)
+    finally:
+        await svc.hub.stop()
+        svc.hub = old
+        svc._limit_read, svc._rooms = limit, rooms

@@ -6,11 +6,11 @@ does not use it): a woken request reads again, with its own access check. The hu
 database session: a waiting request has none open.
 
 Limits: at most 2 waiting room requests per user (the older one is answered at once), at most 1
-waiting list request per (user, group) (the older one is answered at once; the two kinds never
-displace each other), and 2000 per process. A request over that limit, and every request while the
-subscriber has no Redis (the hub is not ``live``), gets no waiter: the service reads again from
-time to time and sleeps with ``pause`` in between. A process that is ending answers every poll at
-once. Neither the room ids nor the revisions are logged.
+waiting list request per (user, group) and 4 per user over all groups (the older one is answered
+at once; the two kinds never displace each other), and 2000 per process. A request over that
+limit, and every request while the subscriber has no Redis (the hub is not ``live``), gets no
+waiter: the service reads again from time to time and sleeps with ``pause`` in between. A process
+that is ending answers every poll at once. Neither the room ids nor the revisions are logged.
 """
 
 import asyncio
@@ -31,6 +31,8 @@ GROUP_PREFIX = "od:games:group:"
 GROUP_PATTERN = GROUP_PREFIX + "*"
 MAX_WAITING_PER_USER = 2
 MAX_WAITING = 2000
+# Waiting list requests of one user over all groups; the oldest is answered at once.
+MAX_LIST_WAITERS_PER_USER = 4
 # Every call to Redis ends after this long, so a poll never hangs on a dead connection.
 REDIS_TIMEOUT_SECONDS = 2.0
 RETRY_SECONDS = 1.0
@@ -156,6 +158,11 @@ class RoomHub:
             self._remove_list(old)
             old.displaced = True
             old.event.set()
+        mine = [w for (u, _), w in self._lists.items() if u == user_id]  # oldest first
+        for older in mine[: max(0, len(mine) + 1 - MAX_LIST_WAITERS_PER_USER)]:
+            self._remove_list(older)
+            older.displaced = True
+            older.event.set()
         waiter = ListWaiter(group_id, user_id)
         self._lists[(user_id, group_id)] = waiter
         self._by_group[group_id].add(waiter)
