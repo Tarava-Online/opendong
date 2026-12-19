@@ -396,3 +396,54 @@ async def test_a_member_of_another_group_gets_404_for_everything_new(w: World) -
     mine = (await listed(w, w.dave, group=w.other)).json()
     assert mine["rooms"] == [] and mine["token"] != token
     assert (await listed(w, w.dave, f"?after_token={token}", group=w.other)).status_code == 200
+
+
+# ---------------------------------------------------------------- review fixes
+async def test_again_starts_a_game_that_is_joined_late_when_it_has_enough_players(
+    w: World,
+) -> None:
+    chance = (await new_room(w, w.alice, "chance", options={"mode": "wheel"})).json()
+    assert (await act(w, w.alice, chance, w.a, "finish")).json()["status"] == "finished"
+    again = await w.alice.post(f"{w.base()}/rooms/{chance['id']}/again", {})
+    assert again.status_code == 200 and again.json()["status"] == "playing"
+    assert again.json()["view"]["phase"] == "ready"
+    td = (await new_room(w, w.bob, "truth_dare")).json()
+    assert (await join(w, w.carol, td)).json()["status"] == "playing"
+    # The cards of a game take long to play out: the test ends the game in the table.
+    await w.api.sql(
+        "UPDATE game_rooms SET status = 'finished' WHERE id = CAST(:i AS uuid)", i=td["id"]
+    )
+    assert (await get_room(w, w.bob, td)).json()["status"] == "finished"
+    again = await w.bob.post(f"{w.base()}/rooms/{td['id']}/again", {})
+    assert again.status_code == 200 and again.json()["status"] == "playing"
+
+
+async def test_the_effective_host_plays_a_child_turn_and_a_member_does_not(w: World) -> None:
+    room = (await new_room(w, w.alice, "chance", options={"mode": "dice"})).json()
+    await join(w, w.bob, room)
+    await join(w, w.carol, room)
+    await join(w, w.alice, room, w.kid)  # a child, alice's dependent: the last player
+    # The opener leaves with her own player; bob, who joined first, is the host now.
+    left = await w.alice.post(f"{w.base()}/rooms/{room['id']}/leave", {"player_ids": [w.a]})
+    assert left.status_code == 204
+    seen = (await get_room(w, w.bob, room)).json()
+    assert (seen["host_id"], seen["is_host"]) == (w.b, True)
+    summary = (await listed(w, w.carol)).json()["rooms"][0]
+    assert summary["host_id"] == w.b and summary["host_name"] == "bob"
+    for user, pid in ((w.bob, w.b), (w.carol, w.c)):  # the turns of bob and carol
+        assert (await act(w, user, room, pid, "roll")).status_code == 200
+        assert (await act(w, user, room, pid, "next")).status_code == 200
+    view = (await get_room(w, w.bob, room)).json()["view"]
+    assert view["turn_id"] == w.kid  # a child: only the host's phone can play this turn
+    assert error(await act(w, w.carol, room, w.c, "roll")) == NOT_ALLOWED
+    rolled = await act(w, w.bob, room, w.b, "roll")
+    assert rolled.status_code == 200 and rolled.json()["view"]["phase"] == "shown"
+    assert error(await act(w, w.carol, room, w.c, "next")) == NOT_ALLOWED
+    assert (await act(w, w.bob, room, w.b, "next")).status_code == 200
+
+
+async def test_the_key_of_the_room_meta_is_not_an_option(w: World) -> None:
+    for game in ("chance", "truth_dare"):
+        r = await new_room(w, w.alice, game, options={"_room": {"name": "x", "invited": []}})
+        assert error(r) == INVALID, game
+    assert (await listed(w, w.alice)).json()["rooms"] == []

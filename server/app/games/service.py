@@ -718,6 +718,8 @@ class GameService:
         if body.level not in LEVELS or body.level not in engine.levels:
             raise ApiError(422, "invalid_action")
         check_body_json(body.options)
+        if store.META_KEY in body.options:  # the key where a room keeps its name and invitations
+            raise ApiError(422, "invalid_action")
         try:
             options = engine.options(body.options)
         except GameError as exc:
@@ -1075,6 +1077,8 @@ class GameService:
         room.status = "lobby"
         room.state = {}
         room.recent = []
+        # A game that is joined while it runs plays again at once when it has enough players.
+        await self._maybe_autostart(t)
         # Last, so that a refusal above leaves the other rooms alone.
         await self._leave_elsewhere(t.s, t.roster, room.id, t.touched)
 
@@ -1105,6 +1109,6 @@ class GameService:
             return
         if room.status != "playing":
             raise ApiError(409, "wrong_phase")
-        ctx = replace(t.ctx, host=room.host_id == t.roster.me.id)
+        ctx = replace(t.ctx, host=effective_host(room, t.roster) == t.roster.me.id)
         room.state = t.engine.apply(room.state, entry["id"], body.type, body.data, ctx)
         room.recent = [*room.recent, action_id][-RECENT_ACTIONS:]

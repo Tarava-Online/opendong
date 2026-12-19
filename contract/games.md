@@ -138,7 +138,9 @@ Amendment of 2026-12-19:
 - **Start by itself.** A game that can be joined while it runs (`late_join`: `truth_dare`, `chance`) goes from
   `lobby` to `playing` as soon as its active players reach `min_players`, in the same transaction as the
   `POST /rooms`, `join` or `guests` that added the last one, with the checks of `start` (so an `adult` room still
-  refuses a player who has not confirmed, and the room stays as it was). `chance` plays at once after opening,
+  refuses a player who has not confirmed, and the room stays as it was; a second player who joins when the host
+  has lost the 18+ confirmation is refused at `join` with `adult_confirmation_required`, because the auto start
+  runs the same checks as `start`). `chance` plays at once after opening,
   `truth_dare` when the second player joins. `pantomime` and `esm_famil` start only with `start`. `again` still
   returns the room to `lobby`.
 - In a game that runs and has `late_join`, `PATCH` of `band`, `nokhodi` and `driver` is allowed for the player of
