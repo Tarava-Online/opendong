@@ -372,6 +372,16 @@ async def test_roll_and_next_are_for_the_turn_owner_or_the_host(w: World, mode: 
     assert phone  # all three phones took part
 
 
+async def test_a_member_cannot_roll_in_a_running_room_while_another_has_the_turn(
+    w: World,
+) -> None:
+    room = (await new_room(w, w.alice, "chance", options={"mode": "dice"})).json()
+    await join(w, w.bob, room)
+    view = (await get_room(w, w.bob, room)).json()["view"]
+    assert view["turn_id"] == w.a  # alice, the host, has the turn
+    assert error(await act(w, w.bob, room, w.b, "roll")) == NOT_ALLOWED
+
+
 async def test_dice_keeps_next_id_and_the_other_modes_have_none(w: World) -> None:
     dice = (await new_room(w, w.alice, "chance", options={"mode": "dice"})).json()
     await join(w, w.bob, dice)
@@ -464,10 +474,20 @@ async def test_a_game_action_does_not_wake_the_list_but_a_status_or_player_chang
 ) -> None:
     room = (await new_room(w, w.alice, "chance", options={"mode": "dice"})).json()
     token = (await listed(w, w.bob)).json()["token"]
+    hub = w.api.app.state.games.hub
+    wakes: list[object] = []
+    real_publish_group = hub.publish_group
+
+    async def spy(group_id: object) -> None:
+        wakes.append(group_id)
+        await real_publish_group(group_id)
+
+    hub.publish_group = spy
     task = asyncio.create_task(listed(w, w.bob, f"?after_token={token}&wait=2"))
     await asyncio.sleep(0.3)
     assert (await act(w, w.alice, room, w.a, "roll")).status_code == 200
     assert (await act(w, w.alice, room, w.a, "next")).status_code == 200
+    assert wakes == []  # an action never publishes the group channel
     assert (await asyncio.wait_for(task, 4.0)).status_code == 204  # the whole wait, no wake
     assert (await listed(w, w.bob, f"?after_token={token}")).status_code == 204
     # a player joins: woken, and the token is new
@@ -475,6 +495,8 @@ async def test_a_game_action_does_not_wake_the_list_but_a_status_or_player_chang
     await asyncio.sleep(0.3)
     await join(w, w.carol, room)
     r = await asyncio.wait_for(task, 2.0)
+    assert len(wakes) == 1  # the join publishes once
+    del hub.publish_group  # back to the class method
     assert r.status_code == 200 and r.json()["rooms"][0]["player_count"] == 2
     token = r.json()["token"]
     # the game finishes: woken

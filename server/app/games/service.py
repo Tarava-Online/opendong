@@ -133,6 +133,9 @@ def list_token(summaries: Sequence[dict[str, Any]]) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
 
 
+ADULT_REFUSALS = frozenset({"adult_confirmation_required", "level_not_allowed"})
+
+
 def list_facts(room: Room) -> tuple[Any, ...]:
     """What of a room can change a summary of the list, whoever reads it. The one place that
     decides whether the lists of a group are woken."""
@@ -141,7 +144,7 @@ def list_facts(room: Room) -> tuple[Any, ...]:
         room.level,
         room.status,
         room.host_id,
-        sum(1 for p in room.players if not p["left"]),
+        tuple(sorted(p["id"] for p in room.players if not p["left"])),
         json.dumps(room.options, sort_keys=True, default=str),
         room.meta.get("name"),
         tuple(room.meta.get("invited", [])),
@@ -965,7 +968,9 @@ class GameService:
         if sum(1 for p in room.players if not p["left"]) >= t.engine.min_players:
             try:
                 await self._begin(t)
-            except ApiError:
+            except ApiError as exc:
+                if exc.code not in ADULT_REFUSALS:
+                    raise
                 # The 18+ checks failed (a withdrawn confirmation, a player who left the group):
                 # the room stays a lobby; ``start`` by the host stays strict. ``_begin`` changes
                 # the room only after its checks.
