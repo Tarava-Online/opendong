@@ -43,6 +43,13 @@ class _LobbyViewState extends ConsumerState<LobbyView> {
   /// and no dependents.
   bool get _adultRoom => _room.level == Levels.adult;
 
+  /// The server starts these rooms by itself; only pantomime and esm famil
+  /// wait for the host.
+  bool get _startsItself =>
+      _room.game == GameIds.chance || _room.game == GameIds.truthDare;
+
+  int get _activePlayers => _room.players.where((p) => !p.left).length;
+
   void _report(GamesException? error) {
     if (error == null || !mounted) return;
     final l10n = AppLocalizations.of(context);
@@ -168,10 +175,21 @@ class _LobbyViewState extends ConsumerState<LobbyView> {
             label: Text(l10n.gamesGuestAdd),
           ),
         SizedBox(height: tokens.spaceLg),
-        if (_room.isHost)
+        if (_startsItself)
+          Text(
+            _room.game == GameIds.truthDare && _activePlayers < 2
+                ? l10n.uxGamesWaitSecond
+                : l10n.uxGamesStartsItself,
+            key: const Key('lobby-auto'),
+            textAlign: TextAlign.center,
+            style: AppTypography.bodyMd.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          )
+        else if (_room.isHost)
           BigButton(
             key: const Key('lobby-start'),
-            label: l10n.gamesStart,
+            label: l10n.uxGamesStartAll,
             onPressed: busy
                 ? null
                 : () => _withAgeCheck(widget.controller.startGame),

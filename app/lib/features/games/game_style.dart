@@ -271,6 +271,16 @@ String? roomMode(Room room) {
   return GameTiles.modeOf(room.options);
 }
 
+/// The title of a room in the list: the name the host gave it, else the name
+/// of the game (of the mode, for a chance room) and the host.
+String roomSummaryTitle(AppLocalizations l10n, RoomSummary room) {
+  if (!room.known) return l10n.gamesNameUnknown;
+  final name = room.name;
+  if (name != null && name.isNotEmpty) return name;
+  final game = GameTiles.titleOf(l10n, room.game, room.options, room.mode);
+  return room.hostName.isEmpty ? game : '$game • ${room.hostName}';
+}
+
 /// The name of the game of [room], as users see it.
 String roomTitle(AppLocalizations l10n, Room room) =>
     GameTiles.titleOf(l10n, room.game, room.options, roomMode(room));

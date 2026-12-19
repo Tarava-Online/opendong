@@ -81,6 +81,34 @@ class ChanceScreen extends StatelessWidget {
 
   RoomPlayer? get _adult => firstMine(room, (p) => p.isAdult);
 
+  /// The player of this phone that rolls or goes on now: the one whose turn
+  /// it is, or the host's own for the host. A server that names no turn
+  /// leaves it to every phone, as before.
+  RoomPlayer? _actor(ChanceView view) {
+    final turn = view.turnId;
+    if (turn == null) return _adult;
+    final owner = room.player(turn);
+    if (owner != null && !owner.left && room.controls(turn)) return owner;
+    return room.isHost ? _adult : null;
+  }
+
+  /// «Whose turn» for a phone that may not roll or go on.
+  Widget _turnNote(BuildContext context, ChanceView view) {
+    final l10n = AppLocalizations.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final owner = room.player(view.turnId);
+    if (owner == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Text(
+        l10n.uxGamesTurnOf(owner.name),
+        key: const Key('ch-turn'),
+        textAlign: TextAlign.center,
+        style: AppTypography.titleMd.copyWith(color: scheme.onSurfaceVariant),
+      ),
+    );
+  }
+
   /// The table while the dice run through their faces.
   Widget _diceSpin(String rolling, int i, String candidate) => DiceTable(
     faces: (i % 6 + 1, (i + 2) % 6 + 1),
@@ -97,7 +125,7 @@ class ChanceScreen extends StatelessWidget {
     final l10n = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     final tone = GamePalette.at(context, GameIds.chance);
-    final roller = _adult;
+    final roller = _actor(view);
     final dice = view.mode == ChanceView.dice;
     final next = room.player(view.nextId);
     final faces = view.faceWeights ?? const <int>[];
@@ -154,6 +182,7 @@ class ChanceScreen extends StatelessWidget {
               ),
             ],
           ),
+        if (roller == null) _turnNote(context, view),
       ],
     );
   }
@@ -162,7 +191,7 @@ class ChanceScreen extends StatelessWidget {
     final l10n = AppLocalizations.of(context);
     final picked = room.player(view.pickedId);
     final name = picked?.name ?? '';
-    final next = _adult;
+    final next = _actor(view);
 
     Widget headline(String text) => Text(
       text,
@@ -221,7 +250,9 @@ class ChanceScreen extends StatelessWidget {
             key: const Key('ch-next'),
             label: l10n.gamesChNext,
             onPressed: () => sendAction(context, controller, next.id, 'next'),
-          ),
+          )
+        else
+          _turnNote(context, view),
         if (view.mode == ChanceView.chore && room.controls(view.pickedId))
           BigButton(
             key: const Key('ch-swap'),
@@ -307,7 +338,9 @@ class ChanceScreen extends StatelessWidget {
                   sendAction(context, controller, next.id, 'next'),
               child: Text(l10n.gamesChDiceNext),
             ),
-          ),
+          )
+        else
+          _turnNote(context, view),
       ],
     );
   }

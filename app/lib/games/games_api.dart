@@ -66,11 +66,32 @@ class GamesException implements Exception {
   String toString() => 'GamesException($code, status: $statusCode)';
 }
 
+/// The answer of `GET /rooms`: the rooms and, from a server that holds the
+/// request, the token of this state of the list.
+class RoomsAnswer {
+  const RoomsAnswer(this.rooms, this.token);
+
+  final List<RoomSummary> rooms;
+
+  /// Null from an older server: the app then refreshes by a timer.
+  final String? token;
+}
+
 /// What the games screens need from the server. The tests use a fake one.
 abstract class GamesRepository {
   Future<GamesHome> home(String groupId);
 
   Future<List<RoomSummary>> rooms(String groupId);
+
+  /// The list of open rooms as a long poll: with [afterToken] the server holds
+  /// the request for up to [wait] seconds (0 to 20) and answers null (204)
+  /// when the list is unchanged. Without it, it answers at once.
+  Future<RoomsAnswer?> roomsPoll(
+    String groupId, {
+    String? afterToken,
+    int wait = 0,
+    CancelToken? cancel,
+  });
 
   /// A poem of the adult fal. Throws [GamesException] `level_not_allowed`
   /// (403) or `fal_unavailable` (404). Never cached.
@@ -81,6 +102,8 @@ abstract class GamesRepository {
     required String game,
     required String level,
     required Map<String, Object?> options,
+    String? name,
+    List<String>? invitePersonIds,
   });
 
   /// The room, or null when [afterRev] is still the revision after the wait.
@@ -150,13 +173,42 @@ class GamesApi implements GamesRepository {
   @override
   Future<List<RoomSummary>> rooms(String groupId) => _guard(() async {
     final response = await _dio.get<Object?>('${_base(groupId)}/rooms');
-    final list = _object(response.data)['rooms'];
+    return _summaries(_object(response.data));
+  });
+
+  @override
+  Future<RoomsAnswer?> roomsPoll(
+    String groupId, {
+    String? afterToken,
+    int wait = 0,
+    CancelToken? cancel,
+  }) => _guard(() async {
+    final response = await _dio.get<Object?>(
+      '${_base(groupId)}/rooms',
+      queryParameters: {
+        'after_token': ?afterToken,
+        if (afterToken != null) 'wait': wait,
+      },
+      cancelToken: cancel,
+      // The server holds the request for up to `wait` seconds.
+      options: Options(receiveTimeout: Duration(seconds: wait + 15)),
+    );
+    if (response.statusCode == 204 || response.data == null) return null;
+    final data = response.data;
+    if (data is String && data.isEmpty) return null;
+    final body = _object(data);
+    final token = body['token'];
+    return RoomsAnswer(_summaries(body), token is String ? token : null);
+  });
+
+  List<RoomSummary> _summaries(Map<String, Object?> body) {
+    final list = body['rooms'];
     return [
       if (list is List)
         for (final item in list)
           if (item is Map) RoomSummary.fromJson(Map<String, Object?>.from(item)),
     ];
-  });
+  }
 
   @override
   Future<IrajPoem> irajFal(String groupId) => _guard(() async {
@@ -172,10 +224,19 @@ class GamesApi implements GamesRepository {
     required String game,
     required String level,
     required Map<String, Object?> options,
+    String? name,
+    List<String>? invitePersonIds,
   }) => _room$(
     () => _dio.post<Object?>(
       '${_base(groupId)}/rooms',
-      data: {'game': game, 'level': level, 'options': options},
+      data: {
+        'game': game,
+        'level': level,
+        'options': options,
+        if (name != null && name.trim().isNotEmpty) 'name': name.trim(),
+        if (invitePersonIds != null && invitePersonIds.isNotEmpty)
+          'invite_person_ids': invitePersonIds,
+      },
     ),
   );
 

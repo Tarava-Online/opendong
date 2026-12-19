@@ -16,6 +16,7 @@ import 'esm_famil_screen.dart';
 import 'game_style.dart';
 import 'game_widgets.dart';
 import 'games_text.dart';
+import 'join_bar.dart';
 import 'lobby_screen.dart';
 import 'pantomime_screen.dart';
 import 'truth_dare_screen.dart';
@@ -35,6 +36,10 @@ class _RoomScreenState extends ConsumerState<RoomScreen>
     with WidgetsBindingObserver {
   late final String _groupId;
   late final RoomController _controller;
+
+  /// The server took this phone into a game that has no late join: it plays
+  /// from the next round.
+  bool _joinedForNextRound = false;
 
   @override
   void initState() {
@@ -165,6 +170,8 @@ class _RoomScreenState extends ConsumerState<RoomScreen>
         onBack: _back,
       );
     }
+    // The note belongs to the game that runs now.
+    if (room.status != RoomStatus.playing) _joinedForNextRound = false;
     switch (room.status) {
       case RoomStatus.lobby:
         return LobbyView(
@@ -177,6 +184,20 @@ class _RoomScreenState extends ConsumerState<RoomScreen>
       case RoomStatus.playing:
         if (room.view?.phase == 'finished') {
           return EndView(room: room, controller: _controller, onBack: _back);
+        }
+        if (showJoinBar(room, accepted: _joinedForNextRound)) {
+          return Column(
+            children: [
+              JoinBar(
+                room: room,
+                controller: _controller,
+                groupId: _groupId,
+                accepted: _joinedForNextRound,
+                onAccepted: () => setState(() => _joinedForNextRound = true),
+              ),
+              Expanded(child: _game(room)),
+            ],
+          );
         }
         return _game(room);
       default:

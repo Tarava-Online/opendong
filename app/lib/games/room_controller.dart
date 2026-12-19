@@ -286,7 +286,8 @@ class RoomController extends ChangeNotifier {
     }
   }
 
-  Future<GamesException?> join(List<String> playerIds) =>
+  /// Joins with [playerIds]; null lets the server take the caller alone.
+  Future<GamesException?> join(List<String>? playerIds) =>
       run(() => _repo.join(groupId, roomId, playerIds: playerIds));
 
   Future<GamesException?> addGuest(String name, String band) => run(
