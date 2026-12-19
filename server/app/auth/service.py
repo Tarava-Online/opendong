@@ -128,6 +128,7 @@ def _me(row: Any, avatar_url: str | None) -> dict[str, Any]:
         "payment_card": row["payment_card"],
         "iban": row["iban"],
         "created_at": row["created_at"],
+        "adult_confirmed": row["adult_confirmed"],
     }
 
 
@@ -145,7 +146,8 @@ def clean_email(raw: str) -> str:
 
 _SELECT_ME = text(
     "SELECT id, phone_e164, display_name, email, pending_email, avatar_key, payment_card, iban, "
-    "created_at FROM users WHERE id = :id AND deleted_at IS NULL"
+    "created_at, adult_confirmed_at IS NOT NULL AS adult_confirmed "
+    "FROM users WHERE id = :id AND deleted_at IS NULL"
 )
 
 

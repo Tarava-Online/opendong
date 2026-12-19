@@ -5,6 +5,7 @@ import logging
 from collections import Counter
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import httpx
 from argon2 import PasswordHasher
@@ -36,6 +37,11 @@ from app.events.lifecycle import Clock, system_clock
 from app.events.service import EventService
 from app.expenses import routes as expense_routes
 from app.expenses.service import ExpenseService
+from app.games import routes as game_routes
+from app.games.packs import PACKS
+from app.games.poll import RoomHub
+from app.games.registry import ENGINES
+from app.games.service import GameService
 from app.groups import routes as group_routes
 from app.groups.codes import build_invite_codes
 from app.groups.service import GroupService
@@ -94,6 +100,7 @@ def create_app(
         sending = None
         gateway = None
         billing = None
+        games_hub = None
         try:
             check_billing(settings, await read_enforced(sessionmaker))
             app.state.auth, created_redis = build_auth(
@@ -158,8 +165,26 @@ def create_app(
             gateway = ChatGateway(chat_redis, chat_identity, app.state.chat.access)
             app.state.chat_gateway = gateway
             await gateway.start()
+            # Long poll of the games: one Redis subscriber per process (ADR-0016).
+            adult_dir = (settings.games_adult_pack_dir or "").strip()
+            PACKS.configure(Path(adult_dir) if adult_dir else None)
+            PACKS.validate()  # a bad word pack stops the start, not a game
+            games_hub = RoomHub(chat_redis)
+            await games_hub.start()
+            app.state.games = GameService(
+                app.state.auth,
+                ENGINES,
+                PACKS.items,
+                games_hub,
+                adult=PACKS.has_adult,
+                fal=PACKS.fal,
+            )
             sweeper = asyncio.create_task(
-                deletes.run(settings.object_sweep_interval_seconds), name="object-sweeper"
+                deletes.run(
+                    settings.object_sweep_interval_seconds,
+                    also=[("games purge", app.state.games.purge_expired)],
+                ),
+                name="object-sweeper",
             )
             app.state.object_sweeper = sweeper
             # Not started when push is off.
@@ -178,6 +203,8 @@ def create_app(
                 await asyncio.wait(tasks)
             if sender is not None:
                 await sender.aclose()
+            if games_hub is not None:
+                await games_hub.stop()
             if gateway is not None:
                 await gateway.stop()
             if billing is not None:
@@ -212,6 +239,7 @@ def create_app(
     app.include_router(ledger_routes.router)
     app.include_router(billing_routes.router)
     app.include_router(gift_routes.router)
+    app.include_router(game_routes.router)
     app.include_router(skin_routes.router)
     app.include_router(chat_routes.router)
     app.include_router(chat_routes.ws_router)

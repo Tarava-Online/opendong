@@ -78,6 +78,12 @@ async def _setup_roles(admin_url: str, owner_pw: str, app_pw: str) -> None:
 
 
 RESET_STATEMENTS = [
+    # 0029_adult_confirmation (the column goes with the users table below).
+    "DROP FUNCTION IF EXISTS games_adult_confirmed(uuid[])",
+    # 0028_games.
+    "DROP TABLE IF EXISTS game_rooms CASCADE",
+    "DROP FUNCTION IF EXISTS games_allowed()",
+    "DROP FUNCTION IF EXISTS games_purge_expired()",
     # 0027_bearer_consent; the triggers go with their functions.
     "DROP TABLE IF EXISTS bearer_consents CASCADE",
     "DROP FUNCTION IF EXISTS bearer_consent_people_guard() CASCADE",

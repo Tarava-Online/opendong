@@ -45,6 +45,8 @@ tags:
     description: Dong shares, balances, fund, payments, personal debts and settlement (ADR-0007). Since 0.4.0.
   - name: billing
     description: Paid modules on Cafe Bazaar - products, purchase intents, binding a purchase, refresh and entitlements (ADR-0011).
+  - name: games
+    description: Party games in a group, rooms played on the phones of the members, with a long poll (ADR-0016, contract/games.md).
   - name: chat
     description: Conversations per event, messages and realtime ticket (ADR-0010, contract/chat-ws.md). All operations are served; the WebSocket itself is described in contract/chat-ws.md.
 paths:
@@ -407,6 +409,53 @@ paths:
         "400": { $ref: "#/components/responses/BadInput" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+  /v1/me/adult-confirmation:
+    post:
+      operationId: meAdultConfirm
+      tags: [me]
+      summary: Confirm that you are an adult (18+)
+      description: |
+        Records on the server that this account confirmed it is 18 or older. Idempotent: the
+        time of the first confirmation is kept. Every 18+ feature (the level `adult` of the
+        games, the Iraj Mirza fal) needs it, for each person on their own. 20 writes (with
+        the withdrawals) per hour per account.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirm]
+              additionalProperties: false
+              properties:
+                confirm: { type: boolean, enum: [true] }
+      responses:
+        "200":
+          description: "The profile, with `adult_confirmed` true."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    delete:
+      operationId: meAdultWithdraw
+      tags: [me]
+      summary: Withdraw the 18+ confirmation
+      description: |
+        Clears the confirmation (also when there is none). Rooms are not deleted; a room of
+        the level `adult` that this account is in cannot be started while the account has not
+        confirmed. Same rate limit as the confirmation.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: "The profile, with `adult_confirmed` false."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "429": { $ref: "#/components/responses/RateLimited" }
   /v1/me/avatar:
     put:
       operationId: meAvatarPut
@@ -3735,9 +3784,366 @@ paths:
           description: The body does not match the schema (FastAPI `detail` list).
         "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/groups/{group_id}/games:
+    get:
+      operationId: gamesCatalog
+      tags: [games]
+      summary: The games a group can play, and whether the caller may open a room
+      description: |
+        For every active member of the group (404 for anybody else). `can_open` is a hint for
+        the app, never a security check: opening a room needs the chat right in this group, also
+        through a gift (ADR-0016), and the server judges that on every open.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: group_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The games of this server.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GamesCatalog" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/GameNotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/groups/{group_id}/games/fal/iraj:
+    get:
+      operationId: gamesFalIraj
+      tags: [games]
+      summary: A random poem of the 18+ Iraj Mirza fal
+      description: |
+        For an active member of the group (404 for anybody else) who has the games right
+        (403 `games_locked`, as opening a room) and has confirmed they are 18+ (403
+        `adult_confirmation_required`; see `POST /v1/me/adult-confirmation`). 404 `fal_unavailable` when the
+        server has no fal pack (the catalog says `fal_iraj: unavailable`). 300 reads (with the
+        room reads) per minute per account.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: group_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: A poem.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GameFal" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/GameForbidden" }
+        "404":
+          description: "`not_found` (the group, or not a member) or `fal_unavailable`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/groups/{group_id}/games/rooms:
+    get:
+      operationId: gamesRooms
+      tags: [games]
+      summary: The open rooms of a group, newest first
+      description: |
+        Rooms in `lobby` or `playing`. A room that was not changed for 24 hours is not listed;
+        it is deleted when a room of the group is opened or by the sweeper of the server. 300
+        reads (this list and `gamesRoom` together) per minute per account.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: group_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The open rooms.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GameRoomList" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/GameNotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      operationId: gamesRoomOpen
+      tags: [games]
+      summary: Open a room; the caller joins it as the host
+      description: |
+        Needs the chat right in the group (`games_locked` otherwise, also with a dependent as the
+        only player). A phone is in one room of a group: opening a room leaves the first one. A
+        group has at most 5 open rooms. 10 rooms per hour per account. `options` is judged by the
+        engine of the game (defaults added); it is at most 8 KiB and 2 levels deep.
+
+        Errors: 403 `games_locked`, `level_not_allowed` (level `adult` without an adult pack for the game), `adult_confirmation_required` (level `adult` and the caller has not confirmed they are 18+); 409 `too_many_rooms`;
+        422 `invalid_action` (unknown game, level or option); 429 `rate_limited`.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: group_id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GameRoomOpen" }
+      responses:
+        "201":
+          description: The room, in `lobby`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GameRoom" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/GameForbidden" }
+        "404": { $ref: "#/components/responses/GameNotFound" }
+        "409": { $ref: "#/components/responses/GameConflict" }
+        "422": { $ref: "#/components/responses/GameInvalid" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/groups/{group_id}/games/rooms/{room_id}:
+    get:
+      operationId: gamesRoom
+      tags: [games]
+      summary: A room, also as a long poll
+      description: |
+        Every active member of the group may read a room; the view holds only what the caller's
+        phone may see (never the secret of a player it does not control). With `after_rev` and
+        `wait` the request waits until `rev` differs from `after_rev`, at most `wait` seconds,
+        and then answers 204. It also ends at the deadline of the room, where the server passes
+        the deadline and answers the new state. No database transaction is held while it waits;
+        a phone that is no longer a member gets 404 at the next wake-up. At most 2 waiting
+        requests per account (the older one is answered 204) and 2000 per server process; over
+        that, or while the realtime service is down, the server reads the room again every 2
+        seconds until `wait` is over. 300 reads (this and `gamesRooms` together) per minute per
+        account (429 `rate_limited`).
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: group_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: "#/components/parameters/GameRoomId" }
+        - { name: after_rev, in: query, required: false, schema: { type: integer, minimum: 0 } }
+        - { name: wait, in: query, required: false, schema: { type: integer, minimum: 0, maximum: 20, default: 0 } }
+      responses:
+        "200":
+          description: The room.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GameRoom" }
+        "204": { description: "`rev` is still `after_rev`." }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/GameNotFound" }
+        "422":
+          description: A query value is out of range (FastAPI `detail` list).
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      operationId: gamesRoomDelete
+      tags: [games]
+      summary: Delete a room (host only)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: group_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: "#/components/parameters/GameRoomId" }
+      responses:
+        "204": { description: The room is gone. }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/GameForbidden" }
+        "404": { $ref: "#/components/responses/GameNotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/groups/{group_id}/games/rooms/{room_id}/join:
+    post:
+      operationId: gamesRoomJoin
+      tags: [games]
+      summary: Join a room with the caller, or with dependents it guards
+      description: |
+        Possible in `lobby`, and in `playing` for the games that allow a late player. A phone is
+        in one room of a group: joining leaves the first one. Naming a player the phone does not
+        control is 403 `not_allowed`; joining twice changes nothing.
+
+        Errors: 403 `not_allowed`; 404 `not_found` (also a person who is not in the group);
+        409 `wrong_phase`, `room_full`.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: group_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: "#/components/parameters/GameRoomId" }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GamePlayers" }
+      responses:
+        "200":
+          description: The room.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GameRoom" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/GameForbidden" }
+        "404": { $ref: "#/components/responses/GameNotFound" }
+        "409": { $ref: "#/components/responses/GameConflict" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/groups/{group_id}/games/rooms/{room_id}/guests:
+    post:
+      operationId: gamesRoomGuest
+      tags: [games]
+      summary: Add a guest without an account to the room
+      description: |
+        For a phone that has its own player in the room. The guest is a name in this room only,
+        not a person of the group; the phone that added them plays for them. Possible when
+        joining is. At most 30 guests per room.
+
+        Errors: 403 `not_allowed`; 409 `wrong_phase`, `room_full`; 422 `invalid_action` (a name
+        without a letter or with a control character).
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: group_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: "#/components/parameters/GameRoomId" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GameGuest" }
+      responses:
+        "200":
+          description: The room.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GameRoom" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/GameForbidden" }
+        "404": { $ref: "#/components/responses/GameNotFound" }
+        "409": { $ref: "#/components/responses/GameConflict" }
+        "422": { $ref: "#/components/responses/GameInvalid" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/groups/{group_id}/games/rooms/{room_id}/leave:
+    post:
+      operationId: gamesRoomLeave
+      tags: [games]
+      summary: Leave a room with the named players, or with all players of the phone
+      description: |
+        In a lobby a player is removed; in a game it is skipped. Below the minimum number of
+        players a game finishes. When the host leaves, the player who joined first takes over;
+        a room without players is deleted.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: group_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: "#/components/parameters/GameRoomId" }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GamePlayers" }
+      responses:
+        "204": { description: Done. }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/GameForbidden" }
+        "404": { $ref: "#/components/responses/GameNotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/groups/{group_id}/games/rooms/{room_id}/players/{player_id}:
+    patch:
+      operationId: gamesRoomPlayer
+      tags: [games]
+      summary: Change the band, the nokhodi flag or the team of a player
+      description: |
+        For the host and for the phone that controls the player. Only a dependent can get another
+        band than `adult` (422 `invalid_action`), and only the phone of the guardian sets it,
+        not the host (403 `not_allowed`). Band, nokhodi and team
+        change only in the lobby (409 `wrong_phase`). A key that is left out changes nothing; `team: null` takes the
+        player out of its team.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: group_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: "#/components/parameters/GameRoomId" }
+        - { name: player_id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GamePlayerPatch" }
+      responses:
+        "200":
+          description: The room.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GameRoom" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/GameForbidden" }
+        "404": { $ref: "#/components/responses/GameNotFound" }
+        "409": { $ref: "#/components/responses/GameConflict" }
+        "422": { $ref: "#/components/responses/GameInvalid" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/groups/{group_id}/games/rooms/{room_id}/start:
+    post:
+      operationId: gamesRoomStart
+      tags: [games]
+      summary: Start the game (host only)
+      description: "Errors: 403 `not_allowed`; 409 `wrong_phase`, `not_enough_players`."
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: group_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: "#/components/parameters/GameRoomId" }
+      responses:
+        "200":
+          description: The room, in `playing`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GameRoom" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/GameForbidden" }
+        "404": { $ref: "#/components/responses/GameNotFound" }
+        "409": { $ref: "#/components/responses/GameConflict" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/groups/{group_id}/games/rooms/{room_id}/actions:
+    post:
+      operationId: gamesRoomAction
+      tags: [games]
+      summary: A move of a player
+      description: |
+        `player_id` must be a player the phone controls; the server checks that and never trusts
+        it (403 `not_allowed`). `action_id` is a UUID made by the phone: a repeated one changes
+        nothing and answers the current room. `data` is at most 8 KiB and 2 levels deep. 120
+        actions per minute per account. The engine refuses with 409 `wrong_phase`, 403
+        `not_allowed` or 422 `invalid_action`.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: group_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: "#/components/parameters/GameRoomId" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GameAction" }
+      responses:
+        "200":
+          description: The room after the move.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GameRoom" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/GameForbidden" }
+        "404": { $ref: "#/components/responses/GameNotFound" }
+        "409": { $ref: "#/components/responses/GameConflict" }
+        "422": { $ref: "#/components/responses/GameInvalid" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/groups/{group_id}/games/rooms/{room_id}/again:
+    post:
+      operationId: gamesRoomAgain
+      tags: [games]
+      summary: Back to the lobby with the same players (host only)
+      description: |
+        Only a finished room. It becomes an open room again, so the rules of opening apply.
+        Errors: 403 `not_allowed`, `games_locked`; 409 `wrong_phase`, `too_many_rooms`;
+        429 `rate_limited`.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: group_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: "#/components/parameters/GameRoomId" }
+      responses:
+        "200":
+          description: The room, in `lobby`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GameRoom" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/GameForbidden" }
+        "404": { $ref: "#/components/responses/GameNotFound" }
+        "409": { $ref: "#/components/responses/GameConflict" }
+        "503": { $ref: "#/components/responses/Unavailable" }
 
 components:
   parameters:
+    GameRoomId:
+      name: room_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     ChatKind:
       name: kind
       in: path
@@ -3867,6 +4273,136 @@ components:
               description: End of the purchased period; when nothing is active, the end of the last one. Null for a grant or when there never was a purchase.
             source: { type: [string, "null"], enum: [purchase, grant, null] }
             ends_in_days: { type: [integer, "null"], description: Days left, rounded up; only for a purchase that is active. }
+    GamesCatalog:
+      type: object
+      required: [can_open, fal_iraj, adult_confirmed, games]
+      properties:
+        can_open: { type: boolean }
+        fal_iraj: { type: string, enum: [open, confirm, locked, unavailable], description: "The 18+ Iraj Mirza fal: `unavailable` without a fal pack, `locked` when the caller has no games right, `confirm` when allowed except that the caller has not confirmed they are 18+, else `open`." }
+        adult_confirmed: { type: boolean, description: "Whether the caller confirmed they are 18+ (the same as `adult_confirmed` of the profile)." }
+        games:
+          type: array
+          items:
+            type: object
+            required: [game, levels, locked_levels, level_rules, min_players, max_players]
+            properties:
+              game: { type: string }
+              levels: { type: array, items: { type: string, enum: [family, friends, ruthless, adult] }, description: "Levels a room can be opened at on this server." }
+              locked_levels: { type: array, items: { type: string, enum: [adult] }, description: "Levels the game supports but this server does not offer (`adult` without an adult pack)." }
+              level_rules: { type: object, additionalProperties: { type: array, items: { type: string } }, description: "Rules the app shows before a room of that level starts, by level." }
+              min_players: { type: integer }
+              max_players: { type: integer }
+    GameFal:
+      type: object
+      required: [poem]
+      properties:
+        poem:
+          type: object
+          required: [id, title, form, source_url, lines, positions, summary]
+          properties:
+            id: { type: string }
+            title: { type: string }
+            form: { type: string }
+            source_url: { type: string }
+            lines: { type: array, items: { type: string } }
+            positions: { type: array, items: { type: integer, enum: [-1, 0, 1, 2, 3] }, description: "Per line: 0 first (right) hemistich, 1 second (left), 2 and 3 centred band lines, -1 paragraph. Same length as `lines`." }
+            summary: { type: [string, "null"] }
+    GameRoomOpen:
+      type: object
+      additionalProperties: false
+      required: [game, level]
+      properties:
+        game: { type: string, minLength: 1, maxLength: 32 }
+        level: { type: string, minLength: 1, maxLength: 16, description: "`family`, `friends`, `ruthless` or `adult`; `adult` is refused with 403 when the game has no adult pack loaded." }
+        options: { type: object, additionalProperties: true, description: "Options of the game, validated by its engine." }
+    GamePlayers:
+      type: object
+      additionalProperties: false
+      properties:
+        player_ids:
+          type: [array, "null"]
+          maxItems: 30
+          items: { type: string, format: uuid }
+          description: Left out or null, joining means the caller itself and leaving means all players of the phone.
+    GameGuest:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 64 }
+        band: { type: string, enum: [adult, teen, child, small], default: adult }
+    GamePlayerPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        band: { type: [string, "null"], enum: [adult, teen, child, small, null] }
+        nokhodi: { type: [boolean, "null"] }
+        team: { type: [integer, "null"], enum: [0, 1, null] }
+        driver: { type: [boolean, "null"], description: Only the dice of the game `chance` look at it. }
+    GameAction:
+      type: object
+      additionalProperties: false
+      required: [action_id, player_id, type]
+      properties:
+        action_id: { type: string, format: uuid }
+        player_id: { type: string, format: uuid }
+        type: { type: string, minLength: 1, maxLength: 40 }
+        data: { type: object, additionalProperties: true, description: At most 8 KiB and 2 levels deep. }
+    GamePlayer:
+      type: object
+      required: [id, name, dependent, guest, band, nokhodi, driver, team, score, left]
+      properties:
+        id: { type: string, format: uuid, description: The person id in the group; for a guest an id of this room. }
+        name: { type: string, description: Read from the group at request time; empty for a person who is no longer in the group. }
+        dependent: { type: boolean, description: A phone plays for them; also true for a guest. }
+        guest: { type: boolean }
+        band: { type: string, enum: [adult, teen, child, small] }
+        nokhodi: { type: boolean }
+        driver: { type: boolean }
+        team: { type: [integer, "null"], enum: [0, 1, null] }
+        score: { type: integer }
+        left: { type: boolean }
+    GameRoom:
+      type: object
+      description: |
+        A room as the calling phone may see it. `view` is built by the engine for the players in
+        `my_player_ids` and holds no secret of any other player. Clients ignore unknown fields
+        and unknown `view.phase` values.
+      required: [id, group_id, game, level, status, rev, now, deadline, host_id, is_host, my_player_ids, players, options, view]
+      properties:
+        id: { type: string, format: uuid }
+        group_id: { type: string, format: uuid }
+        game: { type: string }
+        level: { type: string, enum: [family, friends, ruthless, adult] }
+        status: { type: string, enum: [lobby, playing, finished] }
+        rev: { type: integer, format: int64, description: Goes up by one with every change. }
+        now: { type: integer, format: int64, description: "Server time in milliseconds since the epoch, so that a phone can correct its clock." }
+        deadline: { type: [integer, "null"], format: int64, description: "The next deadline in milliseconds since the epoch, while the game is playing." }
+        host_id: { type: string, format: uuid }
+        is_host: { type: boolean }
+        my_player_ids: { type: array, items: { type: string, format: uuid } }
+        players: { type: array, items: { $ref: "#/components/schemas/GamePlayer" } }
+        options: { type: object, additionalProperties: true }
+        view:
+          type: [object, "null"]
+          additionalProperties: true
+          description: Null in the lobby; the shape of each game is in contract/games.md.
+    GameRoomSummary:
+      type: object
+      required: [id, game, level, status, host_id, player_count, joined]
+      properties:
+        id: { type: string, format: uuid }
+        game: { type: string }
+        level: { type: string }
+        status: { type: string, enum: [lobby, playing, finished] }
+        host_id: { type: string, format: uuid }
+        player_count: { type: integer }
+        joined: { type: boolean, description: A player of the caller's phone is in the room. }
+    GameRoomList:
+      type: object
+      required: [rooms]
+      properties:
+        rooms: { type: array, items: { $ref: "#/components/schemas/GameRoomSummary" } }
     GiftCodeInput:
       type: object
       additionalProperties: false
@@ -3995,6 +4531,10 @@ components:
             rate_limited).
             Gift codes (ADR-0011): invalid_gift_code, gift_used_up, gift_account_used,
             gift_group_used, gift_active, email_not_verified (plus not_found, rate_limited).
+            Game codes (ADR-0016): games_locked, level_not_allowed, adult_confirmation_required,
+            not_allowed, wrong_phase,
+            not_enough_players, room_full, too_many_rooms, invalid_action, fal_unavailable
+            (plus not_found, rate_limited).
             Shared file codes (since 0.6.0): unsupported_file, not_attendee, not_file_editor,
             event_storage_full, group_storage_full, server_storage_full, upload_id_conflict,
             media_not_paid, gift_photos_only, gift_full (plus unsupported_image, too_large, not_editable, limit_reached, not_found,
@@ -4106,7 +4646,7 @@ components:
         refresh_expires_in: { type: integer, description: Seconds until the refresh token expires if unused (30 days). }
     Me:
       type: object
-      required: [id, phone, display_name, email, pending_email, avatar_url, payment_card, iban, created_at]
+      required: [id, phone, display_name, email, pending_email, avatar_url, payment_card, iban, created_at, adult_confirmed]
       properties:
         id: { type: string, format: uuid }
         phone: { type: string, description: E.164 }
@@ -4124,6 +4664,7 @@ components:
         payment_card: { type: [string, "null"], description: 16 ASCII digits. }
         iban: { type: [string, "null"], description: '"IR" + 24 ASCII digits.' }
         created_at: { type: string, format: date-time }
+        adult_confirmed: { type: boolean, description: "True once the user confirmed they are 18 or older (POST /v1/me/adult-confirmation); needed for every 18+ feature." }
     Session:
       type: object
       required: [id, device_name, platform, created_at, last_seen_at, current]
@@ -5592,6 +6133,28 @@ components:
         decided_at: { type: [string, "null"], format: date-time }
 
   responses:
+    GameNotFound:
+      description: "`not_found`: no such group, room or player for the caller, or the caller is not an active member (same answer)."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    GameForbidden:
+      description: "`games_locked` (opening needs the chat right), `level_not_allowed` (no adult pack, or a dependent or guest in a room of the level `adult`), `adult_confirmation_required` (the caller, or a player when the room starts, has not confirmed they are 18+) or `not_allowed` (not the host, or the phone does not control the player)."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: not_allowed }
+    GameConflict:
+      description: "`wrong_phase`, `not_enough_players`, `room_full` or `too_many_rooms`."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: wrong_phase }
+    GameInvalid:
+      description: "`invalid_action`: unknown type, bad data, or a band or team the rules do not allow. A body that does not match the schema is the FastAPI `detail` list."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
     ChatNotFound:
       description: |
         `not_found`: no such group, kind, subject or message, the caller is not an active member,

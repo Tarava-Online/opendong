@@ -109,6 +109,10 @@ class Settings(BaseSettings):
     # The products on sale, comma-separated SKU ids (app.billing.skus). Empty means all of them.
     # Only new purchases are limited. Validated in app.billing.setup.
     billing_skus: str | None = None
+    # Directory outside git with extra game packs of the level `adult` (`<game>.json`, same format
+    # as the packs of the repository, every item of the level `adult`). Empty or unset: no adult
+    # level. Read at startup by app.games.packs.
+    games_adult_pack_dir: str | None = None
 
     @field_validator("database_url")
     @classmethod

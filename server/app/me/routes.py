@@ -15,7 +15,7 @@ from app.auth.schemas import (
 )
 from app.auth.service import AuthContext, AuthService
 from app.me.profile import ProfileService
-from app.me.schemas import AccountDeleteIn, ExportOut, MeUpdateIn
+from app.me.schemas import AccountDeleteIn, AdultConfirmIn, ExportOut, MeUpdateIn
 from app.me.upload import UPLOAD_BODY, read_upload
 
 router = APIRouter(prefix="/v1/me", tags=["me"])
@@ -50,6 +50,16 @@ async def avatar_put(request: Request, svc: Profile, ctx: Auth) -> dict:
 async def avatar_delete(svc: Profile, ctx: Auth) -> Response:
     await svc.delete_avatar(ctx)
     return Response(status_code=204)
+
+
+@router.post("/adult-confirmation", operation_id="meAdultConfirm", response_model=MeOut)
+async def adult_confirm(_body: AdultConfirmIn, svc: Profile, ctx: Auth) -> dict:
+    return await svc.set_adult(ctx, True)
+
+
+@router.delete("/adult-confirmation", operation_id="meAdultWithdraw", response_model=MeOut)
+async def adult_withdraw(svc: Profile, ctx: Auth) -> dict:
+    return await svc.set_adult(ctx, False)
 
 
 @router.get("/export", operation_id="meExport", response_model=ExportOut)
