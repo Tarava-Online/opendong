@@ -34,7 +34,7 @@ class FalVerses extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final style = AppTypography.bodyMd.copyWith(
+    final base = AppTypography.bodyMd.copyWith(
       fontFamily: AppTypography.bodyFamily,
       fontWeight: FontWeight.w600,
       fontSize: fontSize,
@@ -42,31 +42,62 @@ class FalVerses extends StatelessWidget {
       color: falInk,
     );
     final meanings = poem.coupletMeanings;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (var i = 0; i < poem.verses.length; i++)
-          _couplet(
-            context,
-            i,
-            style,
-            meanings != null && meanings[i].isNotEmpty ? meanings[i] : null,
-          ),
-      ],
+    final scaler = MediaQuery.textScalerOf(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // One size for the whole poem: the largest (down to 13/16 of
+        // [fontSize]) at which every hemistich of up to 45 characters fits
+        // one line.
+        final fit = fitFalFontSize(
+          base: base,
+          textScaler: scaler,
+          width: constraints.maxWidth,
+          maxSize: fontSize,
+          minSize: fontSize * falMinFontRatio,
+          lines: [
+            for (final v in poem.verses) ...[
+              (text: v.first, indented: false),
+              (text: v.second, indented: true),
+            ],
+          ],
+        );
+        final size = fit.size;
+        final style = base.copyWith(fontSize: size);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (var i = 0; i < poem.verses.length; i++)
+              _couplet(
+                context,
+                i,
+                style,
+                fit,
+                meanings != null && meanings[i].isNotEmpty ? meanings[i] : null,
+              ),
+          ],
+        );
+      },
     );
   }
 
-  Widget _couplet(BuildContext context, int i, TextStyle style, String? note) {
+  Widget _couplet(
+    BuildContext context,
+    int i,
+    TextStyle style,
+    FalFit fit,
+    String? note,
+  ) {
+    final size = fit.size;
     final verse = poem.verses[i];
     final open = note != null && expanded.contains(i);
     final body = Padding(
-      padding: EdgeInsets.symmetric(vertical: fontSize * 0.35),
+      padding: EdgeInsets.symmetric(vertical: size * 0.35),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(verse.first, style: style),
           Padding(
-            padding: EdgeInsetsDirectional.only(start: fontSize * 1.6),
+            padding: EdgeInsetsDirectional.only(start: size * fit.indentEm),
             child: Text(verse.second, style: style),
           ),
           if (open)
@@ -160,6 +191,7 @@ class FalShareCard extends StatelessWidget {
             child: FalFrame(
               image: image,
               minAspect: 1.5,
+              sidePadding: falPoemSidePadding,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
