@@ -7,6 +7,7 @@ import 'package:dongino/auth/auth_providers.dart';
 import 'package:dongino/auth/session_store.dart';
 import 'package:dongino/features/chat/event_chat_screen.dart';
 import 'package:dongino/features/events/event_files_screen.dart';
+import 'package:dongino/features/groups/group_screen.dart';
 import 'package:dongino/features/profile/notification_section.dart';
 import 'package:dongino/groups/group_providers.dart';
 import 'package:dongino/push/builtin_store.dart';
@@ -631,6 +632,41 @@ void main() {
       await tester.pumpAndSettle();
       expect(tab(tester), 0);
     });
+
+    for (final kind in [
+      'bearer_request',
+      'bearer_accepted',
+      'bearer_ended',
+      'bearer_added',
+    ]) {
+      testWidgets('$kind opens the page of its group', (tester) async {
+        final push = PushFakes();
+        push.gets['/v1/groups/$second'] = groupJson(id: second);
+        push.gets['/v1/groups/$second/people'] = <Object>[];
+        await pump(tester, push);
+        push.notifications.onTap!(payload(kind, second));
+        await tester.pumpAndSettle();
+        expect(find.byType(GroupScreen), findsOneWidget);
+        expect(containerOf(tester).read(currentGroupProvider)!.id, second);
+        expect(tester.takeException(), isNull);
+        containerOf(tester).read(appRouterProvider).pop();
+        await tester.pumpAndSettle();
+        expect(find.byType(GroupScreen), findsNothing);
+        expect(tab(tester), 0);
+      });
+
+      testWidgets('$kind of an unknown group shows the home', (tester) async {
+        final push = PushFakes();
+        await pump(tester, push);
+        push.notifications.onTap!(
+          payload(kind, '9c9a6a3e-6b0e-4a39-9f0d-0f3f6a1c2d99'),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(GroupScreen), findsNothing);
+        expect(tab(tester), 0);
+        expect(containerOf(tester).read(currentGroupProvider)!.id, mine);
+      });
+    }
 
     for (final (kind, category) in [
       ('chat_message', PushCategory.messages),

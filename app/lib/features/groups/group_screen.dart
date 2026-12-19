@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../api/api_error.dart';
 import '../../api/group_models.dart';
 import '../../billing/gift_providers.dart';
+import '../../events/event_providers.dart';
 import '../../groups/group_providers.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../../router/app_router.dart';
@@ -14,6 +15,7 @@ import '../../theme/app_typography.dart';
 import '../auth/auth_error_text.dart';
 import '../auth/auth_widgets.dart';
 import '../profile/profile_widgets.dart';
+import 'bearer_cards.dart';
 import 'gift_screen.dart';
 import 'group_widgets.dart';
 import 'households.dart';
@@ -32,6 +34,9 @@ class GroupScreen extends ConsumerStatefulWidget {
 class _GroupScreenState extends ConsumerState<GroupScreen> {
   late Group _group;
   List<Person>? _people;
+
+  /// The requests that wait for the caller's answer.
+  List<BearerRequest> _incoming = const [];
   ApiException? _loadError;
   bool _busy = false;
 
@@ -51,11 +56,13 @@ class _GroupScreenState extends ConsumerState<GroupScreen> {
     try {
       final group = await api.group(_group.id);
       final people = await api.people(_group.id);
+      final incoming = await _loadIncoming();
       if (!mounted) return;
       _controller.replace(group);
       setState(() {
         _group = group;
         _people = people;
+        _incoming = incoming;
         _loadError = null;
       });
     } on ApiException catch (e) {
@@ -69,6 +76,19 @@ class _GroupScreenState extends ConsumerState<GroupScreen> {
         return;
       }
       setState(() => _loadError = e);
+    }
+  }
+
+  /// The group is usable without them (also on a server that does not have
+  /// them yet), so a failure keeps what is shown.
+  Future<List<BearerRequest>> _loadIncoming() async {
+    try {
+      final requests = await ref
+          .read(groupsApiProvider)
+          .listBearerRequests(_group.id);
+      return requests.incoming;
+    } on ApiException {
+      return _incoming;
     }
   }
 
@@ -130,7 +150,15 @@ class _GroupScreenState extends ConsumerState<GroupScreen> {
   }
 
   Future<void> _addDependent() async {
-    await showPersonSheet(context, AddDependentSheet(groupId: _group.id));
+    await showPersonSheet(
+      context,
+      AddDependentSheet(
+        groupId: _group.id,
+        people: _people ?? const [],
+        myPersonId: _group.myPersonId,
+        isAdmin: _group.isAdmin,
+      ),
+    );
     if (mounted) await _load();
   }
 
@@ -160,6 +188,44 @@ class _GroupScreenState extends ConsumerState<GroupScreen> {
     );
     if (confirmed && mounted) {
       await _change(() => api.removePerson(_group.id, person.id));
+    }
+  }
+
+  Future<void> _cancelRequest(PersonBearerRequest request) {
+    final api = ref.read(groupsApiProvider);
+    return _change(() => api.cancelBearerRequest(_group.id, request.id));
+  }
+
+  Future<void> _answer(BearerRequest request, {required bool accept}) {
+    final api = ref.read(groupsApiProvider);
+    return _change(() async {
+      if (!accept) return api.declineBearerRequest(_group.id, request.id);
+      await api.acceptBearerRequest(_group.id, request.id);
+      _reloadEvents();
+    });
+  }
+
+  /// Who pays decides which open events the caller sees.
+  void _reloadEvents() {
+    if (mounted) ref.invalidate(eventListProvider);
+  }
+
+  Future<void> _stopPaying(Person member) async {
+    final l10n = AppLocalizations.of(context);
+    final api = ref.read(groupsApiProvider);
+    final confirmed = await confirmDialog(
+      context,
+      title: l10n.stopPayingQuestion(personName(l10n, member)),
+      body: l10n.stopPayingNote,
+      confirmLabel: l10n.stopPaying,
+    );
+    if (confirmed && mounted) {
+      await _change(() async {
+        await api.updatePerson(_group.id, member.id, {
+          'bearer_person_id': member.id,
+        });
+        _reloadEvents();
+      });
     }
   }
 
@@ -235,6 +301,29 @@ class _GroupScreenState extends ConsumerState<GroupScreen> {
                 if (people == null && error == null)
                   const Center(child: CircularProgressIndicator()),
                 if (people != null) ...[
+                  if (_incoming.isNotEmpty) ...[
+                    Text(
+                      l10n.incomingRequestsTitle(_incoming.length),
+                      style: AppTypography.labelLg,
+                    ),
+                    SizedBox(height: tokens.spaceSm),
+                  ],
+                  for (final request in _incoming)
+                    IncomingRequestCard(
+                      request: request,
+                      people: people,
+                      onAccept: _busy
+                          ? null
+                          : () => _answer(request, accept: true),
+                      onDecline: _busy
+                          ? null
+                          : () => _answer(request, accept: false),
+                    ),
+                  PayingForCard(
+                    people: people,
+                    myPersonId: _group.myPersonId,
+                    onStop: _busy ? null : _stopPaying,
+                  ),
                   Card(
                     clipBehavior: Clip.antiAlias,
                     child: ListTile(
@@ -296,6 +385,10 @@ class _GroupScreenState extends ConsumerState<GroupScreen> {
                           for (final person in household.everyone)
                             _PersonRow(
                               person: person,
+                              waiting: switch (person.bearerRequest) {
+                                final r? => waitingText(l10n, r, people),
+                                null => null,
+                              },
                               header: person.id == household.bearer.id,
                               permissions: permissionsFor(
                                 person,
@@ -305,6 +398,7 @@ class _GroupScreenState extends ConsumerState<GroupScreen> {
                               enabled: !_busy,
                               onEdit: _edit,
                               onRemove: _remove,
+                              onCancelRequest: _cancelRequest,
                             ),
                         ],
                       ),
@@ -326,19 +420,25 @@ class _GroupScreenState extends ConsumerState<GroupScreen> {
   }
 }
 
-enum _PersonAction { edit, remove }
+enum _PersonAction { edit, cancelRequest, remove }
 
 class _PersonRow extends StatelessWidget {
   const _PersonRow({
     required this.person,
+    required this.waiting,
     required this.header,
     required this.permissions,
     required this.enabled,
     required this.onEdit,
     required this.onRemove,
+    required this.onCancelRequest,
   });
 
   final Person person;
+
+  /// Who is being waited for, when the caller has a request open for [person].
+  final String? waiting;
+  final void Function(PersonBearerRequest) onCancelRequest;
 
   /// The bearer, at the top of the household.
   final bool header;
@@ -378,15 +478,20 @@ class _PersonRow extends StatelessWidget {
           if (person.role == GroupRole.admin) Pill(label: l10n.roleAdmin),
           if (person.isMe) Pill(label: l10n.youBadge),
           if (!person.isMember) Pill(label: l10n.dependentBadge),
+          if (waiting != null) Text(waiting!, style: AppTypography.bodySm),
         ],
       ),
-      trailing: permissions.canEdit || permissions.remove
+      trailing:
+          permissions.canEdit || permissions.remove || waiting != null
           ? PopupMenuButton<_PersonAction>(
               enabled: enabled,
               tooltip: l10n.personMenu(name),
               icon: const Icon(AppIcons.more),
               onSelected: (action) => switch (action) {
                 _PersonAction.edit => onEdit(person, permissions),
+                _PersonAction.cancelRequest => onCancelRequest(
+                  person.bearerRequest!,
+                ),
                 _PersonAction.remove => onRemove(person),
               },
               itemBuilder: (context) => [
@@ -394,6 +499,11 @@ class _PersonRow extends StatelessWidget {
                   PopupMenuItem(
                     value: _PersonAction.edit,
                     child: Text(l10n.editPerson),
+                  ),
+                if (waiting != null)
+                  PopupMenuItem(
+                    value: _PersonAction.cancelRequest,
+                    child: Text(l10n.cancelBearerRequest),
                   ),
                 if (permissions.remove)
                   PopupMenuItem(

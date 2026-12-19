@@ -230,6 +230,112 @@
   "errorLastAdmin": "The group needs an admin; make someone else an admin first",
   "errorBearerChain": "The payer must be a member who pays their own share, and someone who pays for others cannot have another payer",
   "errorBearerNotAllowed": "Only members can change who pays their own share.",
+  "someMember": "a member",
+  "@someMember": {
+    "description": "Stands in for the name of a person who is not in the loaded people list"
+  },
+  "someDependent": "a person without an account",
+  "@someDependent": {
+    "description": "Stands in for the name of a dependent who is not in the loaded people list"
+  },
+  "listComma": ", ",
+  "@listComma": {
+    "description": "Separator between names in a short list"
+  },
+  "incomingRequestsTitle": "Requests waiting for your answer: {count}",
+  "@incomingRequestsTitle": {
+    "description": "Heading above the payer and guardian requests that wait for the user",
+    "placeholders": {"count": {"type": "int", "format": "decimalPattern"}}
+  },
+  "incomingBearerTitle": "{name} asks you to pay their share",
+  "@incomingBearerTitle": {
+    "description": "Title of a request from another member to pay for them",
+    "placeholders": {"name": {"type": "String"}}
+  },
+  "incomingBearerDependents": "With them: {names}",
+  "@incomingBearerDependents": {
+    "description": "The dependents that come along when the request to pay is accepted",
+    "placeholders": {"names": {"type": "String"}}
+  },
+  "incomingBearerMeaning": "Their share, and the share of the people in their care now or later, goes on your account in every gathering finalized from now on, including ones already open. You can stop at any time.",
+  "@incomingBearerMeaning": {
+    "description": "What accepting a request to pay for a member means"
+  },
+  "incomingGuardianTitle": "{name} asks you to take over {dependent}",
+  "@incomingGuardianTitle": {
+    "description": "Title of a request to become the guardian of a dependent",
+    "placeholders": {"name": {"type": "String"}, "dependent": {"type": "String"}}
+  },
+  "incomingGuardianMeaning": "Their share goes to you (or to whoever pays for you).",
+  "@incomingGuardianMeaning": {
+    "description": "What accepting a request to become a dependent's guardian means"
+  },
+  "acceptBearerRequest": "Accept",
+  "@acceptBearerRequest": {
+    "description": "Button that accepts a payer or guardian request"
+  },
+  "declineBearerRequest": "Decline",
+  "@declineBearerRequest": {
+    "description": "Button that declines a payer or guardian request"
+  },
+  "payingForTitle": "You pay for these people",
+  "@payingForTitle": {
+    "description": "Title of the card with the members whose share the user pays"
+  },
+  "stopPaying": "Stop paying",
+  "@stopPaying": {
+    "description": "Button, and confirmation button, that ends paying for a member"
+  },
+  "stopPayingQuestion": "Stop paying {name}'s share?",
+  "@stopPayingQuestion": {
+    "description": "Title of the confirmation before the user stops paying for a member",
+    "placeholders": {"name": {"type": "String"}}
+  },
+  "stopPayingNote": "This takes effect at once: open gatherings go back to them, finalized ones stay as they are.",
+  "@stopPayingNote": {
+    "description": "Body of the confirmation before the user stops paying for a member"
+  },
+  "bearerRequestNote": "{name} will see your gatherings, with their costs and chat, after accepting.",
+  "@bearerRequestNote": {
+    "description": "Shown to a member before they ask another member to pay their share",
+    "placeholders": {"name": {"type": "String"}}
+  },
+  "guardianRequestNote": "The guardian stays the same until {name} accepts.",
+  "@guardianRequestNote": {
+    "description": "Shown before asking another member to take over a dependent",
+    "placeholders": {"name": {"type": "String"}}
+  },
+  "bearerRequestSent": "Request sent, waiting for {name}",
+  "@bearerRequestSent": {
+    "description": "Snack bar after a payer or guardian request was sent to {name}",
+    "placeholders": {"name": {"type": "String"}}
+  },
+  "dependentHandoverSent": "{dependent} was added under you for now; the request to be their guardian was sent and waits for {name}",
+  "@dependentHandoverSent": {
+    "description": "Snack bar after an admin added a dependent for another guardian, who has to accept first",
+    "placeholders": {"dependent": {"type": "String"}, "name": {"type": "String"}}
+  },
+  "bearerRequestWaiting": "Waiting for {name}, until {date}",
+  "@bearerRequestWaiting": {
+    "description": "State of a person for whom the user sent a payer or guardian request; {date} is when the request expires",
+    "placeholders": {"name": {"type": "String"}, "date": {"type": "String"}}
+  },
+  "cancelBearerRequest": "Cancel request",
+  "@cancelBearerRequest": {
+    "description": "Button and menu item that withdraws the user's pending payer or guardian request"
+  },
+  "errorOverrideBearerNotAllowed": "This person cannot be set as the payer for this attendee.",
+  "@errorOverrideBearerNotAllowed": {
+    "description": "bearer_not_allowed as the answer to setting who pays for one attendee of an event"
+  },
+  "errorRequestClosed": "This request is no longer open.",
+  "@errorRequestClosed": {
+    "description": "A payer or guardian request was answered, cancelled or had expired before the user's action reached the server"
+  },
+  "errorRequestDeclined": "This request was declined; it can be sent again after a week.",
+  "@errorRequestDeclined": {
+    "description": "The same payer or guardian request was declined less than 7 days ago"
+  },
   "errorGuardianNotAllowed": "Group admins cannot make themselves a guardian.",
   "errorInvalidInvite": "This invitation is not valid: wrong, expired, revoked or used up",
   "errorLimitReached": "A size limit has been reached",
@@ -649,6 +755,14 @@
   "pushBuiltInHint": "Dongino fetches notifications itself, so they can arrive 15 minutes or more late. If they do not arrive, remove the battery restriction for Dongino in the phone settings.",
   "pushChannelName": "Dongino news",
   "pushNotificationBody": "You have something new in Dongino",
+  "pushBearerRequestBody": "Someone asks you to pay their share or to take over someone's care",
+  "@pushBearerRequestBody": {"description": "Notification: a payer or guardian request waits for the user. No names"},
+  "pushBearerAcceptedBody": "A request you sent was accepted",
+  "@pushBearerAcceptedBody": {"description": "Notification: a payer or guardian request the user sent was accepted. No names"},
+  "pushBearerEndedBody": "A shared payment in a group has ended",
+  "@pushBearerEndedBody": {"description": "Notification: paying for another member's share has ended. No names"},
+  "pushBearerAddedBody": "Someone new joined a household whose share you pay",
+  "@pushBearerAddedBody": {"description": "Notification: a dependent joined a household the user pays for. No names"},
   "pushMessagesChannelName": "Chat messages",
   "@pushMessagesChannelName": {"description": "Name of the Android notification channel for new chat messages, shown in the phone settings"},
   "pushMessagesBody": "You have a new message in the chat of an event",
