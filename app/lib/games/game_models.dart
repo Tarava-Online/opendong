@@ -282,6 +282,9 @@ List<GameAward> _awards(Object? raw) => [
   for (final a in _list(raw)) ?GameAward.fromJson(a),
 ];
 
+String? _nonEmpty(String? value) =>
+    value == null || value.trim().isEmpty ? null : value.trim();
+
 /// `RoomSummary`.
 class RoomSummary {
   const RoomSummary({
@@ -293,10 +296,18 @@ class RoomSummary {
     required this.playerCount,
     required this.joined,
     this.mode,
+    this.options = const {},
+    this.name,
+    this.invited = false,
+    this.hostName = '',
   });
 
   factory RoomSummary.fromJson(Map<String, Object?> json) => RoomSummary(
     mode: _str(json['mode']) ?? _str(_map(json['options'])['mode']),
+    options: _map(json['options']),
+    name: _nonEmpty(_str(json['name'])),
+    invited: _bool(json['invited']),
+    hostName: _str(json['host_name']) ?? '',
     id: json['id']! as String,
     game: _str(json['game']) ?? '',
     level: _str(json['level']) ?? '',
@@ -313,6 +324,19 @@ class RoomSummary {
   final String hostId;
   final int playerCount;
   final bool joined;
+
+  /// The options of the room (`mode` for the chance game); `{}` from an older
+  /// server.
+  final Map<String, Object?> options;
+
+  /// The name the host gave the room; null when there is none.
+  final String? name;
+
+  /// This account was invited to the room by its host.
+  final bool invited;
+
+  /// The name of the host; empty from an older server.
+  final String hostName;
 
   /// The mode of a chance room, when the server's list tells it (a top-level
   /// `mode` or `options.mode`); null otherwise.
@@ -845,6 +869,7 @@ class ChanceView extends GameView {
     required this.sips,
     required this.ratings,
     required this.history,
+    this.turnId,
     GameProgress? progress,
     List<PlayerResult>? results,
     List<GameAward> awards = const [],
@@ -870,6 +895,7 @@ class ChanceView extends GameView {
       ],
       pickedId: _str(json['picked_id']),
       nextId: _str(json['next_id']),
+      turnId: _str(json['turn_id']),
       face: json['face'] is num ? (json['face']! as num).toInt() : null,
       sips: json['sips'] is num ? (json['sips']! as num).toInt() : null,
       ratings: VoteInfo.fromJson(json['ratings']),
@@ -907,6 +933,10 @@ class ChanceView extends GameView {
 
   /// Whose dice come next; null in the other modes.
   final String? nextId;
+
+  /// The player whose turn it is to roll or to go on; null from an older
+  /// server (then every phone may).
+  final String? turnId;
 
   /// 1 to 4 for the dice faces of the same number, else null.
   final int? sips;

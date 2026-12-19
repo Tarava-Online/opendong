@@ -1336,5 +1336,19 @@
   "gamesErrorHoldUsed": "The time was already held once in this turn",
   "gamesChDiceRoll": "Roll",
   "gamesChDiceNext": "Next player",
-  "gamesChDiceCame": "{n} came up"
+  "gamesChDiceCame": "{n} came up",
+  "uxGamesInvitedBadge": "You are invited",
+  "uxGamesJoin": "Join",
+  "uxGamesNewRoom": "New room",
+  "uxGamesRoomNameLabel": "Room name (optional)",
+  "uxGamesInviteTitle": "Invite members",
+  "uxGamesInviteHint": "Invited members see the room at the top of their games.",
+  "uxGamesInviteNone": "There is nobody else to invite.",
+  "uxGamesJoinBarButton": "Join the game",
+  "uxGamesJoinBarHint": "The game has started; you can come in right now.",
+  "uxGamesJoinNextRound": "You play from the next round",
+  "uxGamesWaitSecond": "Waiting for a second player",
+  "uxGamesStartsItself": "The game starts by itself when the players are in.",
+  "uxGamesStartAll": "Everyone is here, let's start",
+  "uxGamesTurnOf": "{name}'s turn"
 }

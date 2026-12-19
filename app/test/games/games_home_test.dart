@@ -16,6 +16,7 @@ import 'package:flutter_test/flutter_test.dart';
 import '../helpers/billing.dart';
 import '../helpers/fakes.dart';
 import '../helpers/gifts.dart';
+import '../helpers/groups.dart';
 import 'games_fixtures.dart';
 import 'games_pump.dart';
 
@@ -95,6 +96,12 @@ Future<(FakeGamesRepository, _Opened)> _pump(
     authControllerProvider.overrideWith(SignedInAuthController.new),
     currentGroupProvider.overrideWithValue(Group.fromJson(groupJson())),
     gamesRepositoryProvider.overrideWithValue(repo),
+    // A room the account is not in is joined with the people of this phone.
+    myGamePeopleProvider('g1').overrideWith(
+      (ref) async => [
+        Person.fromJson(personJson('p1', name: 'علی', isMe: true)),
+      ],
+    ),
     billingClientProvider.overrideWithValue(client),
     giftCodesOfferedProvider.overrideWithValue(gift),
     giftApiProvider.overrideWithValue(
@@ -219,8 +226,11 @@ void main() {
   });
 
   testWidgets('a room opens from the list', (tester) async {
-    final (_, opened) = await _pump(tester, rooms: [_summary('r2')]);
+    final (repo, opened) = await _pump(tester, rooms: [_summary('r2')]);
     await tapKey(tester, const Key('room-r2'));
+    await settleRequests(tester);
+    // A room the account is not in is joined first, then it opens.
+    expect(repo.calls, ['join p1']);
     expect(opened.rooms, ['r2']);
   });
 
@@ -392,6 +402,7 @@ void main() {
       expect(find.byKey(const Key('games-unlock')), findsNothing);
       expect(find.byKey(const Key('games-gift')), findsNothing);
       await tapKey(tester, const Key('room-r2'));
+      await settleRequests(tester);
       expect(opened.rooms, ['r2']);
     });
 

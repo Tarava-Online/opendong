@@ -5,6 +5,7 @@ import '../../api/group_models.dart';
 import '../../games/game_models.dart';
 import '../../games/games_providers.dart';
 import '../../l10n/gen/app_localizations.dart';
+import '../../ledger/ledger_providers.dart' show groupPeopleProvider;
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
 import '../groups/group_widgets.dart';
@@ -20,10 +21,18 @@ class OpenRoomRequest {
     required this.options,
     this.personIds = const [],
     this.guests = const [],
+    this.name,
+    this.invitePersonIds = const [],
   });
 
   final String level;
   final Map<String, Object?> options;
+
+  /// The name the host gave the room; null for the default one.
+  final String? name;
+
+  /// Members of the group (person ids) the host invites.
+  final List<String> invitePersonIds;
 
   /// The people of this phone that play, by person id.
   final List<String> personIds;
@@ -122,6 +131,12 @@ class _GameSetupScreenState extends ConsumerState<GameSetupScreen> {
   final Set<String> _off = {};
   final List<({String name, String band})> _guests = [];
 
+  /// The optional name of the room (at most 40 characters).
+  final _name = TextEditingController();
+
+  /// Members of the group that are invited.
+  final Set<String> _invite = {};
+
   GameInfo get _info => widget.info;
   String get _game => _info.game;
 
@@ -142,9 +157,34 @@ class _GameSetupScreenState extends ConsumerState<GameSetupScreen> {
     }
   }
 
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
   List<Person> get _people =>
       ref.watch(myGamePeopleProvider(widget.groupId)).value ??
       const <Person>[];
+
+  /// Active members of the group that can be invited: not this account,
+  /// no dependents, no guests (those are not people of the group).
+  List<Person> get _invitable => [
+    for (final p in ref.watch(groupPeopleProvider).value ?? const <Person>[])
+      if (p.isMember && !p.isMe && !p.isDeleted) p,
+  ];
+
+  /// What the room is called when the host gives no name: the game and the
+  /// host.
+  String _defaultName(AppLocalizations l10n) {
+    final game = GameTiles.titleOf(l10n, _game, null, _mode);
+    final me = ref
+        .watch(groupPeopleProvider)
+        .value
+        ?.where((p) => p.isMe && !p.isDeleted)
+        .firstOrNull;
+    return me == null ? game : '$game • ${personName(l10n, me)}';
+  }
 
   int _playerCount(List<Person> people) {
     final n =
@@ -206,6 +246,11 @@ class _GameSetupScreenState extends ConsumerState<GameSetupScreen> {
             if (!_off.contains(p.id)) p.id,
         ],
         guests: [..._guests],
+        name: _name.text.trim().isEmpty ? null : _name.text.trim(),
+        invitePersonIds: [
+          for (final p in _invitable)
+            if (_invite.contains(p.id)) p.id,
+        ],
       ),
     );
   }
@@ -258,7 +303,9 @@ class _GameSetupScreenState extends ConsumerState<GameSetupScreen> {
                   children: [
                     _hero(context, tile),
                     SizedBox(height: tokens.spaceMd),
+                    _nameCard(context),
                     _playersCard(context, people),
+                    _inviteCard(context),
                     _levelCard(context),
                     ..._optionCards(context),
                     if (rules.isNotEmpty) _rulesCard(context, rules),
@@ -489,6 +536,59 @@ class _GameSetupScreenState extends ConsumerState<GameSetupScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _nameCard(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    return _card(
+      context,
+      key: const Key('setup-name'),
+      icon: Icons.edit_outlined,
+      title: l10n.uxGamesRoomNameLabel,
+      body: TextField(
+        key: const Key('setup-name-field'),
+        controller: _name,
+        maxLength: 40,
+        textInputAction: TextInputAction.done,
+        decoration: InputDecoration(hintText: _defaultName(l10n)),
+      ),
+    );
+  }
+
+  Widget _inviteCard(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final members = _invitable;
+    return _card(
+      context,
+      key: const Key('setup-invite'),
+      icon: Icons.group_add_outlined,
+      title: l10n.uxGamesInviteTitle,
+      subtitle: members.isEmpty ? l10n.uxGamesInviteNone : l10n.uxGamesInviteHint,
+      body: members.isEmpty
+          ? null
+          // A Material of its own: the card behind has a colour, which would
+          // hide the ink of the tiles.
+          : Material(
+              color: Colors.transparent,
+              child: Column(
+                children: [
+                  for (final p in members)
+                    CheckboxListTile(
+                      key: Key('invite-${p.id}'),
+                      contentPadding: EdgeInsets.zero,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      value: _invite.contains(p.id),
+                      title: Text(personName(l10n, p)),
+                      onChanged: (on) => setState(
+                        () => (on ?? false)
+                            ? _invite.add(p.id)
+                            : _invite.remove(p.id),
+                      ),
+                    ),
+                ],
+              ),
+            ),
     );
   }
 
