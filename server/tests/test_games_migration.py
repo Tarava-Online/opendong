@@ -72,5 +72,5 @@ async def test_the_downgrade_drops_the_rooms_that_exist(api: AuthApi, db_env: Db
     # The table is new and empty, and the server works with it again.
     await api.app.state.engine.dispose()
     assert (await api.sql("SELECT count(*) FROM game_rooms"))[0][0] == 0
-    assert (await w.alice.get(f"{w.base()}/rooms")).json() == {"rooms": []}
+    assert (await w.alice.get(f"{w.base()}/rooms")).json()["rooms"] == []
     assert (await open_room(w, w.alice))["status"] == "lobby"

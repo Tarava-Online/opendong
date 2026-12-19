@@ -58,6 +58,8 @@ ROOM_KEYS = {
     "my_player_ids",
     "players",
     "options",
+    "name",
+    "invited_person_ids",
     "view",
 }
 PLAYER_KEYS = {
@@ -209,12 +211,17 @@ async def test_opening_a_room(w: World) -> None:
         "level": "family",
         "status": "lobby",
         "host_id": w.a,
+        "host_name": "alice",
+        "name": None,
+        "options": {"rounds": 3, "deadline_ms": 30000},
         "player_count": 1,
         "joined": True,
+        "invited": False,
     }
-    assert (await w.alice.get(f"{w.base()}/rooms")).json() == {"rooms": [summary]}
+    listed = (await w.alice.get(f"{w.base()}/rooms")).json()
+    assert listed["rooms"] == [summary] and isinstance(listed["token"], str)
     seen = (await w.bob.get(f"{w.base()}/rooms")).json()
-    assert seen == {"rooms": [summary | {"joined": False}]}
+    assert seen["rooms"] == [summary | {"joined": False}] and seen["token"] == listed["token"]
 
 
 _OPEN = {"game": "fake", "level": "family"}
@@ -237,13 +244,13 @@ _OPEN = {"game": "fake", "level": "family"}
 async def test_a_room_that_cannot_be_opened(w: World, body: dict, expected: tuple) -> None:
     r = await w.alice.post(f"{w.base()}/rooms", body)
     assert error(r) == expected
-    assert (await w.alice.get(f"{w.base()}/rooms")).json() == {"rooms": []}
+    assert (await w.alice.get(f"{w.base()}/rooms")).json()["rooms"] == []
 
 
 async def test_a_body_that_does_not_match_the_schema_is_422(w: World) -> None:
     for body in ({"game": "fake"}, _OPEN | {"extra": 1}, {"game": "", "level": "family"}):
         assert (await w.alice.post(f"{w.base()}/rooms", body)).status_code == 422
-    assert (await w.alice.get(f"{w.base()}/rooms")).json() == {"rooms": []}
+    assert (await w.alice.get(f"{w.base()}/rooms")).json()["rooms"] == []
 
 
 async def test_every_call_needs_a_signed_in_user(w: World) -> None:
@@ -283,12 +290,12 @@ async def test_a_member_of_another_group_gets_404_for_every_operation(w: World) 
         r = await w.dave.call(method, f"{w.base(w.other)}{suffix}", payload)
         assert error(r) == NOT_FOUND, (method, suffix)
     assert stable((await get_room(w, w.alice, room)).json()) == snapshot
-    assert (await w.dave.get(f"{w.base(w.other)}/rooms")).json() == {"rooms": []}
+    assert (await w.dave.get(f"{w.base(w.other)}/rooms")).json()["rooms"] == []
 
 
 async def test_the_room_of_a_group_is_not_listed_in_another(w: World) -> None:
     await open_room(w, w.alice)
-    assert (await w.dave.get(f"{w.base(w.other)}/rooms")).json() == {"rooms": []}
+    assert (await w.dave.get(f"{w.base(w.other)}/rooms")).json()["rooms"] == []
     assert (await w.dave.post(f"{w.base(w.other)}/rooms", _OPEN)).status_code == 201
     assert len((await w.alice.get(f"{w.base()}/rooms")).json()["rooms"]) == 1
 
@@ -433,7 +440,7 @@ async def test_the_host_of_a_game_who_leaves_hands_over(w: World) -> None:
     after = (await get_room(w, w.bob, room)).json()
     assert (after["host_id"], after["is_host"]) == (w.b, True)
     assert error(await start(w, w.alice, room, expect=403)) == NOT_ALLOWED
-    assert error(await start(w, w.bob, room, expect=409)) == WRONG_PHASE
+    assert (await start(w, w.bob, room)).json()["status"] == "playing"  # idempotent for the host
 
 
 # ---------------------------------------------------------------- players
@@ -592,7 +599,10 @@ async def test_starting_a_game(w: World) -> None:
     assert started["status"] == "playing" and started["rev"] == room["rev"] + 2
     assert started["view"]["phase"] == "play" and started["view"]["n"] == 0
     assert isinstance(started["deadline"], int) and started["deadline"] > started["now"]
-    assert error(await start(w, w.alice, room, expect=409)) == WRONG_PHASE
+    # A start of a room that already plays is not an error: the room is the answer.
+    again = (await start(w, w.alice, room)).json()
+    assert again["status"] == "playing" and again["rev"] == started["rev"]
+    assert error(await start(w, w.bob, room, expect=403)) == NOT_ALLOWED
 
 
 async def test_the_options_and_the_players_reach_the_engine(w: World) -> None:
@@ -872,7 +882,7 @@ async def test_only_the_host_deletes_a_room(w: World) -> None:
     assert error(await w.bob.delete(f"{w.base()}/rooms/{room['id']}")) == NOT_ALLOWED
     assert (await w.alice.delete(f"{w.base()}/rooms/{room['id']}")).status_code == 204
     assert (await get_room(w, w.bob, room)).status_code == 404
-    assert (await w.alice.get(f"{w.base()}/rooms")).json() == {"rooms": []}
+    assert (await w.alice.get(f"{w.base()}/rooms")).json()["rooms"] == []
     assert (await w.alice.delete(f"{w.base()}/rooms/{room['id']}")).status_code == 404
 
 
@@ -895,7 +905,7 @@ async def test_rooms_untouched_for_a_day_are_gone(w: World) -> None:
     assert (await w.alice.delete(f"{w.base()}/rooms/{old['id']}")).status_code == 404
     assert (await w.api.sql("SELECT count(*) FROM game_rooms"))[0][0] == 1
     # Not listed. Listing deletes nothing; the sweeper does, without any request of the group.
-    assert (await w.bob.get(f"{w.base()}/rooms")).json() == {"rooms": []}
+    assert (await w.bob.get(f"{w.base()}/rooms")).json()["rooms"] == []
     assert (await w.api.sql("SELECT count(*) FROM game_rooms"))[0][0] == 1
     assert await w.api.app.state.games.purge_expired() == 1
     assert (await w.api.sql("SELECT count(*) FROM game_rooms"))[0][0] == 0
@@ -916,8 +926,10 @@ async def test_the_list_reads_no_state(w: World) -> None:
         "host_id",
         "players",
         "rev",
+        "options",
+        "meta",
     }
-    for column in ("state", "options", "recent_actions"):
+    for column in ("state", "recent_actions"):
         assert column not in store._OPEN.text, column
 
 
@@ -1058,7 +1070,7 @@ async def test_a_group_has_at_most_five_open_rooms(w: World) -> None:
 async def test_a_finished_room_is_not_open(w: World) -> None:
     room = await playing_pair(w)
     await act(w, w.alice, room, w.a, "finish")
-    assert (await w.alice.get(f"{w.base()}/rooms")).json() == {"rooms": []}
+    assert (await w.alice.get(f"{w.base()}/rooms")).json()["rooms"] == []
     assert (await get_room(w, w.alice, room)).json()["status"] == "finished"
 
 

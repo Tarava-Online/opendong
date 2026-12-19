@@ -3843,15 +3843,26 @@ paths:
         Rooms in `lobby` or `playing`. A room that was not changed for 24 hours is not listed;
         it is deleted when a room of the group is opened or by the sweeper of the server. 300
         reads (this list and `gamesRoom` together) per minute per account.
+
+        Also a long poll. `token` is opaque (a hash of the id, `rev`, `status` and number of
+        active players of every open room). With `after_token` and `wait` the request waits until
+        the token differs from `after_token`, at most `wait` seconds, and then answers 204. Any
+        change, open and delete of a room of the group wakes it. At most 1 waiting list request
+        per account and group (the older one is answered 204), separate from the waiting
+        requests of `gamesRoom`; over the limit of the process, or while the realtime service
+        is down, the server reads the list again every 2 seconds until `wait` is over.
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: group_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: after_token, in: query, required: false, schema: { type: string, maxLength: 64 } }
+        - { name: wait, in: query, required: false, schema: { type: integer, minimum: 0, maximum: 20, default: 0 } }
       responses:
         "200":
           description: The open rooms.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/GameRoomList" }
+        "204": { description: "`token` is still `after_token`." }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "404": { $ref: "#/components/responses/GameNotFound" }
         "503": { $ref: "#/components/responses/Unavailable" }
@@ -3863,7 +3874,13 @@ paths:
         Needs the chat right in the group (`games_locked` otherwise, also with a dependent as the
         only player). A phone is in one room of a group: opening a room leaves the first one. A
         group has at most 5 open rooms. 10 rooms per hour per account. `options` is judged by the
-        engine of the game (defaults added); it is at most 8 KiB and 2 levels deep.
+        engine of the game (defaults added); it is at most 8 KiB and 2 levels deep. `name` is
+        trimmed, at most 40 characters, with the character rules of a guest name; empty is no
+        name. `invite_person_ids` are active members of the group (at most 30, duplicates are
+        dropped); a guest, a dependent, an unknown id or an id of another group is 422
+        `invalid_action`. A game that is joined while it runs (`chance`, `truth_dare`) starts by
+        itself when its active players reach the minimum, so the answer may already be
+        `playing`.
 
         Errors: 403 `games_locked`, `level_not_allowed` (level `adult` without an adult pack for the game), `adult_confirmation_required` (level `adult` and the caller has not confirmed they are 18+); 409 `too_many_rooms`;
         422 `invalid_action` (unknown game, level or option); 429 `rate_limited`.
@@ -4315,6 +4332,8 @@ components:
         game: { type: string, minLength: 1, maxLength: 32 }
         level: { type: string, minLength: 1, maxLength: 16, description: "`family`, `friends`, `ruthless` or `adult`; `adult` is refused with 403 when the game has no adult pack loaded." }
         options: { type: object, additionalProperties: true, description: "Options of the game, validated by its engine." }
+        name: { type: [string, "null"], maxLength: 200, description: "A name for the room: trimmed, at most 40 characters (422 `invalid_action` above that), the rules of a guest name; empty is no name." }
+        invite_person_ids: { type: array, maxItems: 30, items: { type: string, format: uuid }, description: "Active members of the group who are asked to join. A guest, a dependent, an unknown id or one of another group is 422 `invalid_action`." }
     GamePlayers:
       type: object
       additionalProperties: false
@@ -4368,7 +4387,7 @@ components:
         A room as the calling phone may see it. `view` is built by the engine for the players in
         `my_player_ids` and holds no secret of any other player. Clients ignore unknown fields
         and unknown `view.phase` values.
-      required: [id, group_id, game, level, status, rev, now, deadline, host_id, is_host, my_player_ids, players, options, view]
+      required: [id, group_id, game, level, status, rev, now, deadline, host_id, is_host, my_player_ids, players, options, name, invited_person_ids, view]
       properties:
         id: { type: string, format: uuid }
         group_id: { type: string, format: uuid }
@@ -4383,26 +4402,33 @@ components:
         my_player_ids: { type: array, items: { type: string, format: uuid } }
         players: { type: array, items: { $ref: "#/components/schemas/GamePlayer" } }
         options: { type: object, additionalProperties: true }
+        name: { type: [string, "null"], description: The name given when the room was opened. }
+        invited_person_ids: { type: array, items: { type: string, format: uuid }, description: The members who were asked to join when the room was opened. }
         view:
           type: [object, "null"]
           additionalProperties: true
           description: Null in the lobby; the shape of each game is in contract/games.md.
     GameRoomSummary:
       type: object
-      required: [id, game, level, status, host_id, player_count, joined]
+      required: [id, game, level, status, host_id, host_name, name, options, player_count, joined, invited]
       properties:
         id: { type: string, format: uuid }
         game: { type: string }
         level: { type: string }
         status: { type: string, enum: [lobby, playing, finished] }
         host_id: { type: string, format: uuid }
+        host_name: { type: string, description: The display name of the host, as of now. }
+        name: { type: [string, "null"] }
+        options: { type: object, additionalProperties: true, description: "The options of the room (for `chance` it has `mode`)." }
         player_count: { type: integer }
         joined: { type: boolean, description: A player of the caller's phone is in the room. }
+        invited: { type: boolean, description: The caller was invited when the room was opened and has no active player in it. }
     GameRoomList:
       type: object
-      required: [rooms]
+      required: [rooms, token]
       properties:
         rooms: { type: array, items: { $ref: "#/components/schemas/GameRoomSummary" } }
+        token: { type: string, maxLength: 64, description: "Opaque; pass it as `after_token` to wait for a change." }
     GiftCodeInput:
       type: object
       additionalProperties: false

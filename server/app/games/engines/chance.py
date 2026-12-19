@@ -62,6 +62,27 @@ def _next_roller(s: dict) -> int | None:
     return None
 
 
+def _turn_id(s: dict) -> str | None:
+    """Whose turn it is, in every mode: in `ready` the player who rolls next, in `shown` the one
+    who rolled (None when that player has left: the turn is then free for anyone)."""
+    if s["phase"] == "ready":
+        idx = _next_roller(s)
+        return None if idx is None else s["players"][idx]["id"]
+    if s["phase"] == "shown" and 0 <= s["dice_at"] < len(s["players"]):
+        owner = s["players"][s["dice_at"]]
+        return None if owner["left"] else owner["id"]
+    return None
+
+
+def _may_turn(s: dict, player_id: str, ctx: Ctx) -> bool:
+    """`roll` and `next` are for the player whose turn it is, or for the phone of the host."""
+    if ctx.host:
+        return True
+    if s["phase"] == "shown" and _turn_id(s) is None:
+        return True  # the player who rolled has left
+    return _turn_id(s) == player_id
+
+
 def _face_weights(s: dict, player: dict) -> list[int]:
     """The six weights for this player."""
     had = [s["had"].get(p["id"], 0) for p in _eligible(s)]
@@ -219,14 +240,14 @@ class Chance:
         elif type == "roll":
             if phase != "ready":
                 raise GameError("wrong_phase")
-            if p["band"] != "adult":
+            if p["band"] != "adult" or not _may_turn(s, player_id, ctx):
                 raise GameError("not_allowed")
             s["stats"][player_id]["rolls"] += 1
             self._roll(s, ctx)
         elif type == "next":
             if phase != "shown":
                 raise GameError("wrong_phase")
-            if p["band"] != "adult":
+            if p["band"] != "adult" or not _may_turn(s, player_id, ctx):
                 raise GameError("not_allowed")
             s.update(phase="ready", picked=None, card=None, face=None, sips=None, ratings={})
         elif type == "rate":
@@ -248,6 +269,11 @@ class Chance:
     def _roll(self, s: dict, ctx: Ctx) -> None:
         mode = s["mode"]
         face = None
+        # One cursor for every mode: the player whose turn it is moves it, whoever is picked.
+        idx = _next_roller(s)
+        if idx is None:
+            raise GameError("not_enough_players")
+        s["dice_at"] = idx
         if mode in ("chore", "qahvechi"):
             exclude = set()
             if mode == "qahvechi" and s["last_picked"] and len(_eligible(s)) > 1:
@@ -260,10 +286,6 @@ class Chance:
                 item, s["used"] = draw(ctx.items, s["used"], band, band != "adult", ctx.rng)
                 s["card"] = snap(item)
         elif mode == "dice":
-            idx = _next_roller(s)
-            if idx is None:
-                raise GameError("not_enough_players")
-            s["dice_at"] = idx
             roller = s["players"][idx]
             picked = roller["id"]
             s["faces"] = _face_weights(s, roller)
@@ -340,6 +362,7 @@ class Chance:
                 "mine": {i: s["ratings"][i] for i in raters if i in mine and i in s["ratings"]},
             },
             "history": copy.deepcopy(s["history"]),
+            "turn_id": _turn_id(s),
             "progress": self._progress(s),
             "results": _results(s) if s["phase"] == "finished" else None,
             "awards": [] if s["phase"] == "finished" else None,

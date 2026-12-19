@@ -33,14 +33,14 @@ group gets 404 `not_found`. Every answer that has a room is a `Room` for the cal
 | Operation | Body | Answer |
 | --- | --- | --- |
 | `GET /` | | `{can_open, fal_iraj, adult_confirmed, games: [{game, levels, locked_levels, level_rules, min_players, max_players}]}` |
-| `GET /rooms` | | `{rooms: [RoomSummary]}`, open rooms, newest first |
-| `POST /rooms` | `{game, level, options}` | 201 `Room`; the caller has joined |
+| `GET /rooms?after_token=T&wait=S` | | `{rooms: [RoomSummary], token}`, open rooms, newest first; 204 when `token` is still T after S seconds (0 to 20; T at most 64 characters) |
+| `POST /rooms` | `{game, level, options, name?, invite_person_ids?}` | 201 `Room`; the caller has joined |
 | `GET /rooms/{room_id}?after_rev=N&wait=S` | | 200 `Room`, or 204 when `rev` is still N after S seconds (0 to 20) |
 | `POST /rooms/{room_id}/join` | `{player_ids?}` | `Room`; default the caller alone |
 | `POST /rooms/{room_id}/guests` | `{name, band?}` | `Room`; the phone must have its own player in it |
 | `POST /rooms/{room_id}/leave` | `{player_ids?}` | 204; default all players of the phone |
 | `PATCH /rooms/{room_id}/players/{player_id}` | `{band?, nokhodi?, team?, driver?}` | `Room` |
-| `POST /rooms/{room_id}/start` | `{}` | `Room`; host only |
+| `POST /rooms/{room_id}/start` | `{}` | `Room`; host only; a room that already plays is returned as it is |
 | `POST /rooms/{room_id}/actions` | `{action_id, player_id, type, data}` | `Room` |
 | `POST /rooms/{room_id}/again` | `{}` | `Room` back in `lobby` with the same players; host only |
 | `DELETE /rooms/{room_id}` | | 204; host only |
@@ -109,14 +109,41 @@ Error body as everywhere. Codes of this module:
   "host_id": "person uuid", "is_host": true, "my_player_ids": ["person uuid"],
   "players": [{"id": "person uuid", "name": "text", "dependent": false, "band": "adult",
     "nokhodi": false, "guest": false, "driver": false, "team": 0, "score": 0, "left": false}],
-  "options": {}, "view": null
+  "options": {}, "name": null, "invited_person_ids": [], "view": null
 }
 ```
 
 `status` is `lobby`, `playing` or `finished`. `team` is 0, 1 or null. `view` is null in `lobby`, and in a
 started `adult` room for a caller who has not confirmed they are 18+.
-`now` lets the phone correct its clock. `RoomSummary` is `{id, game, level, status, host_id, player_count,
-joined}`. Unknown fields and unknown `view.phase` values must not crash the app.
+`now` lets the phone correct its clock. `RoomSummary` is `{id, game, level, status, host_id, host_name, name,
+options, player_count, joined, invited}`. Unknown fields and unknown `view.phase` values must not crash the app.
+
+Amendment of 2026-12-19:
+
+- `name` (text or null) and `invited_person_ids` are set when the room is opened and shown to the members of the
+  group (every caller is one). `name` is trimmed, at most 40 characters, with the rules of a guest name; an empty
+  name is null; anything else is 422 `invalid_action`. `invite_person_ids` are active members of the group, at
+  most 30, duplicates dropped; a guest, a dependent, an unknown id or one of another group is 422
+  `invalid_action`. `options` is what the engine validated and nothing else.
+- `RoomSummary.options` is the `options` of the room (for `chance` it has `mode`), `host_name` the display name
+  of the host as of now, and `invited` is true when the caller is in the invited ids and has no active player in
+  the room.
+- `token` of the list is opaque: a hash of the sorted (room id, `rev`, `status`, number of active players) of the
+  open rooms. With `after_token` equal to the current token the request waits up to `wait` seconds for a change and
+  answers 204 when nothing changed. A change, an open and a delete of a room in the group wake it (Redis channel
+  `od:games:group:<group id>`; the payload is not used and the request reads again). Without a subscriber, or
+  without a free place, the server reads the list again every 2 seconds. At most 1 waiting list request per user
+  and group (the older one is answered 204); it is separate from the 2 waiting room requests per user and never
+  displaces one.
+- **Start by itself.** A game that can be joined while it runs (`late_join`: `truth_dare`, `chance`) goes from
+  `lobby` to `playing` as soon as its active players reach `min_players`, in the same transaction as the
+  `POST /rooms`, `join` or `guests` that added the last one, with the checks of `start` (so an `adult` room still
+  refuses a player who has not confirmed, and the room stays as it was). `chance` plays at once after opening,
+  `truth_dare` when the second player joins. `pantomime` and `esm_famil` start only with `start`. `again` still
+  returns the room to `lobby`.
+- In a game that runs and has `late_join`, `PATCH` of `band`, `nokhodi` and `driver` is allowed for the player of
+  the caller's own phone (never the host for others, never `team`); the engine's row is updated and a band below
+  `adult` must still have a pack. Everything else about `PATCH` is as before.
 
 ## 3. Engine interface
 
@@ -334,7 +361,7 @@ same answer as someone else gives 5. `confirm` adds the points and starts the ne
 
 Options: `mode`: `chore`, `qahvechi`, `dice` or `wheel`. The weights are always shown.
 
-View: `{phase, mode, card: {id, text} | null, weights: [{player_id, weight}], picked_id, face, face_weights, next_id, sips, ratings: {yes, no,
+View: `{phase, mode, card: {id, text} | null, weights: [{player_id, weight}], picked_id, face, face_weights, next_id, turn_id, sips, ratings: {yes, no,
 mine}, history: [{player_id, text, face}], progress, results, awards}`. `history` has the last 10.
 `progress` has no fixed end: `rounds` and `turns_left` are null, `turns_done` is the number of picks that
 were shown and passed on (`next`), `round` is `turns_done + 1`, `deadline` null. Stats per player: `rolls`
@@ -345,8 +372,16 @@ is `[]` when finished.
 
 | Phase | Actions |
 | --- | --- |
-| `ready` | any adult `roll` |
-| `shown` | `rate` `{"agree": true}` (not the picked one), any adult `next` |
+| `ready` | `roll` of an adult who has the turn, or of the host's phone |
+| `shown` | `rate` `{"agree": true}` (not the picked one), `next` of an adult who has the turn, or of the host's phone |
+
+**Turn (every mode).** One cursor rotates through the players that the mode can pick (`dice_at` in the state):
+`turn_id` is the player whose turn it is, in `ready` the one who rolls next, in `shown` the one who rolled (null
+when that player has left: then any adult may send `next`; null in `finished`). `roll` and `next` of anybody else are
+`not_allowed`, unless the phone of the host sends them (for the owner of the turn; the cursor moves to the owner).
+A player below `adult` still cannot send `roll` or `next`, so the host's phone plays such a turn. `dice` keeps
+`next_id`, the player who rolls after the one shown. Mode ids stay `chore`, `qahvechi`, `dice` and `wheel`; the
+app shows `dice` as «قهوه‌چی» and `qahvechi` as «مهمان‌دار».
 
 - `chore`: a chore card and a person. `weight` = 100 at the start; the picked one drops to a third, everyone else
   grows by 20, at most 300. The picked player may `swap` once per room: a new pick without them. The card stays,

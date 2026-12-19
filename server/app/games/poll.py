@@ -1,14 +1,16 @@
 """The wake-up side of the long poll (ADR-0016, decision 3).
 
-One Redis subscriber per process listens to ``od:games:room:<room id>``. The payload is the new
-``rev`` and nothing else: a woken request reads the room again, with its own access check. The
-hub holds no database session: a waiting request has none open.
+One Redis subscriber per process listens to ``od:games:room:<room id>`` and to
+``od:games:group:<group id>``. The payload is the new ``rev`` and nothing else (the group channel
+does not use it): a woken request reads again, with its own access check. The hub holds no
+database session: a waiting request has none open.
 
-Limits: at most 2 waiting requests per user (the older one is answered at once) and 2000 per
-process. A request over that limit, and every request while the subscriber has no Redis (the hub
-is not ``live``), gets no waiter: the service reads its room again from time to time and sleeps
-with ``pause`` in between. A process that is ending answers every poll at once. Neither the room
-ids nor the revisions are logged.
+Limits: at most 2 waiting room requests per user (the older one is answered at once), at most 1
+waiting list request per (user, group) (the older one is answered at once; the two kinds never
+displace each other), and 2000 per process. A request over that limit, and every request while the
+subscriber has no Redis (the hub is not ``live``), gets no waiter: the service reads again from
+time to time and sleeps with ``pause`` in between. A process that is ending answers every poll at
+once. Neither the room ids nor the revisions are logged.
 """
 
 import asyncio
@@ -25,6 +27,8 @@ logger = logging.getLogger("opendong.games")
 
 CHANNEL_PREFIX = "od:games:room:"
 PATTERN = CHANNEL_PREFIX + "*"
+GROUP_PREFIX = "od:games:group:"
+GROUP_PATTERN = GROUP_PREFIX + "*"
 MAX_WAITING_PER_USER = 2
 MAX_WAITING = 2000
 # Every call to Redis ends after this long, so a poll never hangs on a dead connection.
@@ -52,6 +56,16 @@ class Waiter:
                 await self.event.wait()
 
 
+class ListWaiter(Waiter):
+    """A waiting request for the list of rooms of one group. ``room_id`` holds the group id."""
+
+    __slots__ = ()
+
+    @property
+    def group_id(self) -> uuid.UUID:
+        return self.room_id
+
+
 def _text(value: Any) -> str:
     return value.decode("utf-8", "replace") if isinstance(value, bytes | bytearray) else str(value)
 
@@ -69,6 +83,8 @@ class RoomHub:
         self.total = total
         self._by_room: dict[uuid.UUID, set[Waiter]] = defaultdict(set)
         self._by_user: dict[uuid.UUID, list[Waiter]] = defaultdict(list)
+        self._by_group: dict[uuid.UUID, set[ListWaiter]] = defaultdict(set)
+        self._lists: dict[tuple[uuid.UUID, uuid.UUID], ListWaiter] = {}
         self._count = 0
         self._live = False
         self._armed = False
@@ -130,8 +146,39 @@ class RoomHub:
         self._count += 1
         return waiter
 
+    def register_list(self, group_id: uuid.UUID, user_id: uuid.UUID) -> ListWaiter | None:
+        """A place to wait for a change in the rooms of a group; at most one per (user, group),
+        the older request is answered. None under the same conditions as ``register``."""
+        if not self.live or self._count >= self.total:
+            return None
+        old = self._lists.get((user_id, group_id))
+        if old is not None:
+            self._remove_list(old)
+            old.displaced = True
+            old.event.set()
+        waiter = ListWaiter(group_id, user_id)
+        self._lists[(user_id, group_id)] = waiter
+        self._by_group[group_id].add(waiter)
+        self._count += 1
+        return waiter
+
     def unregister(self, waiter: Waiter) -> None:
-        self._remove(waiter)
+        if isinstance(waiter, ListWaiter):
+            self._remove_list(waiter)
+        else:
+            self._remove(waiter)
+
+    def _remove_list(self, waiter: ListWaiter) -> None:
+        key = (waiter.user_id, waiter.group_id)
+        if self._lists.get(key) is not waiter:
+            return
+        del self._lists[key]
+        group = self._by_group.get(waiter.group_id)
+        if group is not None:
+            group.discard(waiter)
+            if not group:
+                del self._by_group[waiter.group_id]
+        self._count -= 1
 
     def _remove(self, waiter: Waiter) -> bool:
         room = self._by_room.get(waiter.room_id)
@@ -157,9 +204,16 @@ class RoomHub:
         for waiter in list(self._by_room.get(room_id, ())):
             waiter.event.set()
 
+    def _wake_group(self, group_id: uuid.UUID) -> None:
+        for waiter in list(self._by_group.get(group_id, ())):
+            waiter.event.set()
+
     def _wake_all(self) -> None:
         for waiters in list(self._by_room.values()):
             for waiter in list(waiters):
+                waiter.event.set()
+        for lists in list(self._by_group.values()):
+            for waiter in list(lists):
                 waiter.event.set()
 
     # ------------------------------------------------------------------ publishing
@@ -167,9 +221,17 @@ class RoomHub:
         """After the commit. Wakes this process directly and tells the others through Redis; a
         Redis failure is logged without ids and never reaches the caller."""
         self._wake(room_id)
+        await self._send(CHANNEL_PREFIX + str(room_id), str(rev))
+
+    async def publish_group(self, group_id: uuid.UUID) -> None:
+        """After the commit of any room change, open or delete in the group: the lists wait."""
+        self._wake_group(group_id)
+        await self._send(GROUP_PREFIX + str(group_id), "1")
+
+    async def _send(self, channel: str, payload: str) -> None:
         try:
             async with asyncio.timeout(REDIS_TIMEOUT_SECONDS):
-                await self.redis.publish(CHANNEL_PREFIX + str(room_id), str(rev))
+                await self.redis.publish(channel, payload)
         except _REDIS_ERRORS as exc:
             logger.warning("games publish failed (%s)", type(exc).__name__)
 
@@ -181,7 +243,7 @@ class RoomHub:
                 pubsub = self.redis.pubsub()
                 self._watch_reconnects(pubsub)
                 async with asyncio.timeout(REDIS_TIMEOUT_SECONDS):
-                    await pubsub.psubscribe(PATTERN)
+                    await pubsub.psubscribe(PATTERN, GROUP_PATTERN)
                 self._armed = True
                 self._live = True
                 self._tried.set()
@@ -232,10 +294,14 @@ class RoomHub:
         if _text(message.get("type")) != "pmessage":
             return
         channel = _text(message.get("channel"))
-        if not channel.startswith(CHANNEL_PREFIX):
+        group = channel.startswith(GROUP_PREFIX)
+        if not group and not channel.startswith(CHANNEL_PREFIX):
             return
         try:
-            room_id = uuid.UUID(channel[len(CHANNEL_PREFIX) :])
+            key = uuid.UUID(channel[len(GROUP_PREFIX if group else CHANNEL_PREFIX) :])
         except ValueError:
             return
-        self._wake(room_id)
+        if group:
+            self._wake_group(key)
+        else:
+            self._wake(key)

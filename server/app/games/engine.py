@@ -51,6 +51,7 @@ class Ctx:
     rng: random.Random
     items: Sequence[PackItem]  # the pack of the game, already cut to the level of the room
     level: str = "family"  # the level of the room
+    host: bool = False  # the phone of the host sends this action (only ``apply`` is told)
 
 
 class GameError(Exception):

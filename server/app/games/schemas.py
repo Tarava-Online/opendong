@@ -13,6 +13,10 @@ class RoomCreateIn(Strict):
     game: str = Field(min_length=1, max_length=32)
     level: str = Field(min_length=1, max_length=16)
     options: dict[str, Any] = Field(default_factory=dict)
+    # Trimmed and checked like the name of a guest (40 characters); empty is no name.
+    name: str | None = Field(default=None, max_length=200)
+    # Active members of the group who are asked to join; the rest is refused by the service.
+    invite_person_ids: list[uuid.UUID] = Field(default_factory=list, max_length=30)
 
 
 class PlayersIn(Strict):
@@ -102,6 +106,8 @@ class RoomOut(BaseModel):
     my_player_ids: list[uuid.UUID]
     players: list[RoomPlayerOut]
     options: dict[str, Any]
+    name: str | None
+    invited_person_ids: list[uuid.UUID]
     view: dict[str, Any] | None
 
 
@@ -111,9 +117,14 @@ class RoomSummaryOut(BaseModel):
     level: str
     status: str
     host_id: uuid.UUID
+    host_name: str
+    name: str | None
+    options: dict[str, Any]
     player_count: int
     joined: bool
+    invited: bool
 
 
 class RoomListOut(BaseModel):
     rooms: list[RoomSummaryOut]
+    token: str
