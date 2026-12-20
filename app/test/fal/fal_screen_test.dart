@@ -418,7 +418,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byKey(const Key('fal-iraj-badge')),
-          matching: find.text('+۱۸'),
+          matching: find.text('رک ۱۸+'),
         ),
         findsOneWidget,
       );

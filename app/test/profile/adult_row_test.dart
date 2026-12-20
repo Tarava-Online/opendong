@@ -41,7 +41,7 @@ void main() {
     final fakes = _fakes(confirmed: false);
     await openProfile(tester, fakes);
     await _reveal(tester);
-    expect(find.text('محتوای +۱۸'), findsOneWidget);
+    expect(find.text('محتوای رک'), findsOneWidget);
     expect(_stateText(tester), 'تأیید نشده');
     expect(authStateOf(tester).user!.adultConfirmed, isFalse);
 

@@ -64,7 +64,7 @@ void main() {
     expect(find.text('fal-opened'), findsOneWidget);
   });
 
-  testWidgets('the Iraj Mirza tile follows the fal tile, closed and +18', (
+  testWidgets('the Iraj Mirza tile follows the fal tile, closed and spicy', (
     tester,
   ) async {
     await _pumpHome(tester);
@@ -105,7 +105,7 @@ void main() {
     expect(
       find.descendant(
         of: find.byKey(const Key('game-fal-iraj')),
-        matching: find.text('+۱۸'),
+        matching: find.text('رک ۱۸+'),
       ),
       findsOneWidget,
     );
@@ -125,7 +125,7 @@ void main() {
         expect(
           find.descendant(
             of: find.byKey(const Key('game-fal-iraj')),
-            matching: find.text('+۱۸'),
+            matching: find.text('رک ۱۸+'),
           ),
           findsOneWidget,
         );

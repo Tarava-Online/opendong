@@ -234,7 +234,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   }
 }
 
-/// «محتوای +۱۸»: whether the account confirmed its age, with the one action
+/// «محتوای رک»: whether the account confirmed its age, with the one action
 /// that changes it.
 class _AdultTile extends StatelessWidget {
   const _AdultTile({

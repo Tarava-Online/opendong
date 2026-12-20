@@ -97,7 +97,7 @@ void main() {
       final background = surface.color!;
       for (final text in [
         find.text('تأیید سن'),
-        find.textContaining('محتوای +۱۸ فقط برای بزرگسالان است'),
+        find.textContaining('محتوای رک مخصوص بزرگسالان است'),
         find.text('بالای ۱۸ سال دارم'),
       ]) {
         final color = tester.widget<RichText>(
@@ -132,7 +132,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(_sheet), findsOneWidget);
       expect(find.text('تأیید سن'), findsOneWidget);
-      expect(find.textContaining('محتوای +۱۸ فقط برای بزرگسالان است'),
+      expect(find.textContaining('محتوای رک مخصوص بزرگسالان است'),
           findsOneWidget);
       expect(find.text('بالای ۱۸ سال دارم'), findsOneWidget);
       expect(find.text('انصراف'), findsOneWidget);

@@ -108,7 +108,7 @@ class GameInfo {
 
   bool get known => GameIds.known.contains(game);
 
-  /// Whether the «+۱۸» badge shows on the tile. Against a server that sends no
+  /// Whether the spicy badge shows on the tile. Against a server that sends no
   /// `locked_levels` the two games that have an adult level show it.
   bool get adultLocked =>
       lockedLevels?.contains(Levels.adult) ??
