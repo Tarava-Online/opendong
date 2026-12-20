@@ -73,7 +73,8 @@ _ACCOUNT_CHECK = """  IF NOT EXISTS (SELECT 1 FROM public.users u
   END IF;
 """
 
-_SWITCH_AND_CODE = """  -- A gift means nothing while the switch is off, so it must not use up a place.
+_SWITCH_AND_CODE = """  -- A gift means nothing while the switch is off,
+  -- so it must not use up a place.
   IF NOT public.billing_enforced() THEN
     RETURN 'invalid';
   END IF;
