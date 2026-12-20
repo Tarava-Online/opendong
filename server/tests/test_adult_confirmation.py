@@ -321,10 +321,11 @@ def test_the_chain_is_linear_and_in_order() -> None:
     script = ScriptDirectory.from_config(alembic_config("postgresql://x"))
     assert len(script.get_heads()) == 1
     chain = [r.revision for r in script.walk_revisions()]
-    assert chain[:4] == [
+    assert chain[:5] == [
+        "0030_gift_no_email",
         "0029_adult_confirmation",
         "0028_games",
         "0027_bearer_consent",
         "0026_activity_push",
     ]
-    assert chain[4] == "0024_gift_codes"
+    assert chain[5] == "0024_gift_codes"

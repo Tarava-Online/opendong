@@ -110,7 +110,6 @@ void main() {
       'gift_active': ('گروه همین حالا یک هدیهٔ فعال دارد', 'The group already has a running gift'),
       'gift_photos_only': ('با هدیهٔ گروه فقط عکس می‌توانی بفرستی', 'With the group gift you can send photos only'),
       'gift_full': ('جای عکس‌های هدیه پر شده است', 'There is no room left for photos of the gift'),
-      'email_not_verified': ('اول ایمیلت را تأیید کن: پروفایل، بخش امنیت', 'Verify your email first: Profile, Security'),
       'rate_limited': ('تلاش‌های زیاد؛ کمی بعد دوباره امتحان کن', null),
     };
     for (final MapEntry(key: wire, value: (fa, en)) in codes.entries) {

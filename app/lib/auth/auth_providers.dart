@@ -95,11 +95,6 @@ class AuthState {
   /// Signed in, but the profile has not been loaded yet: the shell stays
   /// closed until it has been.
   bool get needsProfile => status == AuthStatus.signedIn && user == null;
-
-  /// A loaded profile without a verified email. The email is optional
-  /// (ADR-0018): this only drives a reminder, never a gate.
-  bool get lacksEmail =>
-      status == AuthStatus.signedIn && user != null && user!.email == null;
 }
 
 final authControllerProvider = NotifierProvider<AuthController, AuthState>(

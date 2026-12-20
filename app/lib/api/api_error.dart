@@ -97,7 +97,6 @@ enum ApiErrorCode {
   giftActive('gift_active'),
   giftPhotosOnly('gift_photos_only'),
   giftFull('gift_full'),
-  emailNotVerified('email_not_verified'),
 
   /// 422: the body did not match the schema (FastAPI `detail` list).
   validation('validation'),

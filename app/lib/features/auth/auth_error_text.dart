@@ -195,8 +195,6 @@ String authErrorText(AppLocalizations l10n, ApiException e) {
       return l10n.errorGiftPhotosOnly;
     case ApiErrorCode.giftFull:
       return l10n.errorGiftFull;
-    case ApiErrorCode.emailNotVerified:
-      return l10n.errorEmailNotVerified;
     case ApiErrorCode.validation:
       return l10n.errorValidation;
     case ApiErrorCode.unknown:

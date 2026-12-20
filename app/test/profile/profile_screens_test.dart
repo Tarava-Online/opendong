@@ -475,33 +475,12 @@ void main() {
       expect(find.text('new@example.org'), findsOneWidget);
     });
 
-    testWidgets('change email runs the email flow and returns', (tester) async {
-      final fakes = await open(tester, (r) {
-        return r.path == '/v1/me/email'
-            ? jsonBody(202, meJson(pendingEmail: 'new@example.org'))
-            : jsonBody(200, meJson(email: 'new@example.org'));
-      });
-      await tapVisible(tester, find.text('تغییر ایمیل'));
-      // Can be left, unlike the mandatory step.
-      expect(find.byType(BackButton), findsOneWidget);
-      expect(find.text('خروج'), findsNothing);
-      await tester.enterText(_field(0), 'new@example.org');
-      await tester.enterText(_field(1), 'old password');
-      await tester.ensureVisible(find.text('ارسال کد تأیید'));
-      await tester.tap(find.text('ارسال کد تأیید'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 50));
-      expect(fakes.calls.single.body, {
-        'email': 'new@example.org',
-        'current_password': 'old password',
-      });
-      await tester.enterText(_field(0), '123456');
-      await tapVisible(tester, find.text('تأیید'));
-
-      expect(fakes.calls.last.path, '/v1/me/email/verify');
-      // Back on the security screen with the new address.
+    testWidgets('nothing sends the user to the email page', (tester) async {
+      await open(tester, (r) => errorBody(500, 'x'), me: meJson(email: null));
       expect(find.text('ثبت رمز جدید'), findsOneWidget);
-      expect(find.text('new@example.org'), findsOneWidget);
+      expect(find.text('افزودن ایمیل بازیابی'), findsNothing);
+      expect(find.text('تغییر ایمیل'), findsNothing);
+      expect(find.text('بدون ایمیل تأییدشده، رمز عبور قابل بازیابی نیست.'), findsNothing);
     });
   });
 
