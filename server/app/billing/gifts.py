@@ -34,7 +34,6 @@ _STATE = text(
 _REDEEM = text("SELECT gift_redeem(:code)")
 _REFUSALS = {
     "not_found": (404, "not_found"),
-    "email_not_verified": (403, "email_not_verified"),
     "invalid": (404, "invalid_gift_code"),
     "account_used": (409, "gift_account_used"),
     "group_used": (409, "gift_group_used"),

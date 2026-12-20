@@ -1,16 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
 import '../../auth/auth_providers.dart';
 import '../../l10n/gen/app_localizations.dart';
-import '../../router/app_router.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
 import '../auth/auth_widgets.dart';
 import 'profile_widgets.dart';
 
-/// Change the password, and see or replace the recovery email.
+/// Change the password, and see the email the account already has.
 class SecurityScreen extends ConsumerStatefulWidget {
   const SecurityScreen({super.key});
 
@@ -116,29 +114,19 @@ class _SecurityScreenState extends ConsumerState<SecurityScreen>
             ),
           ),
         ),
-        SizedBox(height: tokens.spaceLg),
-        AuthCard(
-          children: [
-            Text(l10n.emailSectionTitle, style: title),
-            if (user?.email != null)
-              address(l10n.verifiedEmailLabel, user!.email!),
-            if (user?.pendingEmail != null)
-              address(l10n.pendingEmailLabel, user!.pendingEmail!),
-            if (user?.email == null)
-              Text(
-                l10n.uxAuthNoRecoveryWithoutEmail,
-                style: AppTypography.bodySm.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-            OutlinedButton(
-              onPressed: () => context.push(AppRoutes.profileEmail),
-              child: Text(
-                user?.email == null ? l10n.uxAuthAddEmail : l10n.changeEmail,
-              ),
-            ),
-          ],
-        ),
+        // Only what the account already has; nothing here asks for an email.
+        if (user?.email != null || user?.pendingEmail != null) ...[
+          SizedBox(height: tokens.spaceLg),
+          AuthCard(
+            children: [
+              Text(l10n.emailSectionTitle, style: title),
+              if (user?.email != null)
+                address(l10n.verifiedEmailLabel, user!.email!),
+              if (user?.pendingEmail != null)
+                address(l10n.pendingEmailLabel, user!.pendingEmail!),
+            ],
+          ),
+        ],
       ],
     );
   }

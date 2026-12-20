@@ -3738,10 +3738,11 @@ paths:
         The server folds the code before it compares: case, surrounding and inner spaces,
         zero-width characters, Arabic and Persian digits, Arabic yeh and kaf.
 
-        Errors: `email_not_verified` (403); `invalid_gift_code` (404: unknown, stopped or past
+        An email address is not needed: an account without one can use a code.
+
+        Errors: `invalid_gift_code` (404: unknown, stopped or past
         its last day, or the server does not enforce entitlements; one answer for all); 409 `gift_used_up` (the code reached its number of
-        groups), `gift_account_used` (this account, or another one with the same verified email,
-        used it for another group),
+        groups), `gift_account_used` (this account used it for another group),
         `gift_group_used` (another member used it for this group), `gift_active` (the group has
         a running gift of another code). 20 calls per hour per account; failed codes are limited
         to 10 per hour per account and 60 per hour per address (429).
@@ -3765,11 +3766,6 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/GroupGiftState" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403":
-          description: "`email_not_verified`."
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
         "404":
           description: "`not_found` (the group) or `invalid_gift_code`."
           content:
@@ -4556,7 +4552,7 @@ components:
             purchase_not_found, purchase_bound_to_another_account, billing_unavailable (plus
             rate_limited).
             Gift codes (ADR-0011): invalid_gift_code, gift_used_up, gift_account_used,
-            gift_group_used, gift_active, email_not_verified (plus not_found, rate_limited).
+            gift_group_used, gift_active (plus not_found, rate_limited).
             Game codes (ADR-0016): games_locked, level_not_allowed, adult_confirmation_required,
             not_allowed, wrong_phase,
             not_enough_players, room_full, too_many_rooms, invalid_action, fal_unavailable

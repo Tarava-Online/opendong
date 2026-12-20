@@ -88,8 +88,8 @@ abstract final class AppRoutes {
         if (auth.needsProfile) {
           return location == profileGate ? null : profileGate;
         }
-        // The email is optional (ADR-0018): its page is reached from the
-        // profile or the reminder card, never forced.
+        // The email is optional (ADR-0018) and nothing asks for it: no gate,
+        // no reminder, no link to its page.
         final isAuthRoute =
             _signedOutRoutes.contains(location) ||
             location == splash ||

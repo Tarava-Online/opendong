@@ -106,8 +106,7 @@ async def state(user: User, group: dict) -> dict:
 
 
 async def start(db_env: DbEnv, user: User, group: dict, **code: object) -> dict:
-    """A code and a running gift of ``group``."""
-    await verify(db_env, user)
+    """A code and a running gift of ``group``. ``user`` has no email address: none is needed."""
     await make_code(db_env, **code)
     r = await redeem(user, group)
     assert r.status_code == 201, r.text
@@ -223,13 +222,46 @@ async def test_a_replay_answers_200_and_changes_nothing(
     assert (await state(world.alice, world.group))["gift"] is None
 
 
+async def emails(db_env: DbEnv) -> list[tuple]:
+    return await admin_query(
+        db_env.admin_url, "SELECT email, email_verified_at FROM users WHERE email IS NOT NULL"
+    )
+
+
 @pytest.mark.usefixtures("enforced")
-async def test_the_email_must_be_verified(db_env: DbEnv, world: World) -> None:  # noqa: F811
+async def test_an_account_without_email_starts_a_gift(
+    db_env: DbEnv,
+    world: World,  # noqa: F811
+) -> None:
+    """No email address and none verified, anywhere: the code works all the same."""
+    assert await emails(db_env) == []
     await make_code(db_env)
-    assert error(await redeem(world.alice, world.group)) == (403, "email_not_verified")
-    # Not even whether the code exists is told before that.
-    assert error(await redeem(world.alice, world.group, "nothing")) == (403, "email_not_verified")
-    assert await uses(db_env) == 0
+    assert (await state(world.alice, world.group))["can_redeem"] is True  # (e)
+    r = await redeem(world.alice, world.group)
+    assert r.status_code == 201, r.text  # (a)
+    assert r.json()["gift"]["active"] is True
+    assert await uses(db_env) == 1
+    rows = await admin_query(
+        db_env.admin_url, "SELECT kind, group_id, max_photos FROM entitlement_grants ORDER BY kind"
+    )
+    assert rows == [("chat", uid(world.group), None), ("media", uid(world.group), 20)]
+    assert (await state(world.bob, world.group))["gift"]["active"] is True
+    assert await emails(db_env) == []
+
+
+@pytest.mark.usefixtures("enforced")
+async def test_an_unverified_address_does_not_matter_either(
+    db_env: DbEnv,
+    world: World,  # noqa: F811
+) -> None:
+    await admin_query(
+        db_env.admin_url,
+        "UPDATE users SET email = 'pending@example.org', email_verified_at = NULL WHERE id = :u",
+        u=uid(world.alice),
+    )
+    await make_code(db_env)
+    assert (await state(world.alice, world.group))["can_redeem"] is True
+    assert (await redeem(world.alice, world.group)).status_code == 201
 
 
 @pytest.mark.usefixtures("enforced")
@@ -256,9 +288,8 @@ async def test_once_per_account_and_once_per_group(
 ) -> None:
     await start(db_env, world.alice, world.group)
     second = await world.alice.create_group("Second")
-    assert error(await redeem(world.alice, second)) == (409, "gift_account_used")
-    await verify(db_env, world.bob)
-    assert error(await redeem(world.bob, world.group)) == (409, "gift_group_used")
+    assert error(await redeem(world.alice, second)) == (409, "gift_account_used")  # (c)
+    assert error(await redeem(world.bob, world.group)) == (409, "gift_group_used")  # (b)
     # Also after the gift ended.
     await end_gifts(db_env)
     assert error(await redeem(world.alice, second)) == (409, "gift_account_used")
@@ -267,28 +298,32 @@ async def test_once_per_account_and_once_per_group(
 
 
 @pytest.mark.usefixtures("enforced")
-async def test_two_accounts_with_one_address_use_a_code_once(
+async def test_a_shared_address_no_longer_links_accounts(
     db_env: DbEnv,
     world: World,  # noqa: F811
 ) -> None:
-    async def address(user: User, mail: str, verified: bool = True) -> None:
+    """The address is not looked at any more: the limits are per account, per group and the
+    number of groups of the code."""
+    await start(db_env, world.alice, world.group)
+    for user in (world.alice, world.eve):
         await admin_query(
             db_env.admin_url,
-            "UPDATE users SET email = :m, email_verified_at = CASE WHEN :v THEN now() END "
-            "WHERE id = :u",
-            m=mail,
-            v=verified,
+            "UPDATE users SET email = 'one@example.org', email_verified_at = now() WHERE id = :u",
             u=uid(user),
         )
-
-    await start(db_env, world.alice, world.group)
-    await address(world.alice, "one@example.org")
-    await address(world.eve, "One@example.org")
-    assert error(await redeem(world.eve, world.other)) == (409, "gift_account_used")
-    assert await uses(db_env) == 1
-    # An address that the first account did not confirm blocks nobody.
-    await address(world.alice, "one@example.org", verified=False)
     assert (await redeem(world.eve, world.other)).status_code == 201
+    assert await uses(db_env) == 2
+
+
+@pytest.mark.usefixtures("enforced")
+async def test_the_number_of_groups_still_limits_a_code(
+    db_env: DbEnv,
+    world: World,  # noqa: F811
+) -> None:
+    await make_code(db_env, groups=1)  # (d)
+    assert (await redeem(world.alice, world.group)).status_code == 201
+    assert error(await redeem(world.eve, world.other)) == (409, "gift_used_up")
+    assert await uses(db_env) == 1
 
 
 @pytest.mark.usefixtures("enforced")
@@ -411,6 +446,38 @@ async def test_the_gift_of_one_group_gives_nothing_in_another(
     assert error(r) == READ_ONLY
 
 
+@pytest.mark.usefixtures("enforced")
+async def test_a_second_tenant_cannot_see_or_use_the_grants_of_the_first(
+    db_env: DbEnv,
+    world: World,  # noqa: F811
+    app_sessionmaker: Sm,
+) -> None:
+    """Nobody here has an email address. The gift of ``world.group`` belongs to it alone."""
+    await start(db_env, world.alice, world.group)
+    # eve, of the other group, sees no gift there and may start her own.
+    assert await state(world.eve, world.other) == {"can_redeem": True, "gift": None}
+    assert error(await world.eve.get(gift_url(world.group))) == NOT_FOUND
+    # Her group is not open by the gift of the first one.
+    room = await call(
+        app_sessionmaker, world.eve.id, world.other["id"], "SELECT * FROM media_gift_room()"
+    )
+    assert room == [(False, False)]
+    # With her ids in the session but the group of the first, the database answers nothing.
+    for sql in ("SELECT * FROM gift_state()", "SELECT * FROM media_gift_room()"):
+        rows = await call(app_sessionmaker, world.eve.id, world.group["id"], sql)
+        assert rows in ([], [(False, False)]), sql
+    assert error(await redeem(world.eve, world.group)) == NOT_FOUND
+    granted = await admin_query(
+        db_env.admin_url,
+        "SELECT DISTINCT group_id FROM entitlement_grants WHERE max_photos IS NOT NULL "
+        "OR kind = 'chat'",
+    )
+    assert granted == [(uid(world.group),)]
+    # Her own start leaves the first group's grants alone.
+    assert (await redeem(world.eve, world.other)).status_code == 201
+    assert await uses(db_env) == 2
+
+
 async def call(sm: Sm, user: str, group: str, sql: str, **params: object) -> list[tuple]:
     """``sql`` as the application role with raw settings (also empty ones)."""
     async with sm() as s, s.begin():
@@ -430,7 +497,6 @@ async def test_the_database_judges_the_caller_below_the_service(
     app_sessionmaker: Sm,
 ) -> None:
     await start(db_env, world.alice, world.group)
-    await verify(db_env, world.eve)
     a, b = world.group["id"], world.other["id"]
     strangers = [(world.eve.id, a), (world.alice.id, b), ("", ""), ("", a), (world.eve.id, "")]
     for user, group in strangers:
@@ -868,8 +934,31 @@ async def _refuses_downgrade(db_env: DbEnv, why: str) -> None:
         )
     assert why in str(excinfo.value)
     assert await admin_query(db_env.admin_url, "SELECT version_num FROM alembic_version") == [
-        ("0029_adult_confirmation",)
+        ("0030_gift_no_email",)
     ]
+
+
+@pytest.mark.usefixtures("no_receipts")
+def test_0030_downgrade_restores_the_body_of_0024(db_env: DbEnv) -> None:
+    cfg, url = alembic_config(db_env.owner_url), db_env.admin_url
+    command.downgrade(cfg, "0029_adult_confirmation")
+    old_schema, old = _schema(url), _bodies(url)
+    assert "email_not_verified" in str(old)
+    command.upgrade(cfg, "head")
+    new_schema, new = _schema(url), _bodies(url)
+    assert new != old and "email_not_verified" not in str(new)
+
+    # Grants and owners are those of 0024; only the definition of gift_redeem itself differs.
+    def without_gift_redeem(schema: dict) -> dict:
+        keep = lambda r: not str(r[0]).startswith("gift_redeem")  # noqa: E731
+        return {k: [r for r in rows if keep(r)] for k, rows in schema.items()}
+
+    assert without_gift_redeem(new_schema) == without_gift_redeem(old_schema)
+    assert "'account_used'" in str(new)  # the per account and per group judgements stay
+    command.downgrade(cfg, "0029_adult_confirmation")
+    assert _schema(url) == old_schema and _bodies(url) == old
+    command.upgrade(cfg, "head")
+    assert _bodies(url) == new
 
 
 @pytest.mark.usefixtures("enforced")

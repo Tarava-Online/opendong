@@ -29,9 +29,8 @@ class SessionStore {
   /// device. Never logged.
   static const inviteCodesKey = 'invite_codes';
 
-  /// When the "add a recovery email" card may show again: milliseconds since
-  /// the epoch, as text. A time only, nothing of the account; dropped with the
-  /// session, so the next account on this phone sees the card.
+  /// Left by an older version, which hid a "add a recovery email" card until
+  /// this time. Nothing writes it now; it is only deleted with the session.
   static const emailCardHiddenUntilKey = 'email_card_hidden_until';
 
   final SecureKeyValueStore _kv;
@@ -76,32 +75,6 @@ class SessionStore {
 
   Future<void> saveLastGroupId(String groupId) =>
       _serialized(() => _kv.write(lastGroupIdKey, groupId));
-
-  /// Null when the card was never hidden, or the time cannot be read.
-  Future<DateTime?> readEmailCardHiddenUntil() => _serialized(() async {
-    try {
-      final raw = await _kv.read(emailCardHiddenUntilKey);
-      final millis = raw == null ? null : int.tryParse(raw);
-      return millis == null
-          ? null
-          : DateTime.fromMillisecondsSinceEpoch(millis);
-    } on Exception {
-      return null;
-    }
-  });
-
-  /// A storage failure only means the card comes back sooner.
-  Future<void> saveEmailCardHiddenUntil(DateTime until) =>
-      _serialized(() async {
-        try {
-          await _kv.write(
-            emailCardHiddenUntilKey,
-            '${until.millisecondsSinceEpoch}',
-          );
-        } on Exception {
-          // Hidden for this run only.
-        }
-      });
 
   Future<String?> readRefreshToken() =>
       _serialized(() => _kv.read(refreshTokenKey));

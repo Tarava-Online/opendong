@@ -295,10 +295,11 @@ photos for a limited time, free. Codes are never sold. Live location is not part
 - **The gift** is two group grants (`chat` and `media`) with the same end, made when a member uses
   the code. The first code: 30 days from its use, at most 50 groups, 20 photos and 30 MiB
   (31,457,280 bytes) per group, usable until 2027-01-02. All numbers are columns of the code.
-- **Who:** any active member with a verified email. Once per account and once per group for each
-  code (unique constraints), never while the group has another running gift. Accounts with the
-  same verified email count as one. This slows down a person with many accounts, it does not stop
-  them: the number of groups is the real limit. With enforcement off no code can be used.
+- **Who:** any active member. Once per account and once per group for each code (unique
+  constraints), never while the group has another running gift. A verified email was required at
+  first and is not any more (migration 0030, decided 2026-12-20): email is optional, and a
+  throwaway address passed the check anyway. A person with many accounts is slowed down, not
+  stopped: the number of groups is the real limit. With enforcement off no code can be used.
 - **A code is public** (it is posted on Instagram), so the limits are the lock, not the secrecy.
   It is stored folded and readable in a table the application role cannot read. Counting and
   inserting happen under a lock on the group, then on the code, so the cap cannot be passed.

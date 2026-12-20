@@ -558,36 +558,21 @@ void main() {
       await tester.pump(const Duration(seconds: 61));
     });
 
-    testWidgets('verify success closes the page and the reminder goes', (
+    testWidgets('signed in without an email lands on the events home, no prompt', (
       tester,
     ) async {
-      final adapter = backend();
-      final kv = MemoryKeyValueStore();
       await pumpApp(
         tester,
         overrides: [
-          ...fakeBackendOverrides(adapter, kv: kv),
+          ...fakeBackendOverrides(backend()),
           authControllerProvider.overrideWith(NeedsEmailAuthController.new),
         ],
       );
-      // Signed in without an email lands on the events home, not a gate.
       expect(find.text('دورهمی‌ها'), findsWidgets);
-      expect(find.text('برای بازیابی رمز یک ایمیل اضافه کن'), findsOneWidget);
-      await tester.tap(find.text('افزودن'));
-      await tester.pumpAndSettle();
-      await _sendEmail(tester, 'sara@example.org');
-      await tester.enterText(find.byType(EditableText), '۱۲۳۴۵۶');
-      await tester.tap(find.text('تأیید'));
-      await tester.pumpAndSettle();
-
-      expect((adapter.requests.last.body as Map)['code'], '۱۲۳۴۵۶'); // as typed
-      expect(find.text('ارسال کد تأیید'), findsNothing);
-      expect(find.text('دورهمی‌ها'), findsWidgets);
+      // No card, no button: nothing sends the user to the email page.
       expect(find.text('برای بازیابی رمز یک ایمیل اضافه کن'), findsNothing);
-      // Nothing about the email or the code is stored.
-      expect(kv.data.values.any((v) => v.contains('example.org')), isFalse);
-      expect(kv.data.values.any((v) => v.contains('۱۲۳۴۵۶')), isFalse);
-      expect(kv.data.values.any((v) => v.contains('my password 1')), isFalse);
+      expect(find.text('افزودن'), findsNothing);
+      expect(find.text('ارسال کد تأیید'), findsNothing);
     });
 
     testWidgets('a wrong code shows the invalid_code message and stays', (
@@ -745,7 +730,6 @@ void main() {
       );
       for (final state in [noEmail, pending]) {
         expect(state.needsProfile, isFalse);
-        expect(state.lacksEmail, isTrue);
         expect(AppRoutes.redirectFor(state, '/events'), isNull);
         expect(AppRoutes.redirectFor(state, '/profile'), isNull);
         expect(AppRoutes.redirectFor(state, '/profile/email'), isNull);

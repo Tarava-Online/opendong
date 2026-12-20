@@ -26,7 +26,6 @@ import '../expenses/expense_format.dart';
 import '../groups/group_switcher.dart';
 import '../groups/group_widgets.dart';
 import 'cover_widgets.dart';
-import 'email_reminder_card.dart';
 import 'event_format.dart';
 import 'event_widgets.dart';
 import 'home_summary.dart';
@@ -146,7 +145,6 @@ class _EventList extends ConsumerWidget {
 
     final items = <Widget>[
       if (decorated) ...[const SkinBanner(), SizedBox(height: tokens.spaceMd)],
-      const EmailReminderCard(),
       const HomeSummary(),
       SizedBox(height: tokens.spaceLg),
       // Wrapped, not scrolled: large text moves a chip to the next line.
