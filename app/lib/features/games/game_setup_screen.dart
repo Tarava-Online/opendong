@@ -10,6 +10,7 @@ import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
 import '../groups/group_widgets.dart';
 import 'adult_confirm_sheet.dart';
+import 'fun_badge.dart';
 import 'game_style.dart';
 import 'games_text.dart';
 import 'lobby_screen.dart' show GuestDialog;
@@ -443,12 +444,14 @@ class _GameSetupScreenState extends ConsumerState<GameSetupScreen> {
                 color: tone.accentSoft,
                 borderRadius: BorderRadius.circular(16),
               ),
-              child: Text(
-                levelName(l10n, _level),
-                style: AppTypography.labelLg.copyWith(
-                  color: tone.onAccentSoft,
-                ),
-              ),
+              child: _level == Levels.adult
+                  ? FunBadge(label: l10n.gamesAdultBadge)
+                  : Text(
+                      levelName(l10n, _level),
+                      style: AppTypography.labelLg.copyWith(
+                        color: tone.onAccentSoft,
+                      ),
+                    ),
             ),
           ],
         ),
@@ -638,11 +641,20 @@ class _GameSetupScreenState extends ConsumerState<GameSetupScreen> {
           borderRadius: BorderRadius.circular(24),
         ),
         child: ok
-            ? Text(
-                levelName(l10n, level),
-                style: AppTypography.labelLg,
-                textAlign: TextAlign.center,
-              )
+            ? (level == Levels.adult
+                  ? FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: FunBadge(
+                        key: const Key('level-spicy-badge'),
+                        label: l10n.gamesAdultBadge,
+                        compact: true,
+                      ),
+                    )
+                  : Text(
+                      levelName(l10n, level),
+                      style: AppTypography.labelLg,
+                      textAlign: TextAlign.center,
+                    ))
             : FittedBox(
                 fit: BoxFit.scaleDown,
                 child: Column(
@@ -651,17 +663,26 @@ class _GameSetupScreenState extends ConsumerState<GameSetupScreen> {
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(
-                          levelName(l10n, level),
-                          style: AppTypography.labelLg.copyWith(
+                        if (level == Levels.adult)
+                          FunBadge(
+                            key: const Key('level-spicy-badge'),
+                            label: l10n.gamesAdultBadge,
+                            locked: true,
+                            compact: true,
+                          )
+                        else ...[
+                          Text(
+                            levelName(l10n, level),
+                            style: AppTypography.labelLg.copyWith(
+                              color: scheme.outline,
+                            ),
+                          ),
+                          Icon(
+                            Icons.lock_outline,
+                            size: 14,
                             color: scheme.outline,
                           ),
-                        ),
-                        Icon(
-                          Icons.lock_outline,
-                          size: 14,
-                          color: scheme.outline,
-                        ),
+                        ],
                       ],
                     ),
                     Text(

@@ -10,6 +10,7 @@ import '../../router/app_router.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
 import '../games/adult_confirm_sheet.dart';
+import '../games/fun_badge.dart';
 import '../profile/profile_widgets.dart';
 import 'fal_frame.dart';
 
@@ -56,7 +57,7 @@ void _pushIraj(BuildContext context, {required bool replace}) {
 }
 
 /// «حافظ» | «ایرج میرزا»: the second one is the adult fal; it follows the
-/// catalog's `fal_iraj` and carries the «+۱۸» pill.
+/// catalog's `fal_iraj` and carries the spicy badge.
 class FalAuthorSelector extends ConsumerWidget {
   const FalAuthorSelector({required this.current, super.key});
 
@@ -89,29 +90,11 @@ class FalAuthorSelector extends ConsumerWidget {
           onTap: hafez
               ? () => openIrajFal(context, state, replace: true)
               : null,
-          badge: Container(
+          badge: FunBadge(
             key: const Key('fal-iraj-badge'),
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-            decoration: BoxDecoration(
-              color: const Color(0xCC1E1410),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  l10n.gamesAdultBadge,
-                  style: AppTypography.labelLg.copyWith(
-                    color: Colors.white,
-                    fontSize: 12,
-                  ),
-                ),
-                if (state != FalIrajState.open) ...[
-                  const SizedBox(width: 3),
-                  const Icon(Icons.lock_outline, size: 13, color: Colors.white),
-                ],
-              ],
-            ),
+            label: l10n.gamesAdultBadge,
+            locked: state != FalIrajState.open,
+            compact: true,
           ),
         ),
       ],
@@ -160,7 +143,12 @@ class FalAuthorSelector extends ConsumerWidget {
                       : falIvory.withValues(alpha: dim ? 0.6 : 1),
                 ),
               ),
-              if (badge != null) ...[const SizedBox(width: 8), badge],
+              if (badge != null) ...[
+                const SizedBox(width: 8),
+                Flexible(
+                  child: FittedBox(fit: BoxFit.scaleDown, child: badge),
+                ),
+              ],
             ],
           ),
         ),

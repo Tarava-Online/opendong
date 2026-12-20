@@ -17,6 +17,7 @@ import '../../theme/skin_widgets.dart';
 import '../fal/fal_author.dart';
 import '../profile/profile_widgets.dart';
 import 'adult_confirm_sheet.dart';
+import 'fun_badge.dart';
 import 'game_setup_screen.dart';
 import 'game_style.dart';
 import 'games_text.dart';
@@ -504,7 +505,7 @@ class GamesHomeScreen extends ConsumerWidget {
   }
 }
 
-/// A square picture tile: no text, a label for screen readers, and the «+۱۸»
+/// A square picture tile: no text, a label for screen readers, and the spicy
 /// badge for a game whose adult level is locked.
 class _GameTile extends StatelessWidget {
   const _GameTile({
@@ -530,7 +531,7 @@ class _GameTile extends StatelessWidget {
   /// A long press opens the setup page even when a room of the game exists.
   final VoidCallback? onLongPress;
 
-  /// Whether the «+۱۸» badge shows.
+  /// Whether the spicy badge shows.
   final bool locked;
 
   /// Whether the badge carries a lock (the adult level cannot be opened).
@@ -581,36 +582,7 @@ class _GameTile extends StatelessWidget {
                     () => showMessage(context, l10n.gamesTileSoon),
                 child: Padding(
                   padding: const EdgeInsets.all(6),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: const Color(0xCC1E1410),
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          l10n.gamesAdultBadge,
-                          style: AppTypography.labelLg.copyWith(
-                            color: Colors.white,
-                            fontSize: 12,
-                          ),
-                        ),
-                        if (showLock) ...[
-                          const SizedBox(width: 4),
-                          const Icon(
-                            Icons.lock_outline,
-                            size: 13,
-                            color: Colors.white,
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
+                  child: FunBadge(label: l10n.gamesAdultBadge, locked: showLock),
                 ),
               ),
             ),
@@ -694,6 +666,18 @@ class _RoomCard extends StatelessWidget {
                             key: Key('room-title-${room.id}'),
                             style: AppTypography.titleMd,
                           ),
+                          if (room.level == Levels.adult)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 2),
+                              child: Align(
+                                alignment: AlignmentDirectional.centerStart,
+                                child: FunBadge(
+                                  key: Key('room-spicy-${room.id}'),
+                                  label: l10n.gamesAdultBadge,
+                                  compact: true,
+                                ),
+                              ),
+                            ),
                           Text(
                             room.known
                                 ? [

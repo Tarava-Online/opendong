@@ -11,6 +11,7 @@ import '../../theme/app_tokens.dart';
 import '../../theme/app_typography.dart';
 import '../groups/group_widgets.dart';
 import 'adult_confirm_sheet.dart';
+import 'fun_badge.dart';
 import 'game_style.dart';
 import 'game_widgets.dart';
 import 'games_text.dart';
@@ -144,6 +145,13 @@ class _LobbyViewState extends ConsumerState<LobbyView> {
                 style: AppTypography.headlineMd,
               ),
             ),
+            if (_adultRoom) ...[
+              SizedBox(width: tokens.spaceSm),
+              FunBadge(
+                key: const Key('lobby-spicy-badge'),
+                label: l10n.gamesAdultBadge,
+              ),
+            ],
           ],
         ),
         SizedBox(height: tokens.spaceMd),
