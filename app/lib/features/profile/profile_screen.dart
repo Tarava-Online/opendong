@@ -6,6 +6,7 @@ import '../../api/api_error.dart';
 import '../../auth/auth_providers.dart';
 import '../../billing/billing_providers.dart';
 import '../../games/games_providers.dart';
+import '../../home_widget/home_widget_platform.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../../push/push_controller.dart';
 import '../../router/app_router.dart';
@@ -16,6 +17,7 @@ import '../events/event_widgets.dart';
 import '../games/adult_confirm_sheet.dart';
 import 'appearance_tile.dart';
 import 'avatar_section.dart';
+import 'home_widget_tile.dart';
 import 'notification_section.dart';
 import 'platform_services.dart';
 import 'privacy_link.dart';
@@ -191,6 +193,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                         ],
                         const Divider(height: 1),
                         const AppearanceTile(),
+                        if (ref.watch(canPinHomeWidgetProvider).value ??
+                            false) ...[
+                          const Divider(height: 1),
+                          const HomeWidgetTile(),
+                        ],
                         const Divider(height: 1),
                         const PrivacyLinkTile(),
                         const Divider(height: 1),

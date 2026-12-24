@@ -551,6 +551,16 @@
   "receiptAlreadyStored": "این عکس قبلاً بارگذاری شده بود و حالا جزو رسیدهای ذخیره‌شده است. برای پاک کردنش، دوباره حذفش کن.",
   "earlierSaveFound":"این هزینه در تلاش قبلی ذخیره شده بود. فرم را بررسی کن و دوباره ذخیره کن تا تغییرها اعمال شوند.",
 
+  "quickExpenseTitle": "ثبت سریع هزینه",
+  "quickChooseEvent": "دورهمی را انتخاب کن",
+  "quickNoEvent": "الان دورهمی بازی برای ثبت هزینه نداری. اول در اپ یک دورهمی بساز یا منتشر کن.",
+  "quickTitleLabel": "عنوان (اختیاری)",
+  "quickExpenseSaved": "هزینه در «{event}» ثبت شد",
+  "@quickExpenseSaved": {"placeholders": {"event": {"type": "String"}}},
+  "homeWidgetAdd": "افزودن ویجت به صفحه اصلی",
+  "homeWidgetHint": "ثبت هزینه مستقیم از صفحه اصلی گوشی",
+  "homeWidgetFailed": "ویجت اضافه نشد؛ از فهرست ویجت‌های گوشی اضافه‌اش کن",
+
   "expenseTitle": "هزینه",
   "editExpense": "ویرایش هزینه",
   "deleteExpense": "حذف هزینه",

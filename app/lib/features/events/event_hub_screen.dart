@@ -11,6 +11,7 @@ import '../../chat/chat_providers.dart';
 import '../../config/app_config.dart';
 import '../../events/event_logic.dart';
 import '../../events/event_providers.dart';
+import '../../expenses/expense_changes.dart';
 import '../../expenses/receipt_services.dart';
 import '../../files/gallery_seen.dart';
 import '../../groups/group_providers.dart';
@@ -522,6 +523,8 @@ class _EventHubScreenState extends ConsumerState<EventHubScreen> {
   Widget build(BuildContext context) => SecureScreen(child: _screen(context));
 
   Widget _screen(BuildContext context) {
+    // An expense from the home screen widget, saved on top of this screen.
+    ref.listen(expenseChangesProvider, (_, _) => _reload());
     final l10n = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     final tokens = Theme.of(context).extension<AppTokens>()!;

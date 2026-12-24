@@ -1,6 +1,7 @@
 package io.github.opendong.dongino
 
 import android.content.Intent
+import android.os.Bundle
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -9,6 +10,18 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private var location: LocationFetcher? = null
     private var files: SharedFiles? = null
+    private val homeWidget by lazy { HomeWidgetBridge(applicationContext) }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        // Not after the system recreated the activity: that intent was handled before.
+        if (savedInstanceState == null) homeWidget.onIntent(intent)
+        super.onCreate(savedInstanceState)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        homeWidget.onIntent(intent)
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -46,6 +59,8 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        // The buttons of the home screen widget (HomeWidgetPlatform in Dart).
+        homeWidget.attach(flutterEngine.dartExecutor.binaryMessenger)
         // FLAG_SECURE for the screens that show account details (SecureWindow in Dart).
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dongino/secure_window")
             .setMethodCallHandler { call, result ->
@@ -67,6 +82,7 @@ class MainActivity : FlutterActivity() {
         location?.cancel()
         location = null
         BillingBridge.detach()
+        homeWidget.detach()
         files?.cancel()
         files = null
         super.cleanUpFlutterEngine(flutterEngine)

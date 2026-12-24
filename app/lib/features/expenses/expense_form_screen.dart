@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../api/api_error.dart';
 import '../../api/event_models.dart';
 import '../../api/expense_models.dart';
+import '../../auth/auth_providers.dart';
 import '../../core/jalali_format.dart';
 import '../../events/event_providers.dart';
 import '../../expenses/expense_draft.dart';
@@ -289,6 +290,9 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
       _error = null;
       _notice = null;
     });
+    // Read here: the session may end while the request runs.
+    final session = ref.read(sessionStoreProvider);
+    final generation = session.generation;
     try {
       await _save.saveFields(draft);
     } on EarlierSaveFound catch (found) {
@@ -313,6 +317,13 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
     } on ApiException catch (e) {
       await _onSaveError(e);
       return;
+    }
+    if (widget.expense == null) {
+      // The quick form offers this event first.
+      await session.saveLastExpensePlace((
+        groupId: widget.groupId,
+        eventId: widget.eventId,
+      ), generation: generation);
     }
     await _syncReceipts();
   }
