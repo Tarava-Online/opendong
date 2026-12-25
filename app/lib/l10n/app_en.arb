@@ -553,6 +553,16 @@
   "receiptAlreadyStored": "This photo had already been uploaded and is now one of the stored receipts. Remove it again to delete it.",
   "earlierSaveFound":"An earlier try had already saved this expense. Check the form and save again to apply your changes.",
 
+  "quickExpenseTitle": "Quick expense",
+  "quickChooseEvent": "Choose the gathering",
+  "quickNoEvent": "No gathering is open for expenses now. Create or publish one in the app first.",
+  "quickTitleLabel": "Title (optional)",
+  "quickExpenseSaved": "Expense saved in “{event}”",
+  "@quickExpenseSaved": {"placeholders": {"event": {"type": "String"}}},
+  "homeWidgetAdd": "Add widget to home screen",
+  "homeWidgetHint": "Record an expense right from the home screen",
+  "homeWidgetFailed": "The widget was not added; add it from your phone's widget list",
+
   "expenseTitle": "Expense",
   "editExpense": "Edit expense",
   "deleteExpense": "Delete expense",

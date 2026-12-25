@@ -7,6 +7,7 @@ import 'billing/purchase_controller.dart';
 import 'expenses/receipt_services.dart';
 import 'files/downloads.dart';
 import 'files/upload_queue.dart';
+import 'home_widget/home_widget_opener.dart';
 import 'l10n/gen/app_localizations.dart';
 import 'push/push_controller.dart';
 import 'push/push_opener.dart';
@@ -44,6 +45,7 @@ class DonginoApp extends ConsumerWidget {
     // handled whichever screen is open.
     ref.listen(pushControllerProvider, (_, _) {});
     ref.listen(pushOpenerProvider, (_, _) {});
+    ref.listen(homeWidgetOpenerProvider, (_, _) {});
     // Bazaar build only: restores a purchase the server does not know yet.
     ref.listen(billingStartupProvider, (_, _) {});
     // Uploads and downloads go on after their screen is closed, and stop when

@@ -23,10 +23,14 @@ class SessionStore {
   /// Which group was open.
   static const lastGroupIdKey = 'last_group_id';
 
+  /// Where this user's last expense went, `{"group_id": ..., "event_id": ...}`:
+  /// the quick form offers that event first. Ids only.
+  static const lastExpensePlaceKey = 'last_expense_place';
+
   /// Invite codes created on this phone, so their creator can see them again:
   /// a JSON map `inviteId -> {"group_id": ..., "code": ...}`. The server keeps
-  /// only a hash. With [lastGroupIdKey] this is all the group data kept on the
-  /// device. Never logged.
+  /// only a hash. With [lastGroupIdKey] and [lastExpensePlaceKey] this is all the
+  /// group data kept here. Never logged.
   static const inviteCodesKey = 'invite_codes';
 
   /// Left by an older version, which hid a "add a recovery email" card until
@@ -76,6 +80,41 @@ class SessionStore {
   Future<void> saveLastGroupId(String groupId) =>
       _serialized(() => _kv.write(lastGroupIdKey, groupId));
 
+  /// Null when there is none, or when storage cannot be read.
+  Future<({String groupId, String eventId})?> readLastExpensePlace() =>
+      _serialized(() async {
+        try {
+          final raw = await _kv.read(lastExpensePlaceKey);
+          if (raw == null) return null;
+          if (jsonDecode(raw) case {
+            'group_id': final String groupId,
+            'event_id': final String eventId,
+          }) {
+            return (groupId: groupId, eventId: eventId);
+          }
+        } on Exception {
+          // Only loses the remembered choice.
+        }
+        return null;
+      });
+
+  /// [generation] is the one read before the expense was sent: when that
+  /// session has ended since, nothing is written. Never throws.
+  Future<void> saveLastExpensePlace(
+    ({String groupId, String eventId}) place, {
+    required int generation,
+  }) => _serialized(() async {
+    if (generation != _generation || _loggingOut) return;
+    try {
+      await _kv.write(
+        lastExpensePlaceKey,
+        jsonEncode({'group_id': place.groupId, 'event_id': place.eventId}),
+      );
+    } on Exception {
+      // The expense is saved all the same.
+    }
+  });
+
   Future<String?> readRefreshToken() =>
       _serialized(() => _kv.read(refreshTokenKey));
 
@@ -121,6 +160,11 @@ class SessionStore {
       await _kv.delete(lastGroupIdKey);
     } on Exception {
       // An id of a group the new account is not in is ignored.
+    }
+    try {
+      await _kv.delete(lastExpensePlaceKey);
+    } on Exception {
+      // As above: an event the new account does not see is ignored.
     }
     try {
       await _kv.delete(emailCardHiddenUntilKey);
@@ -269,8 +313,9 @@ class SessionStore {
     _discardStoredCodes = false;
   }
 
-  /// Logout / expiry: drops both tokens, the last open group, the kept invite
-  /// codes and the built-in push receiver's keys; keeps the device id.
+  /// Logout / expiry: drops both tokens, the last open group, the place of
+  /// the last expense, the kept invite codes and the built-in push receiver's
+  /// keys; keeps the device id.
   Future<void> clearSession() {
     _generation++;
     _loggingOut = false;
@@ -291,7 +336,11 @@ class SessionStore {
             try {
               await _kv.delete(emailCardHiddenUntilKey);
             } finally {
-              await _kv.delete(lastGroupIdKey);
+              try {
+                await _kv.delete(lastExpensePlaceKey);
+              } finally {
+                await _kv.delete(lastGroupIdKey);
+              }
             }
           }
         }

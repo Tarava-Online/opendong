@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../api/expense_models.dart';
 import '../auth/auth_providers.dart';
 import '../features/auth/email_setup_screen.dart';
 import '../features/auth/login_screen.dart';
@@ -13,6 +14,7 @@ import '../features/events/event_files_screen.dart';
 import '../features/events/event_form_screen.dart';
 import '../features/events/event_hub_screen.dart';
 import '../features/events/events_screen.dart';
+import '../features/expenses/quick_expense_screen.dart';
 import '../features/fal/fal_screen.dart';
 import '../features/fal/iraj_fal_screen.dart';
 import '../features/games/games_home_screen.dart';
@@ -65,6 +67,10 @@ abstract final class AppRoutes {
   static const groupJoin = '/groups/join';
   static const pendingInvites = '/groups/invites';
   static const eventNew = '/events/new';
+
+  /// The short form behind the home screen widget; the category travels in
+  /// `extra`.
+  static const quickExpense = '/quick-expense';
   static String event(String id) => '/events/${Uri.encodeComponent(id)}';
   static String eventChat(String id) => '${event(id)}/chat';
   static String eventFiles(String id) => '${event(id)}/files';
@@ -227,6 +233,15 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => EventFilesScreen(
           groupId: state.extra! as String,
           eventId: state.pathParameters['eventId']!,
+        ),
+      ),
+      GoRoute(
+        path: AppRoutes.quickExpense,
+        redirect: needsGroup,
+        builder: (context, state) => QuickExpenseScreen(
+          category: state.extra is ExpenseCategory
+              ? state.extra! as ExpenseCategory
+              : null,
         ),
       ),
       GoRoute(

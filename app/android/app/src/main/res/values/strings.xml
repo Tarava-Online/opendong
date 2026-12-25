@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Texts drawn by the system, outside Flutter. The app itself is Persian only. -->
+    <string name="widget_label">ثبت سریع هزینه</string>
+    <string name="widget_description">با یک لمس، هزینه دورهمی را ثبت کن</string>
+    <string name="widget_add">هزینه</string>
+    <string name="widget_food">غذا</string>
+    <string name="widget_groceries">خرید</string>
+    <string name="widget_transport">رفت‌وآمد</string>
+    <string name="widget_fuel">سوخت</string>
+</resources>
