@@ -17,22 +17,22 @@ dependencies:
   dio: ^5.11.1
   flutter_secure_storage: ^11.2.0
   device_info_plus: ^13.3.0
-  uuid: ^4.6.0
+  uuid: ^4.7.0
   image_picker: ^1.2.4
-  file_picker: ^13.4.1
+  file_picker: ^13.6.3
   share_plus: ^13.3.1
   shamsi_date: ^1.1.1
   url_launcher: ^6.3.2
-  flutter_map: ^8.3.0
-  path_provider: ^2.1.6
-  latlong2: ^0.9.1
+  flutter_map: ^8.4.0
+  path_provider: ^2.1.7
+  latlong2: ^0.10.1
   # Push notifications without Google services (ADR-0008).
   unifiedpush: ^6.2.1
   # 23.x needs compileSdk 37.
   flutter_local_notifications: ^22.3.1
   # The built-in push receiver (ADR-0013): a periodic job (AndroidX
   # WorkManager, no Google services) and RFC 8291 decryption.
-  workmanager: ^0.10.0
+  workmanager: ^0.10.11
   webpush_encryption: ^1.0.1
   # Reusable chat client (ADR-0010).
   chat_kit:
